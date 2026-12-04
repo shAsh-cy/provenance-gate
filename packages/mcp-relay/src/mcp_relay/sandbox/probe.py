@@ -14,6 +14,8 @@ import os
 import resource
 from dataclasses import dataclass
 
+from mcp_relay.sandbox.plan import Capabilities
+
 SYS_LANDLOCK_CREATE_RULESET = 444
 LANDLOCK_CREATE_RULESET_VERSION = 1
 PR_SET_NO_NEW_PRIVS = 38
@@ -71,3 +73,13 @@ def probe() -> list[Capability]:
         Capability("rlimits", True, f"RLIMIT_NOFILE soft {soft} hard {hard}"),
         Capability("per_host_egress", False, "out of scope (ADR 0006)"),
     ]
+
+
+def launch_capabilities() -> Capabilities:
+    """The capabilities the sandbox launcher plans against, probed in forked children."""
+    return Capabilities(
+        landlock_abi=landlock_abi(),
+        user_namespace=_child_succeeds(os.CLONE_NEWUSER),
+        network_namespace=_child_succeeds(os.CLONE_NEWUSER | os.CLONE_NEWNET),
+        no_new_privs=_no_new_privs_settable(),
+    )
