@@ -1,0 +1,67 @@
+# Builds wheels and the static site on a version tag, signs them with Sigstore
+# (keyless, GitHub OIDC) and attaches SLSA build provenance. Written, not yet
+# exercised: see docs/PUBLISHING.md.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    outputs:
+      hashes: ${{ steps.hash.outputs.hashes }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.13.10"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - run: uv python install 3.13
+      - run: make sync
+      - run: |
+          mkdir -p dist
+          for p in mcp-relay provgate provgate-agent provgate-bench; do uv build --package "$p" --out-dir dist; done
+          make web-build
+          tar -C web -czf dist/provgate-web.tar.gz dist
+      - id: hash
+        run: echo "hashes=$(cd dist && sha256sum * | base64 -w0)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/
+
+  provenance:
+    needs: build
+    permissions:
+      actions: read
+      id-token: write
+      contents: write
+    uses: slsa-framework/slsa-github-generator/.github/workflows/generator_generic_slsa3.yml@v2.1.0
+    with:
+      base64-subjects: ${{ needs.build.outputs.hashes }}
+      upload-assets: true
+
+  sign-and-publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      id-token: write
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist/
+      - uses: sigstore/gh-action-sigstore-python@v3.0.0
+        with:
+          inputs: ./dist/*
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*

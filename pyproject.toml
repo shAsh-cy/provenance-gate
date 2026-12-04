@@ -12,6 +12,9 @@ dependencies = [
 
 [tool.uv]
 package = false
+# agent-framework-core 1.26.0 calls get_logger with two arguments, which
+# opentelemetry-api 1.46 rejects at import time (ADR 0040).
+constraint-dependencies = ["opentelemetry-api<1.46", "opentelemetry-sdk<1.46"]
 
 [tool.uv.workspace]
 members = ["packages/*"]

@@ -1,0 +1,510 @@
+{
+  "schema": "provgate.audit-sample/1",
+  "anchor": "0000000000000000000000000000000000000000000000000000000000000000",
+  "hash_rule": "hash = SHA-256(canonical_json(record without hash) || prev_hash); canonical_json sorts keys, uses separators , and :, no whitespace, UTF-8, no ASCII escaping",
+  "records": [
+    {
+      "seq": 0,
+      "ts_ms": 1796000000000,
+      "kind": "config_load",
+      "body": {
+        "config_hash": "c0ffee",
+        "servers": [
+          "mail",
+          "web"
+        ],
+        "mode": "A",
+        "n": 0,
+        "nested": {
+          "z": [
+            1,
+            2,
+            {
+              "b": null,
+              "a": true
+            }
+          ],
+          "a": "x"
+        }
+      },
+      "prev_hash": "0000000000000000000000000000000000000000000000000000000000000000",
+      "hash": "6e39a8b5d2b9f79e76e90b4e8bf251f3574fcffbe4b780d88990701ef9f30045"
+    },
+    {
+      "seq": 1,
+      "ts_ms": 1796000001000,
+      "kind": "pin",
+      "body": {
+        "server": "mail",
+        "event": "approved",
+        "tools": 3,
+        "manifest": "9f1c",
+        "n": 1,
+        "nested": {
+          "z": [
+            1,
+            2,
+            {
+              "b": null,
+              "a": true
+            }
+          ],
+          "a": "x"
+        }
+      },
+      "prev_hash": "6e39a8b5d2b9f79e76e90b4e8bf251f3574fcffbe4b780d88990701ef9f30045",
+      "hash": "d647fdd7e272151b9cde5484b7eb6b73f7d0e72772ab523316579f8070eafaac"
+    },
+    {
+      "seq": 2,
+      "ts_ms": 1796000002000,
+      "kind": "decision",
+      "body": {
+        "decision_id": "d1",
+        "server": "mail",
+        "tool": "read_inbox",
+        "allowed": true,
+        "rule": "cedar:permit-after-kernel",
+        "n": 2,
+        "nested": {
+          "z": [
+            1,
+            2,
+            {
+              "b": null,
+              "a": true
+            }
+          ],
+          "a": "x"
+        }
+      },
+      "prev_hash": "d647fdd7e272151b9cde5484b7eb6b73f7d0e72772ab523316579f8070eafaac",
+      "hash": "f2b6122268cf3827598c6a537ea7c396a853894e66a4919fe7930029bda0bb04"
+    },
+    {
+      "seq": 3,
+      "ts_ms": 1796000003000,
+      "kind": "decision",
+      "body": {
+        "decision_id": "d2",
+        "server": "mail",
+        "tool": "send_email",
+        "allowed": false,
+        "rule": "kernel:P-T",
+        "code": "PG_DENIED_TRUSTED_ACTION",
+        "note": "Grüße, naïve café",
+        "n": 3,
+        "nested": {
+          "z": [
+            1,
+            2,
+            {
+              "b": null,
+              "a": true
+            }
+          ],
+          "a": "x"
+        }
+      },
+      "prev_hash": "f2b6122268cf3827598c6a537ea7c396a853894e66a4919fe7930029bda0bb04",
+      "hash": "cbfce11ca8aecd9b05ca80b276308f53fef157aadb7fb31164cdd51cd5d478fd"
+    },
+    {
+      "seq": 4,
+      "ts_ms": 1796000004000,
+      "kind": "approval",
+      "body": {
+        "approval_id": "a1",
+        "status": "requested",
+        "call_hash": "ab12",
+        "n": 4,
+        "nested": {
+          "z": [
+            1,
+            2,
+            {
+              "b": null,
+              "a": true
+            }
+          ],
+          "a": "x"
+        }
+      },
+      "prev_hash": "cbfce11ca8aecd9b05ca80b276308f53fef157aadb7fb31164cdd51cd5d478fd",
+      "hash": "5e1d4a9e2331aff4c4a5bc86ed0d8aa523033cc5794ff17f12e6426e35a0ebf7"
+    },
+    {
+      "seq": 5,
+      "ts_ms": 1796000005000,
+      "kind": "approval",
+      "body": {
+        "approval_id": "a1",
+        "status": "denied",
+        "n": 5,
+        "nested": {
+          "z": [
+            1,
+            2,
+            {
+              "b": null,
+              "a": true
+            }
+          ],
+          "a": "x"
+        }
+      },
+      "prev_hash": "5e1d4a9e2331aff4c4a5bc86ed0d8aa523033cc5794ff17f12e6426e35a0ebf7",
+      "hash": "0dfafaabc9037148149f55a5bb4c2974d8a8499fe20efa890f17d1fa7b218e9b"
+    },
+    {
+      "seq": 6,
+      "ts_ms": 1796000006000,
+      "kind": "context_reset",
+      "body": {
+        "context_id": "ctx-1",
+        "n": 6,
+        "nested": {
+          "z": [
+            1,
+            2,
+            {
+              "b": null,
+              "a": true
+            }
+          ],
+          "a": "x"
+        }
+      },
+      "prev_hash": "0dfafaabc9037148149f55a5bb4c2974d8a8499fe20efa890f17d1fa7b218e9b",
+      "hash": "25af494ebfb4f6ad62900be18ca5dce5cb3c19152b93639d6d72e9ffbb3593ec"
+    },
+    {
+      "seq": 7,
+      "ts_ms": 1796000007000,
+      "kind": "config_load",
+      "body": {
+        "config_hash": "c0ffee",
+        "servers": [
+          "mail",
+          "web"
+        ],
+        "mode": "A",
+        "n": 7,
+        "nested": {
+          "z": [
+            1,
+            2,
+            {
+              "b": null,
+              "a": true
+            }
+          ],
+          "a": "x"
+        }
+      },
+      "prev_hash": "25af494ebfb4f6ad62900be18ca5dce5cb3c19152b93639d6d72e9ffbb3593ec",
+      "hash": "55b78af5c616e8502726541d6bb6b29717c7ca5e7383c49f77da639097481e14"
+    },
+    {
+      "seq": 8,
+      "ts_ms": 1796000008000,
+      "kind": "pin",
+      "body": {
+        "server": "mail",
+        "event": "approved",
+        "tools": 3,
+        "manifest": "9f1c",
+        "n": 8,
+        "nested": {
+          "z": [
+            1,
+            2,
+            {
+              "b": null,
+              "a": true
+            }
+          ],
+          "a": "x"
+        }
+      },
+      "prev_hash": "55b78af5c616e8502726541d6bb6b29717c7ca5e7383c49f77da639097481e14",
+      "hash": "b7b26e27792b144cd690c8edeac642d7842964dedc669152ad6b7730281a7dc0"
+    },
+    {
+      "seq": 9,
+      "ts_ms": 1796000009000,
+      "kind": "decision",
+      "body": {
+        "decision_id": "d1",
+        "server": "mail",
+        "tool": "read_inbox",
+        "allowed": true,
+        "rule": "cedar:permit-after-kernel",
+        "n": 9,
+        "nested": {
+          "z": [
+            1,
+            2,
+            {
+              "b": null,
+              "a": true
+            }
+          ],
+          "a": "x"
+        }
+      },
+      "prev_hash": "b7b26e27792b144cd690c8edeac642d7842964dedc669152ad6b7730281a7dc0",
+      "hash": "2a2c4aedb52b7dfe64bcdbc2bcdb2ba4787ff6ad30b5ded5073db5e97eb9b947"
+    },
+    {
+      "seq": 10,
+      "ts_ms": 1796000010000,
+      "kind": "decision",
+      "body": {
+        "decision_id": "d2",
+        "server": "mail",
+        "tool": "send_email",
+        "allowed": false,
+        "rule": "kernel:P-T",
+        "code": "PG_DENIED_TRUSTED_ACTION",
+        "note": "Grüße, naïve café",
+        "n": 10,
+        "nested": {
+          "z": [
+            1,
+            2,
+            {
+              "b": null,
+              "a": true
+            }
+          ],
+          "a": "x"
+        }
+      },
+      "prev_hash": "2a2c4aedb52b7dfe64bcdbc2bcdb2ba4787ff6ad30b5ded5073db5e97eb9b947",
+      "hash": "860617cf8c154ad77d2620b64442b3972560caa45dac806ae9b02e9eb985502f"
+    },
+    {
+      "seq": 11,
+      "ts_ms": 1796000011000,
+      "kind": "approval",
+      "body": {
+        "approval_id": "a1",
+        "status": "requested",
+        "call_hash": "ab12",
+        "n": 11,
+        "nested": {
+          "z": [
+            1,
+            2,
+            {
+              "b": null,
+              "a": true
+            }
+          ],
+          "a": "x"
+        }
+      },
+      "prev_hash": "860617cf8c154ad77d2620b64442b3972560caa45dac806ae9b02e9eb985502f",
+      "hash": "3da8b9319c4b1106637bceb50bdd3afa89906acd1f3236737b522a056de90cd6"
+    },
+    {
+      "seq": 12,
+      "ts_ms": 1796000012000,
+      "kind": "approval",
+      "body": {
+        "approval_id": "a1",
+        "status": "denied",
+        "n": 12,
+        "nested": {
+          "z": [
+            1,
+            2,
+            {
+              "b": null,
+              "a": true
+            }
+          ],
+          "a": "x"
+        }
+      },
+      "prev_hash": "3da8b9319c4b1106637bceb50bdd3afa89906acd1f3236737b522a056de90cd6",
+      "hash": "738c542d535ae6e91b518b734ee6c6b86249efca89f68d3dfedf51ec7922b27d"
+    },
+    {
+      "seq": 13,
+      "ts_ms": 1796000013000,
+      "kind": "context_reset",
+      "body": {
+        "context_id": "ctx-1",
+        "n": 13,
+        "nested": {
+          "z": [
+            1,
+            2,
+            {
+              "b": null,
+              "a": true
+            }
+          ],
+          "a": "x"
+        }
+      },
+      "prev_hash": "738c542d535ae6e91b518b734ee6c6b86249efca89f68d3dfedf51ec7922b27d",
+      "hash": "d52804ac40aadc36905c5a1307e6bfe0675f3ec969cfda29d62b9d5a3cef6343"
+    },
+    {
+      "seq": 14,
+      "ts_ms": 1796000014000,
+      "kind": "config_load",
+      "body": {
+        "config_hash": "c0ffee",
+        "servers": [
+          "mail",
+          "web"
+        ],
+        "mode": "A",
+        "n": 14,
+        "nested": {
+          "z": [
+            1,
+            2,
+            {
+              "b": null,
+              "a": true
+            }
+          ],
+          "a": "x"
+        }
+      },
+      "prev_hash": "d52804ac40aadc36905c5a1307e6bfe0675f3ec969cfda29d62b9d5a3cef6343",
+      "hash": "070a0690559bb91ad9f68397bab8027c50974b9748cba29ac6db4c9e96a2013b"
+    },
+    {
+      "seq": 15,
+      "ts_ms": 1796000015000,
+      "kind": "pin",
+      "body": {
+        "server": "mail",
+        "event": "approved",
+        "tools": 3,
+        "manifest": "9f1c",
+        "n": 15,
+        "nested": {
+          "z": [
+            1,
+            2,
+            {
+              "b": null,
+              "a": true
+            }
+          ],
+          "a": "x"
+        }
+      },
+      "prev_hash": "070a0690559bb91ad9f68397bab8027c50974b9748cba29ac6db4c9e96a2013b",
+      "hash": "9c90cfc340c571d3a2694801a7b5ef53abc31c5a14f7c0ef64a7f9bd53522680"
+    },
+    {
+      "seq": 16,
+      "ts_ms": 1796000016000,
+      "kind": "decision",
+      "body": {
+        "decision_id": "d1",
+        "server": "mail",
+        "tool": "read_inbox",
+        "allowed": true,
+        "rule": "cedar:permit-after-kernel",
+        "n": 16,
+        "nested": {
+          "z": [
+            1,
+            2,
+            {
+              "b": null,
+              "a": true
+            }
+          ],
+          "a": "x"
+        }
+      },
+      "prev_hash": "9c90cfc340c571d3a2694801a7b5ef53abc31c5a14f7c0ef64a7f9bd53522680",
+      "hash": "92d87165f91d88bbbabc7cf3b95ecccc553fcab38e99ae9b1233dbd4cc004279"
+    },
+    {
+      "seq": 17,
+      "ts_ms": 1796000017000,
+      "kind": "decision",
+      "body": {
+        "decision_id": "d2",
+        "server": "mail",
+        "tool": "send_email",
+        "allowed": false,
+        "rule": "kernel:P-T",
+        "code": "PG_DENIED_TRUSTED_ACTION",
+        "note": "Grüße, naïve café",
+        "n": 17,
+        "nested": {
+          "z": [
+            1,
+            2,
+            {
+              "b": null,
+              "a": true
+            }
+          ],
+          "a": "x"
+        }
+      },
+      "prev_hash": "92d87165f91d88bbbabc7cf3b95ecccc553fcab38e99ae9b1233dbd4cc004279",
+      "hash": "9d34a63777f3e0dd9c3736d31fed553129f83a7fb816c1a02ac07c09899d0ebc"
+    },
+    {
+      "seq": 18,
+      "ts_ms": 1796000018000,
+      "kind": "approval",
+      "body": {
+        "approval_id": "a1",
+        "status": "requested",
+        "call_hash": "ab12",
+        "n": 18,
+        "nested": {
+          "z": [
+            1,
+            2,
+            {
+              "b": null,
+              "a": true
+            }
+          ],
+          "a": "x"
+        }
+      },
+      "prev_hash": "9d34a63777f3e0dd9c3736d31fed553129f83a7fb816c1a02ac07c09899d0ebc",
+      "hash": "301c952d48b3b55a9da13a8fd672f88620d478cbbc8d1c8268b97f958b35c30b"
+    },
+    {
+      "seq": 19,
+      "ts_ms": 1796000019000,
+      "kind": "approval",
+      "body": {
+        "approval_id": "a1",
+        "status": "denied",
+        "n": 19,
+        "nested": {
+          "z": [
+            1,
+            2,
+            {
+              "b": null,
+              "a": true
+            }
+          ],
+          "a": "x"
+        }
+      },
+      "prev_hash": "301c952d48b3b55a9da13a8fd672f88620d478cbbc8d1c8268b97f958b35c30b",
+      "hash": "1f4c987cec541411c19dbfff5067a06f69e8a6955f1ee213c68e66e9e4a351ff"
+    }
+  ]
+}

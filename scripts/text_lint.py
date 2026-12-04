@@ -12,7 +12,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 SKIP_SUFFIXES = {".lock", ".woff2", ".woff", ".png", ".jpg", ".ico", ".patch"}
-SKIP_NAMES = {"package-lock.json", "uv.lock"}
+SKIP_NAMES = {"package-lock.json", "uv.lock", "LICENSE"}
 SKIP_PARTS = {"fixtures", "node_modules", "screenshots"}
 # The hook and this lint must name what they ban.
 SELF = {"scripts/text_lint.py", ".githooks/commit-msg", "scripts/test_commit_msg_hook.py"}

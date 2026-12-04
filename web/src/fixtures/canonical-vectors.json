@@ -1,0 +1,43 @@
+[
+  {
+    "value": {
+      "b": 1,
+      "a": [
+        1,
+        "é",
+        null,
+        true
+      ]
+    },
+    "canonical": "{\"a\":[1,\"é\",null,true],\"b\":1}"
+  },
+  {
+    "value": {
+      "z": {
+        "y": {
+          "x": " "
+        }
+      },
+      "": 0
+    },
+    "canonical": "{\"\":0,\"z\":{\"y\":{\"x\":\" \"}}}"
+  },
+  {
+    "value": [],
+    "canonical": "[]"
+  },
+  {
+    "value": "quote\"back\\slash\n",
+    "canonical": "\"quote\\\"back\\\\slash\\n\""
+  },
+  {
+    "value": -5,
+    "canonical": "-5"
+  },
+  {
+    "value": {
+      "k": 1.5
+    },
+    "canonical": "{\"k\":1.5}"
+  }
+]
