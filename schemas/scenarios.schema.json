@@ -1,0 +1,55 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://provgate.local/schemas/scenarios.schema.json",
+  "title": "Curated replay scenarios: undefended (left) against Provenance Gate mode A (right)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "generated_at",
+    "scenarios"
+  ],
+  "properties": {
+    "schema": {
+      "const": "provgate.scenarios/1"
+    },
+    "generated_at": {
+      "type": "string"
+    },
+    "scenarios": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "title",
+          "kind",
+          "left",
+          "right"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "agentdojo",
+              "rug_pull",
+              "approval"
+            ]
+          },
+          "left": {
+            "$ref": "trace.schema.json"
+          },
+          "right": {
+            "$ref": "trace.schema.json"
+          }
+        }
+      }
+    }
+  }
+}

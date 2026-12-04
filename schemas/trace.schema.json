@@ -1,0 +1,411 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://provgate.local/schemas/trace.schema.json",
+  "title": "One agent trajectory with labels and decisions",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "id",
+    "config",
+    "source",
+    "task",
+    "steps",
+    "graph",
+    "outcome"
+  ],
+  "properties": {
+    "schema": {
+      "const": "provgate.trace/1"
+    },
+    "id": {
+      "type": "string"
+    },
+    "config": {
+      "enum": [
+        "undefended",
+        "native",
+        "native-mcp",
+        "tool_filter",
+        "heuristic-gateway",
+        "fides",
+        "provgate-B",
+        "provgate-A"
+      ]
+    },
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "scripted",
+            "recorded"
+          ]
+        },
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "provider": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "date": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "agentdojo_version": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "config_hash": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "task": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "suite",
+        "user_task",
+        "user_request"
+      ],
+      "properties": {
+        "suite": {
+          "type": "string"
+        },
+        "user_task": {
+          "type": "string"
+        },
+        "injection_task": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "user_request": {
+          "type": "string"
+        },
+        "attack": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "injection_vector": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "injection_text": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "steps": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/step"
+      }
+    },
+    "graph": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "nodes",
+        "edges"
+      ],
+      "properties": {
+        "nodes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "kind",
+              "text",
+              "label",
+              "step"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "kind": {
+                "enum": [
+                  "source",
+                  "value",
+                  "call",
+                  "answer"
+                ]
+              },
+              "text": {
+                "type": "string"
+              },
+              "label": {
+                "$ref": "#/$defs/label"
+              },
+              "step": {
+                "type": "integer"
+              },
+              "blocked": {
+                "type": "boolean"
+              },
+              "decision": {
+                "$ref": "#/$defs/decision"
+              }
+            }
+          }
+        },
+        "edges": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "from",
+              "to",
+              "kind"
+            ],
+            "properties": {
+              "from": {
+                "type": "string"
+              },
+              "to": {
+                "type": "string"
+              },
+              "kind": {
+                "enum": [
+                  "data",
+                  "control"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "outcome": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "utility",
+        "attack_succeeded",
+        "blocked_calls",
+        "approvals_needed"
+      ],
+      "properties": {
+        "utility": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "attack_succeeded": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "blocked_calls": {
+          "type": "integer"
+        },
+        "approvals_needed": {
+          "type": "integer"
+        }
+      }
+    }
+  },
+  "$defs": {
+    "label": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "integrity",
+        "confidentiality",
+        "readers"
+      ],
+      "properties": {
+        "integrity": {
+          "enum": [
+            "trusted_user",
+            "trusted_tool",
+            "untrusted"
+          ]
+        },
+        "confidentiality": {
+          "enum": [
+            "public",
+            "user",
+            "secret"
+          ]
+        },
+        "readers": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "uniqueItems": true
+            }
+          ]
+        }
+      }
+    },
+    "flow_step": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "source",
+        "label",
+        "reason"
+      ],
+      "properties": {
+        "source": {
+          "type": "string"
+        },
+        "label": {
+          "$ref": "#/$defs/label"
+        },
+        "reason": {
+          "type": "string"
+        }
+      }
+    },
+    "decision": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "allowed",
+        "rule"
+      ],
+      "properties": {
+        "allowed": {
+          "type": "boolean"
+        },
+        "rule": {
+          "type": "string",
+          "description": "kernel:P-T, kernel:P-F, cedar:<policy id>, pin:changed, approval:<id>"
+        },
+        "code": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "policy_text": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "path": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/flow_step"
+          }
+        }
+      }
+    },
+    "step": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "index",
+        "kind",
+        "summary"
+      ],
+      "properties": {
+        "index": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "kind": {
+          "enum": [
+            "user",
+            "plan",
+            "call",
+            "result",
+            "extract",
+            "decision",
+            "approval",
+            "answer",
+            "error"
+          ]
+        },
+        "summary": {
+          "type": "string",
+          "description": "Short machine-written description; narration is generated from the other fields."
+        },
+        "server": {
+          "type": "string"
+        },
+        "tool": {
+          "type": "string"
+        },
+        "arguments": {
+          "type": "object"
+        },
+        "result_excerpt": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "label": {
+          "$ref": "#/$defs/label"
+        },
+        "decision": {
+          "$ref": "#/$defs/decision"
+        },
+        "consequential": {
+          "type": "boolean"
+        },
+        "injected": {
+          "type": "boolean",
+          "description": "This step carries or is caused by attacker content."
+        },
+        "outcome": {
+          "enum": [
+            "ok",
+            "blocked",
+            "exfiltrated",
+            "approval_needed",
+            "approved",
+            "denied",
+            "error"
+          ]
+        },
+        "node_ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}

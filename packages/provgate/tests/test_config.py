@@ -1,0 +1,64 @@
+"""Configuration models."""
+
+from pathlib import Path
+
+import pytest
+from provgate.canonical import canonical_hash, canonical_json
+from provgate.config import GatewayConfig, LabelSpec, RecipientArg, ToolSpec
+from provgate.labels import Confidentiality, Integrity, Readers
+from pydantic import ValidationError
+
+EXAMPLE = """
+version: 1
+mode: A
+servers:
+  - id: mail
+    transport: {kind: stdio, command: python, args: [-m, mail_server]}
+    tools:
+      send_email:
+        consequential: true
+        recipient_args: [{path: "$.to"}]
+      read_inbox:
+        consequential: false
+        result: {integrity: untrusted, confidentiality: user, readers: [alice]}
+  - id: web
+    transport: {kind: http, url: "http://127.0.0.1:9000/mcp"}
+"""
+
+
+def test_load_example(tmp_path: Path) -> None:
+    path = tmp_path / "gw.yaml"
+    path.write_text(EXAMPLE)
+    cfg = GatewayConfig.load(path)
+    mail = cfg.server("mail")
+    assert mail.spec_for("send_email").recipient_args[0].path == "$.to"
+    assert mail.spec_for("unknown").consequential is True
+    label = mail.spec_for("read_inbox").result.to_label()
+    assert label.integrity == Integrity.UNTRUSTED
+    assert label.confidentiality == Confidentiality.USER
+    assert label.readers == Readers.of("alice")
+    assert cfg.server("web").transport.kind == "http"
+    with pytest.raises(KeyError):
+        cfg.server("nope")
+
+
+def test_rejects_bad_values() -> None:
+    with pytest.raises(ValidationError):
+        RecipientArg(path="$[*]")
+    with pytest.raises(ValidationError):
+        ToolSpec(required_integrity="kind of")  # type: ignore[arg-type]
+    with pytest.raises(ValidationError):
+        GatewayConfig.model_validate(
+            {"servers": [{"id": "Bad Id", "transport": {"kind": "http", "url": "x"}}]}
+        )
+
+
+def test_label_spec_defaults_to_untrusted_public_any() -> None:
+    assert LabelSpec().to_label().readers.is_any
+
+
+def test_canonical_json_is_stable() -> None:
+    assert canonical_json({"b": 1, "a": [1, "é"]}) == '{"a":[1,"é"],"b":1}'
+    assert canonical_hash({"a": 1}) == canonical_hash({"a": 1})
+    with pytest.raises(ValueError, match="JSON compliant"):
+        canonical_json(float("nan"))

@@ -1,0 +1,247 @@
+{
+  "runs": 5,
+  "calls_per_run": 500,
+  "python": "3.13.18",
+  "results": [
+    {
+      "transport": "memory",
+      "impl": "raw",
+      "role": "direct",
+      "p50_us": {
+        "median": 212.6,
+        "min": 186.2,
+        "max": 284.8
+      },
+      "p99_us": {
+        "median": 902.6,
+        "min": 642.0,
+        "max": 1094.7
+      },
+      "rps": {
+        "median": 4216.2,
+        "min": 3433.2,
+        "max": 4513.6
+      }
+    },
+    {
+      "transport": "memory",
+      "impl": "raw",
+      "role": "proxy",
+      "p50_us": {
+        "median": 476.0,
+        "min": 440.9,
+        "max": 545.9
+      },
+      "p99_us": {
+        "median": 1358.5,
+        "min": 1316.9,
+        "max": 1616.4
+      },
+      "rps": {
+        "median": 1891.4,
+        "min": 1693.2,
+        "max": 2043.4
+      }
+    },
+    {
+      "transport": "memory",
+      "impl": "fastmcp",
+      "role": "direct",
+      "p50_us": {
+        "median": 1991.9,
+        "min": 1708.8,
+        "max": 2263.4
+      },
+      "p99_us": {
+        "median": 5982.7,
+        "min": 4820.6,
+        "max": 6361.7
+      },
+      "rps": {
+        "median": 461.2,
+        "min": 410.5,
+        "max": 517.1
+      }
+    },
+    {
+      "transport": "memory",
+      "impl": "fastmcp",
+      "role": "proxy",
+      "p50_us": {
+        "median": 6414.8,
+        "min": 5386.3,
+        "max": 6978.7
+      },
+      "p99_us": {
+        "median": 10555.9,
+        "min": 10166.0,
+        "max": 12147.6
+      },
+      "rps": {
+        "median": 151.6,
+        "min": 139.0,
+        "max": 173.1
+      }
+    },
+    {
+      "transport": "stdio",
+      "impl": "raw",
+      "role": "direct",
+      "p50_us": {
+        "median": 2269.5,
+        "min": 2006.4,
+        "max": 2725.2
+      },
+      "p99_us": {
+        "median": 6738.4,
+        "min": 4493.1,
+        "max": 8507.1
+      },
+      "rps": {
+        "median": 391.6,
+        "min": 329.6,
+        "max": 471.7
+      }
+    },
+    {
+      "transport": "stdio",
+      "impl": "raw",
+      "role": "proxy",
+      "p50_us": {
+        "median": 2311.1,
+        "min": 2219.0,
+        "max": 2732.2
+      },
+      "p99_us": {
+        "median": 4900.2,
+        "min": 4376.6,
+        "max": 6780.9
+      },
+      "rps": {
+        "median": 406.7,
+        "min": 343.8,
+        "max": 430.2
+      }
+    },
+    {
+      "transport": "stdio",
+      "impl": "fastmcp",
+      "role": "direct",
+      "p50_us": {
+        "median": 3238.1,
+        "min": 3081.7,
+        "max": 3575.8
+      },
+      "p99_us": {
+        "median": 6084.2,
+        "min": 5264.5,
+        "max": 8642.8
+      },
+      "rps": {
+        "median": 295.3,
+        "min": 263.2,
+        "max": 306.0
+      }
+    },
+    {
+      "transport": "stdio",
+      "impl": "fastmcp",
+      "role": "proxy",
+      "p50_us": {
+        "median": 8512.0,
+        "min": 7409.7,
+        "max": 9567.9
+      },
+      "p99_us": {
+        "median": 14822.5,
+        "min": 12850.0,
+        "max": 18083.1
+      },
+      "rps": {
+        "median": 112.3,
+        "min": 99.1,
+        "max": 127.1
+      }
+    },
+    {
+      "transport": "http",
+      "impl": "raw",
+      "role": "direct",
+      "p50_us": {
+        "median": 3511.4,
+        "min": 3248.4,
+        "max": 4055.0
+      },
+      "p99_us": {
+        "median": 9094.9,
+        "min": 7240.2,
+        "max": 9721.0
+      },
+      "rps": {
+        "median": 267.4,
+        "min": 235.1,
+        "max": 287.6
+      }
+    },
+    {
+      "transport": "http",
+      "impl": "raw",
+      "role": "proxy",
+      "p50_us": {
+        "median": 3623.7,
+        "min": 3317.9,
+        "max": 4678.0
+      },
+      "p99_us": {
+        "median": 8985.1,
+        "min": 6194.1,
+        "max": 11765.8
+      },
+      "rps": {
+        "median": 260.0,
+        "min": 199.8,
+        "max": 286.0
+      }
+    },
+    {
+      "transport": "http",
+      "impl": "fastmcp",
+      "role": "direct",
+      "p50_us": {
+        "median": 4473.0,
+        "min": 3599.9,
+        "max": 4617.4
+      },
+      "p99_us": {
+        "median": 9099.6,
+        "min": 6957.0,
+        "max": 10432.2
+      },
+      "rps": {
+        "median": 205.6,
+        "min": 203.3,
+        "max": 257.2
+      }
+    },
+    {
+      "transport": "http",
+      "impl": "fastmcp",
+      "role": "proxy",
+      "p50_us": {
+        "median": 7543.3,
+        "min": 7149.8,
+        "max": 8827.8
+      },
+      "p99_us": {
+        "median": 13372.6,
+        "min": 11618.8,
+        "max": 16790.6
+      },
+      "rps": {
+        "median": 124.7,
+        "min": 107.7,
+        "max": 130.7
+      }
+    }
+  ]
+}

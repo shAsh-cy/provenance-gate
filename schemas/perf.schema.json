@@ -1,0 +1,200 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://provgate.local/schemas/perf.schema.json",
+  "title": "Latency floor, gateway overhead and budgets. Every number is the median of runs, with min and max.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "generated_at",
+    "runs",
+    "machine",
+    "floor",
+    "gateway",
+    "micro",
+    "budgets"
+  ],
+  "properties": {
+    "schema": {
+      "const": "provgate.perf/1"
+    },
+    "generated_at": {
+      "type": "string"
+    },
+    "runs": {
+      "type": "integer"
+    },
+    "machine": {
+      "type": "object"
+    },
+    "floor": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "transport",
+          "p50_us",
+          "p99_us",
+          "throughput_rps"
+        ],
+        "properties": {
+          "transport": {
+            "enum": [
+              "memory",
+              "stdio",
+              "http"
+            ]
+          },
+          "p50_us": {
+            "$ref": "#/$defs/spread"
+          },
+          "p99_us": {
+            "$ref": "#/$defs/spread"
+          },
+          "throughput_rps": {
+            "$ref": "#/$defs/spread"
+          }
+        }
+      }
+    },
+    "gateway": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "transport",
+          "payload_bytes",
+          "added_p50_us",
+          "added_p99_us",
+          "stages"
+        ],
+        "properties": {
+          "transport": {
+            "enum": [
+              "memory",
+              "stdio",
+              "http"
+            ]
+          },
+          "payload_bytes": {
+            "type": "integer"
+          },
+          "added_p50_us": {
+            "$ref": "#/$defs/spread"
+          },
+          "added_p99_us": {
+            "$ref": "#/$defs/spread"
+          },
+          "stages": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "stage",
+                "p50_us"
+              ],
+              "properties": {
+                "stage": {
+                  "enum": [
+                    "decode",
+                    "label",
+                    "codec",
+                    "policy",
+                    "audit",
+                    "encode"
+                  ]
+                },
+                "p50_us": {
+                  "$ref": "#/$defs/spread"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "micro": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "label_1mb_p50_ms": {
+          "$ref": "#/$defs/spread"
+        },
+        "policy_cache_hit_p50_us": {
+          "$ref": "#/$defs/spread"
+        },
+        "mode_a_plan_overhead_us": {
+          "$ref": "#/$defs/spread"
+        }
+      }
+    },
+    "budgets": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "target",
+          "measured",
+          "unit",
+          "met"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "target": {
+            "type": "number"
+          },
+          "measured": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "unit": {
+            "type": "string"
+          },
+          "met": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "adr": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "spread": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "median",
+        "min",
+        "max"
+      ],
+      "properties": {
+        "median": {
+          "type": "number"
+        },
+        "min": {
+          "type": "number"
+        },
+        "max": {
+          "type": "number"
+        }
+      }
+    }
+  }
+}

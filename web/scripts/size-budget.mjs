@@ -1,6 +1,6 @@
 // Bundle budgets, checked after `npm run build`:
 //   initial JavaScript (entry chunk plus static imports) <= 120 KB gzip
-//   CSS (all emitted .css files)                          <= 25 KB gzip
+//   CSS loaded by the app entry                           <= 25 KB gzip
 // Exits non-zero when a budget is exceeded or the build output is missing.
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -25,8 +25,8 @@ const visit = (key) => {
   for (const c of chunk.css ?? []) css.add(c);
   for (const dep of chunk.imports ?? []) visit(dep);
 };
-for (const [key, chunk] of Object.entries(manifest)) if (chunk.isEntry) visit(key);
-for (const chunk of Object.values(manifest)) for (const c of chunk.css ?? []) css.add(c);
+// Only the app entry counts; the component gallery is a separate page.
+visit("index.html");
 const gz = (file) => gzipSync(readFileSync(join(dist, file)), { level: 9 }).length;
 const kb = (n) => `${(n / KB).toFixed(1)} KB`;
 const js = [...initial].filter((f) => f.endsWith(".js")).reduce((n, f) => n + gz(f), 0);

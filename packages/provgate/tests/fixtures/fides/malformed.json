@@ -1,0 +1,8 @@
+[
+  {"com.github.ifc/labels": {"$": {"integrity": "trusted"}}},
+  {"com.github.ifc/labels": {"$": {"integrity": "very", "confidentiality": ["public"]}}},
+  {"com.github.ifc/labels": {"$[*]": {"integrity": "trusted", "confidentiality": ["public"]}}},
+  {"com.github.ifc/labels": {"$": "not-a-dict"}},
+  {"com.github.ifc/labels": {}},
+  {"com.github.ifc/labels": ["$"]}
+]

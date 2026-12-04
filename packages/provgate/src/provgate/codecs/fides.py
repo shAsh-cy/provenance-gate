@@ -1,0 +1,123 @@
+"""Codec for the fides-gateway label convention (primary; read and write).
+
+Wire shape: ``_meta["com.github.ifc/labels"]`` maps RFC 9535 singular JSONPath
+strings (``$`` is the whole-result fallback) to
+``{"integrity": "trusted" | "untrusted", "confidentiality": [readers]}`` where
+the reader list ``["public"]`` means anyone.
+
+Mapping (documented in docs/INTEROP.md):
+
+- ``trusted_user`` and ``trusted_tool`` encode as ``trusted``; ``trusted``
+  decodes as ``trusted_tool``. The distinction is lost, downward.
+- Public data readable by anyone encodes as ``["public"]``; a reader set as its
+  sorted list. The principal name ``public`` is therefore reserved.
+- fides-gateway has no confidentiality levels. Non-public data with readers ANY
+  encodes as ``[]`` (no reader), so a fides-gateway consumer sees it as
+  maximally confidential rather than public.
+- We carry the exact level and the ANY marker in our own key
+  ``_meta["io.github.shash-cy.provgate/confidentiality"]`` (path to
+  ``{"level": ..., "any": bool}``). Without it, a reader list other than
+  ``["public"]`` decodes as ``secret``: the most restrictive preimage.
+
+This module must not decide whether decoded labels are trusted.
+"""
+
+from __future__ import annotations
+
+from mcp_relay.types import JsonObject, JsonValue
+
+from provgate.codecs.base import CodecError
+from provgate.jsonpath import JsonPathError, format_path, parse
+from provgate.labelmap import LabelMap
+from provgate.labels import ANY, Confidentiality, Integrity, Label, Readers
+
+LABELS_KEY = "com.github.ifc/labels"
+CONF_KEY = "io.github.shash-cy.provgate/confidentiality"
+PUBLIC_READER = "public"
+
+
+class FidesCodec:
+    name = "fides-gateway"
+    experimental = False
+
+    def decode(self, meta: JsonObject) -> LabelMap | None:
+        block = meta.get(LABELS_KEY)
+        if block is None:
+            return None
+        if not isinstance(block, dict) or not block:
+            raise CodecError("label block must be a non-empty object")
+        extensions = _extensions(meta.get(CONF_KEY))
+        entries = {}
+        for key, raw in block.items():
+            try:
+                path = parse(key)
+            except JsonPathError as exc:
+                raise CodecError("label key is not a singular JSONPath") from exc
+            entries[path] = _decode_label(raw, extensions.get(format_path(path)))
+        if () not in entries:
+            entries[()] = Label.join_all(entries.values())
+        return LabelMap(
+            tuple(sorted(entries.items(), key=lambda kv: (len(kv[0]), format_path(kv[0]))))
+        )
+
+    def encode(self, labels: LabelMap) -> JsonObject:
+        block: JsonObject = {}
+        extensions: JsonObject = {}
+        for path, label in labels.string_items():
+            block[path] = {
+                "integrity": "untrusted" if label.integrity == Integrity.UNTRUSTED else "trusted",
+                "confidentiality": _encode_readers(label),
+            }
+            extensions[path] = {"level": label.confidentiality.wire, "any": label.readers.is_any}
+        return {LABELS_KEY: block, CONF_KEY: extensions}
+
+
+def _encode_readers(label: Label) -> list[JsonValue]:
+    if not label.readers.is_any:
+        return list(label.readers.sorted() or ())
+    if label.confidentiality == Confidentiality.PUBLIC:
+        return [PUBLIC_READER]
+    return []
+
+
+def _extensions(raw: JsonValue) -> dict[str, tuple[Confidentiality, bool]]:
+    """Our per-path extension: exact level and the readers-ANY marker. Bad entries are ignored."""
+    if not isinstance(raw, dict):
+        return {}
+    out: dict[str, tuple[Confidentiality, bool]] = {}
+    for key, value in raw.items():
+        if not isinstance(value, dict):
+            continue
+        level, any_marker = value.get("level"), value.get("any")
+        if not isinstance(level, str) or level.upper() not in Confidentiality.__members__:
+            continue
+        try:
+            out[format_path(parse(key))] = (Confidentiality.from_wire(level), any_marker is True)
+        except JsonPathError:
+            continue
+    return out
+
+
+def _decode_label(raw: JsonValue, extension: tuple[Confidentiality, bool] | None) -> Label:
+    if not isinstance(raw, dict):
+        raise CodecError("label entry must be an object")
+    integrity_raw = raw.get("integrity")
+    if integrity_raw == "trusted":
+        integrity = Integrity.TRUSTED_TOOL
+    elif integrity_raw == "untrusted":
+        integrity = Integrity.UNTRUSTED
+    else:
+        raise CodecError("integrity must be trusted or untrusted")
+    readers_raw = raw.get("confidentiality")
+    if not isinstance(readers_raw, list) or not all(isinstance(r, str) for r in readers_raw):
+        raise CodecError("confidentiality must be a list of reader names")
+    names = frozenset(str(r) for r in readers_raw)
+    if PUBLIC_READER in names:
+        # The extension can only raise the level of public data, never lower it.
+        level = extension[0] if extension is not None else Confidentiality.PUBLIC
+        return Label(integrity, level, ANY)
+    if extension is None:
+        return Label(integrity, Confidentiality.SECRET, Readers(names))
+    level, any_marker = extension
+    readers = ANY if any_marker and not names else Readers(names)
+    return Label(integrity, level, readers)

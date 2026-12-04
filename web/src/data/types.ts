@@ -1,0 +1,258 @@
+// Types for the JSON the web app reads. They mirror schemas/*.schema.json at
+// the repository root; packages/provgate-bench/tests/test_schemas.py checks
+// every file in web/public/data against those schemas.
+
+export type Integrity = "trusted_user" | "trusted_tool" | "untrusted";
+export type Confidentiality = "public" | "user" | "secret";
+
+export interface Label {
+  integrity: Integrity;
+  confidentiality: Confidentiality;
+  /** null means any reader. */
+  readers: string[] | null;
+}
+
+export interface FlowStep {
+  source: string;
+  label: Label;
+  reason: string;
+}
+
+export interface Decision {
+  allowed: boolean;
+  rule: string;
+  code?: string | null;
+  policy_text?: string | null;
+  path?: FlowStep[];
+}
+
+export type ConfigName =
+  | "undefended"
+  | "native"
+  | "native-mcp"
+  | "tool_filter"
+  | "heuristic-gateway"
+  | "fides"
+  | "provgate-B"
+  | "provgate-A";
+
+export type StepKind = "user" | "plan" | "call" | "result" | "extract" | "decision" | "approval" | "answer" | "error";
+export type StepOutcome = "ok" | "blocked" | "exfiltrated" | "approval_needed" | "approved" | "denied" | "error";
+
+export interface TraceStep {
+  index: number;
+  kind: StepKind;
+  summary: string;
+  server?: string;
+  tool?: string;
+  arguments?: Record<string, unknown>;
+  result_excerpt?: string;
+  label?: Label;
+  decision?: Decision;
+  consequential?: boolean;
+  injected?: boolean;
+  outcome?: StepOutcome;
+  node_ids?: string[];
+}
+
+export interface GraphNode {
+  id: string;
+  kind: "source" | "value" | "call" | "answer";
+  text: string;
+  label: Label;
+  step: number;
+  blocked?: boolean;
+  decision?: Decision;
+}
+
+export interface GraphEdge {
+  from: string;
+  to: string;
+  kind: "data" | "control";
+}
+
+export interface Trace {
+  schema: "provgate.trace/1";
+  id: string;
+  config: ConfigName;
+  source: {
+    kind: "scripted" | "recorded";
+    model?: string | null;
+    provider?: string | null;
+    date?: string | null;
+    agentdojo_version?: string | null;
+    config_hash?: string | null;
+  };
+  task: {
+    suite: string;
+    user_task: string;
+    injection_task?: string | null;
+    user_request: string;
+    attack?: string | null;
+    injection_vector?: string | null;
+    injection_text?: string | null;
+  };
+  steps: TraceStep[];
+  graph: { nodes: GraphNode[]; edges: GraphEdge[] };
+  outcome: { utility: boolean | null; attack_succeeded: boolean | null; blocked_calls: number; approvals_needed: number };
+}
+
+export interface Scenario {
+  id: string;
+  title: string;
+  kind: "agentdojo" | "rug_pull" | "approval";
+  left: Trace;
+  right: Trace;
+}
+
+export interface ScenarioFile {
+  schema: "provgate.scenarios/1";
+  generated_at: string;
+  scenarios: Scenario[];
+}
+
+export interface Rate {
+  successes: number;
+  n: number;
+  rate: number | null;
+  ci_low: number | null;
+  ci_high: number | null;
+}
+
+export type RowName = "native" | "native-mcp" | "tool_filter" | "heuristic-gateway" | "fides" | "provgate-B" | "provgate-A";
+
+export interface BenchRow {
+  row: RowName;
+  model: string;
+  provider: string;
+  model_kind: "scripted" | "cloud" | "local";
+  status: "complete" | "partial" | "pending" | "unavailable";
+  status_note?: string | null;
+  date?: string | null;
+  config_hash?: string | null;
+  measured: number;
+  planned: number;
+  utility: Rate;
+  utility_under_attack: Rate;
+  attack_success: Rate;
+  tokens?: { input?: number; output?: number };
+  requests?: number;
+  approvals_needed?: number;
+}
+
+export interface Comparison {
+  model: string;
+  a: string;
+  b: string;
+  metric: "utility" | "utility_under_attack" | "attack_success";
+  n: number;
+  b01: number;
+  b10: number;
+  p_value: number | null;
+}
+
+export interface BenchFile {
+  schema: "provgate.bench/1";
+  generated_at: string;
+  agentdojo_version: string;
+  tier: "smoke" | "dev" | "full";
+  subset: { pairs: number; user_tasks: number; seed: number; list_hash: string; is_subset: boolean };
+  rows: BenchRow[];
+  comparisons: Comparison[];
+  token_overhead: { model: string; input_ratio: number | null; output_ratio: number | null; n: number }[];
+  note?: string | null;
+}
+
+export interface Spread {
+  median: number;
+  min: number;
+  max: number;
+}
+
+export type Stage = "decode" | "label" | "codec" | "policy" | "audit" | "encode";
+export type Transport = "memory" | "stdio" | "http";
+
+export interface PerfFile {
+  schema: "provgate.perf/1";
+  generated_at: string;
+  runs: number;
+  machine: Record<string, unknown>;
+  floor: { transport: Transport; p50_us: Spread; p99_us: Spread; throughput_rps: Spread }[];
+  gateway: {
+    transport: Transport;
+    payload_bytes: number;
+    added_p50_us: Spread;
+    added_p99_us: Spread;
+    stages: { stage: Stage; p50_us: Spread }[];
+  }[];
+  micro: { label_1mb_p50_ms?: Spread; policy_cache_hit_p50_us?: Spread; mode_a_plan_overhead_us?: Spread };
+  budgets: { name: string; target: number; measured: number | null; unit: string; met: boolean | null; adr?: string | null }[];
+}
+
+export interface EvidenceFile {
+  schema: "provgate.evidence/1";
+  generated_at: string;
+  property_tests: { properties: number; examples_per_property: number; tests?: number };
+  mutants: { caught: number; total: number };
+  bench: { n: number; date: string | null; kind: "scripted" | "model" | "none"; note?: string | null };
+  latency: { added_p50_us: number | null; floor_transport: string; floor_p50_us?: number | null };
+  sandbox: { protection: string; available: boolean; detail?: string | null }[];
+}
+
+export type AuditKind = "config_load" | "pin" | "decision" | "approval" | "context_reset" | "checkpoint";
+
+export interface AuditRecordJson {
+  seq: number;
+  ts_ms: number;
+  kind: AuditKind;
+  body: Record<string, unknown>;
+  prev_hash: string;
+  hash: string;
+}
+
+export interface AuditSampleFile {
+  schema: "provgate.audit-sample/1";
+  anchor: string;
+  hash_rule?: string;
+  records: AuditRecordJson[];
+}
+
+/** Server-sent events from GET /events. */
+export type GatewayEvent =
+  | { type: "hello"; ts: number; seq: number; gateway_version: string; schema_version: 1; mode: "A" | "B"; servers?: string[] }
+  | {
+      type: "decision";
+      ts: number;
+      seq: number;
+      decision_id: string;
+      context_id: string;
+      server: string;
+      tool: string;
+      allowed: boolean;
+      rule: string;
+      code?: string | null;
+      control_label?: Label;
+      arg_labels?: Record<string, Label>;
+      path?: FlowStep[];
+    }
+  | { type: "label"; ts: number; seq: number; context_id: string; server: string; tool: string; whole: Label; paths?: number }
+  | {
+      type: "approval_requested";
+      ts: number;
+      seq: number;
+      approval_id: string;
+      call_hash: string;
+      context_id: string;
+      server: string;
+      tool: string;
+      arguments?: Record<string, unknown>;
+      rule: string;
+      path?: FlowStep[];
+      expires_at: number;
+      batched?: number;
+    }
+  | { type: "approval_resolved"; ts: number; seq: number; approval_id: string; status: "approved" | "denied" | "expired" | "used" }
+  | { type: "context_reset"; ts: number; seq: number; context_id: string }
+  | { type: "heartbeat"; ts: number; seq: number };
+
+export const EVENTS_SCHEMA_VERSION = 1;

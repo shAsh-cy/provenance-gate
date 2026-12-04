@@ -53,6 +53,8 @@ ignore = [
 "**/tests/**" = ["ANN", "S", "PLR", "N802"]
 "**/conftest.py" = ["ANN"]
 "scripts/**" = ["T20", "S603", "S607"]
+"scripts/write_schemas.py" = ["E501"]
+"bench/perf/spike_*.py" = ["PLC0415", "S603", "T20", "ANN"]
 
 [tool.ruff.lint.flake8-tidy-imports]
 ban-relative-imports = "all"
@@ -101,3 +103,9 @@ name = "Dependency direction: relay <- provgate <- agent <- bench"
 type = "layers"
 layers = ["provgate_bench", "provgate_agent", "provgate", "mcp_relay"]
 
+
+[[tool.importlinter.contracts]]
+name = "The label kernel imports nothing from the rest of provgate"
+type = "forbidden"
+source_modules = ["provgate.labels"]
+forbidden_modules = ["provgate.gateway", "provgate.policy", "provgate.codecs", "provgate.audit", "provgate.cli", "mcp_relay"]

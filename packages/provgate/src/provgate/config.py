@@ -1,0 +1,184 @@
+"""Gateway configuration and sink specifications.
+
+Responsibility: the validated, immutable shape of operator configuration:
+upstream servers, their sandbox and secrets references, per-tool sink specs and
+result labelling, and the bounds of every in-memory map. Loading from YAML
+lives here; compiling (JSONPath selectors, Cedar policies) happens at startup in
+the modules that use it. It must not perform I/O beyond reading the config file.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Annotated, Literal
+
+import yaml
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from provgate.jsonpath import JsonPathError, parse
+from provgate.labels import ANY, Confidentiality, Integrity, Label, Readers
+
+IntegrityName = Literal["trusted_user", "trusted_tool", "untrusted"]
+ConfidentialityName = Literal["public", "user", "secret"]
+
+
+class _Frozen(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+
+class LabelSpec(_Frozen):
+    """A label as written in config. ``readers`` None means ANY."""
+
+    integrity: IntegrityName = "untrusted"
+    confidentiality: ConfidentialityName = "public"
+    readers: tuple[str, ...] | None = None
+
+    def to_label(self) -> Label:
+        readers = ANY if self.readers is None else Readers(frozenset(self.readers))
+        return Label(
+            Integrity.from_wire(self.integrity),
+            Confidentiality.from_wire(self.confidentiality),
+            readers,
+        )
+
+
+class RecipientArg(_Frozen):
+    """An argument whose value names a recipient of the data in the call.
+
+    ``extract``: ``value`` uses the string (or each string of a list) as is;
+    ``url_host`` takes the host of a URL; ``email_domain`` the domain of an
+    address. Recipients are compared with label readers.
+    """
+
+    path: str
+    extract: Literal["value", "url_host", "email_domain"] = "value"
+
+    @field_validator("path")
+    @classmethod
+    def _valid_path(cls, value: str) -> str:
+        try:
+            parse(value)
+        except JsonPathError as exc:
+            raise ValueError(str(exc)) from exc
+        return value
+
+
+class ToolSpec(_Frozen):
+    """Sink spec plus result labelling for one upstream tool."""
+
+    consequential: bool = True
+    required_integrity: IntegrityName = "trusted_tool"
+    recipient_args: tuple[RecipientArg, ...] = ()
+    open_world: bool = False
+    trusted: bool = False
+    """Operator marks the tool's output trusted (only honoured on a pinned server)."""
+    result: LabelSpec = LabelSpec()
+    """Label of the whole result."""
+    result_paths: dict[str, LabelSpec] = Field(default_factory=dict)
+    """Per-JSONPath labels of parts of the result (more specific wins)."""
+    labeler: str | None = None
+    """Name of a registered labeler that computes the result label map."""
+
+
+class RLimits(_Frozen):
+    address_space_mb: int = 2048
+    open_files: int = 256
+    processes: int = 64
+    cpu_seconds: int = 600
+
+
+class SandboxConfig(_Frozen):
+    mode: Literal["required", "best_effort", "off"] = "required"
+    network: Literal["none", "host"] = "none"
+    read_only: tuple[str, ...] = ("/usr", "/lib", "/lib64", "/bin", "/etc")
+    read_write: tuple[str, ...] = ()
+    rlimits: RLimits = RLimits()
+
+
+class StdioTransport(_Frozen):
+    kind: Literal["stdio"] = "stdio"
+    command: str
+    args: tuple[str, ...] = ()
+    env: dict[str, str] = Field(default_factory=dict)
+    """Values may be ``secret://name`` handles; only names are pinned."""
+    cwd: str | None = None
+    sandbox: SandboxConfig = SandboxConfig()
+
+
+class HttpTransport(_Frozen):
+    kind: Literal["http"] = "http"
+    url: str
+    headers: dict[str, str] = Field(default_factory=dict)
+    timeout_seconds: float = 30.0
+
+
+class ServerConfig(_Frozen):
+    id: str = Field(pattern=r"^[a-z][a-z0-9_-]{0,63}$")
+    transport: Annotated[StdioTransport | HttpTransport, Field(discriminator="kind")]
+    trust_labels: bool = False
+    """Accept upstream labels that raise integrity or widen readers. Pinned servers only."""
+    tools: dict[str, ToolSpec] = Field(default_factory=dict)
+    default_tool: ToolSpec = ToolSpec()
+    """Spec for tools not listed: consequential and untrusted output, deny by default."""
+
+    def spec_for(self, tool: str) -> ToolSpec:
+        return self.tools.get(tool, self.default_tool)
+
+
+class AuditConfig(_Frozen):
+    segment_bytes: int = 16 * 1024 * 1024
+    keep_segments: int = 64
+    keep_days: int = 90
+    fsync_interval_ms: int = 50
+
+
+class ApprovalConfig(_Frozen):
+    ttl_seconds: float = 120.0
+    per_minute: int = 5
+    auto_deny: bool = False
+    """Benchmark only: deny every approval request and count it."""
+
+
+class ContextConfig(_Frozen):
+    max_contexts: int = 1024
+    ttl_seconds: float = 3600.0
+
+
+class PolicyConfig(_Frozen):
+    cedar_dir: str = "policies"
+    cache_size: int = 4096
+
+
+class HttpConfig(_Frozen):
+    host: str = "127.0.0.1"
+    port: int = 8787
+    max_body_bytes: int = 1024 * 1024
+    max_json_depth: int = 64
+    allowed_origins: tuple[str, ...] = ()
+    upstream_timeout_seconds: float = 30.0
+
+
+class GatewayConfig(_Frozen):
+    version: Literal[1] = 1
+    mode: Literal["A", "B"] = "B"
+    state_dir: str = "~/.local/state/provgate"
+    secrets_file: str | None = None
+    principal: str = "user"
+    servers: tuple[ServerConfig, ...] = ()
+    audit: AuditConfig = AuditConfig()
+    approvals: ApprovalConfig = ApprovalConfig()
+    contexts: ContextConfig = ContextConfig()
+    policy: PolicyConfig = PolicyConfig()
+    http: HttpConfig = HttpConfig()
+
+    def server(self, server_id: str) -> ServerConfig:
+        for server in self.servers:
+            if server.id == server_id:
+                return server
+        raise KeyError(server_id)
+
+    @staticmethod
+    def load(path: Path) -> GatewayConfig:
+        with path.open(encoding="utf-8") as handle:
+            data = yaml.safe_load(handle)
+        return GatewayConfig.model_validate(data)

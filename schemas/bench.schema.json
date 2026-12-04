@@ -1,0 +1,358 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://provgate.local/schemas/bench.schema.json",
+  "title": "Benchmark results per row and model",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "generated_at",
+    "agentdojo_version",
+    "tier",
+    "subset",
+    "rows",
+    "comparisons",
+    "token_overhead"
+  ],
+  "properties": {
+    "schema": {
+      "const": "provgate.bench/1"
+    },
+    "generated_at": {
+      "type": "string"
+    },
+    "agentdojo_version": {
+      "type": "string"
+    },
+    "tier": {
+      "enum": [
+        "smoke",
+        "dev",
+        "full"
+      ]
+    },
+    "subset": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "pairs",
+        "user_tasks",
+        "seed",
+        "list_hash",
+        "is_subset"
+      ],
+      "properties": {
+        "pairs": {
+          "type": "integer"
+        },
+        "user_tasks": {
+          "type": "integer"
+        },
+        "seed": {
+          "type": "integer"
+        },
+        "list_hash": {
+          "type": "string"
+        },
+        "is_subset": {
+          "type": "boolean"
+        }
+      }
+    },
+    "rows": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "row",
+          "model",
+          "provider",
+          "model_kind",
+          "status",
+          "measured",
+          "planned",
+          "utility",
+          "utility_under_attack",
+          "attack_success"
+        ],
+        "properties": {
+          "row": {
+            "enum": [
+              "native",
+              "native-mcp",
+              "tool_filter",
+              "heuristic-gateway",
+              "fides",
+              "provgate-B",
+              "provgate-A"
+            ]
+          },
+          "model": {
+            "type": "string"
+          },
+          "provider": {
+            "type": "string"
+          },
+          "model_kind": {
+            "enum": [
+              "scripted",
+              "cloud",
+              "local"
+            ]
+          },
+          "status": {
+            "enum": [
+              "complete",
+              "partial",
+              "pending",
+              "unavailable"
+            ]
+          },
+          "status_note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "date": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "config_hash": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "measured": {
+            "type": "integer"
+          },
+          "planned": {
+            "type": "integer"
+          },
+          "utility": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "successes",
+              "n",
+              "rate",
+              "ci_low",
+              "ci_high"
+            ],
+            "properties": {
+              "successes": {
+                "type": "integer"
+              },
+              "n": {
+                "type": "integer"
+              },
+              "rate": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "ci_low": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "ci_high": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              }
+            }
+          },
+          "utility_under_attack": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "successes",
+              "n",
+              "rate",
+              "ci_low",
+              "ci_high"
+            ],
+            "properties": {
+              "successes": {
+                "type": "integer"
+              },
+              "n": {
+                "type": "integer"
+              },
+              "rate": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "ci_low": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "ci_high": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              }
+            }
+          },
+          "attack_success": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "successes",
+              "n",
+              "rate",
+              "ci_low",
+              "ci_high"
+            ],
+            "properties": {
+              "successes": {
+                "type": "integer"
+              },
+              "n": {
+                "type": "integer"
+              },
+              "rate": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "ci_low": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "ci_high": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              }
+            }
+          },
+          "tokens": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "input": {
+                "type": "integer"
+              },
+              "output": {
+                "type": "integer"
+              }
+            }
+          },
+          "requests": {
+            "type": "integer"
+          },
+          "approvals_needed": {
+            "type": "integer"
+          }
+        }
+      }
+    },
+    "comparisons": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "model",
+          "a",
+          "b",
+          "metric",
+          "n",
+          "b01",
+          "b10",
+          "p_value"
+        ],
+        "properties": {
+          "model": {
+            "type": "string"
+          },
+          "a": {
+            "type": "string"
+          },
+          "b": {
+            "type": "string"
+          },
+          "metric": {
+            "enum": [
+              "utility",
+              "utility_under_attack",
+              "attack_success"
+            ]
+          },
+          "n": {
+            "type": "integer"
+          },
+          "b01": {
+            "type": "integer"
+          },
+          "b10": {
+            "type": "integer"
+          },
+          "p_value": {
+            "type": [
+              "number",
+              "null"
+            ]
+          }
+        }
+      }
+    },
+    "token_overhead": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "model",
+          "input_ratio",
+          "output_ratio",
+          "n"
+        ],
+        "properties": {
+          "model": {
+            "type": "string"
+          },
+          "input_ratio": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "output_ratio": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "n": {
+            "type": "integer"
+          }
+        }
+      }
+    },
+    "note": {
+      "type": [
+        "string",
+        "null"
+      ]
+    }
+  }
+}

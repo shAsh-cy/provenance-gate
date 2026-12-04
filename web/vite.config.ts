@@ -29,8 +29,14 @@ export const SECURITY_HEADERS: Record<string, string> = {
 
 export default defineConfig({
   plugins: [react()],
-  build: { manifest: true, target: "es2022", sourcemap: false, assetsInlineLimit: 0 },
-  preview: { port: 4173, strictPort: true, headers: SECURITY_HEADERS },
+  build: {
+    manifest: true,
+    target: "es2022",
+    sourcemap: false,
+    assetsInlineLimit: 0,
+    rolldownOptions: { input: { main: "index.html", gallery: "gallery.html" } },
+  },
+  preview: { port: 4317, strictPort: true, headers: SECURITY_HEADERS },
   test: {
     include: ["src/**/*.test.ts", "src/**/*.test.tsx"],
     environment: "jsdom",

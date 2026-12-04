@@ -1,0 +1,142 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://provgate.local/schemas/evidence.schema.json",
+  "title": "Evidence strip shown on every view; generated, never hand-written",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "generated_at",
+    "property_tests",
+    "mutants",
+    "bench",
+    "latency",
+    "sandbox"
+  ],
+  "properties": {
+    "schema": {
+      "const": "provgate.evidence/1"
+    },
+    "generated_at": {
+      "type": "string"
+    },
+    "property_tests": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "properties",
+        "examples_per_property"
+      ],
+      "properties": {
+        "properties": {
+          "type": "integer"
+        },
+        "examples_per_property": {
+          "type": "integer"
+        },
+        "tests": {
+          "type": "integer"
+        }
+      }
+    },
+    "mutants": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "caught",
+        "total"
+      ],
+      "properties": {
+        "caught": {
+          "type": "integer"
+        },
+        "total": {
+          "type": "integer"
+        }
+      }
+    },
+    "bench": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "n",
+        "date",
+        "kind"
+      ],
+      "properties": {
+        "n": {
+          "type": "integer"
+        },
+        "date": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "enum": [
+            "scripted",
+            "model",
+            "none"
+          ]
+        },
+        "note": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "latency": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "added_p50_us",
+        "floor_transport"
+      ],
+      "properties": {
+        "added_p50_us": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "floor_transport": {
+          "type": "string"
+        },
+        "floor_p50_us": {
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      }
+    },
+    "sandbox": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "protection",
+          "available"
+        ],
+        "properties": {
+          "protection": {
+            "type": "string"
+          },
+          "available": {
+            "type": "boolean"
+          },
+          "detail": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      }
+    }
+  }
+}

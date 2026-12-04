@@ -1,0 +1,14 @@
+{
+  "description": "Shorthand dotted keys normalise; missing $ falls back to the join of entries",
+  "meta": {
+    "com.github.ifc/labels": {
+      "$.content[0].text": {"integrity": "untrusted", "confidentiality": ["public"]},
+      "$['content'][1]['text']": {"integrity": "trusted", "confidentiality": ["alice", "bob"]}
+    }
+  },
+  "expected": {
+    "$": {"integrity": "untrusted", "confidentiality": "secret", "readers": ["alice", "bob"]},
+    "$['content'][0]['text']": {"integrity": "untrusted", "confidentiality": "public", "readers": null},
+    "$['content'][1]['text']": {"integrity": "trusted_tool", "confidentiality": "secret", "readers": ["alice", "bob"]}
+  }
+}

@@ -42,8 +42,8 @@ lint-py: ## ruff lint and format check
 	$(RUN) ruff format --check .
 
 fmt: ## apply ruff formatting and safe fixes
-	$(RUN) ruff check --fix .
 	$(RUN) ruff format .
+	-$(RUN) ruff check --fix --exit-zero .
 
 typecheck: ## mypy --strict on every package
 	$(RUN) mypy packages/mcp-relay/src packages/provgate/src packages/provgate-agent/src packages/provgate-bench/src
@@ -118,7 +118,7 @@ mutants: ## apply each injected bug to a clean worktree and run the general suit
 perf: ## latency floor and gateway overhead, median of PERF_RUNS runs
 	$(RUN) python -m provgate_bench.perf --runs $(PERF_RUNS) --out web/public/data/perf.json
 
-spike: ## Phase 0 passthrough floor spike (FastMCP proxy against raw SDK)
+spike: ## passthrough floor spike: FastMCP proxy against raw SDK (ADR 0009)
 	$(RUN) python bench/perf/spike_passthrough.py
 
 soak: ## gateway soak: mixed workload across 50 contexts, rotation and pruning on

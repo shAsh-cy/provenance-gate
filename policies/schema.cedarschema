@@ -1,0 +1,34 @@
+// Cedar schema for Provenance Gate operator policy.
+//
+// The lattice checks (P-T trusted action, P-F permitted flow) are not written
+// in Cedar: they run in the kernel before Cedar is asked (ADR 0004). Cedar
+// carries operator rules: which calls need approval, per-principal limits,
+// per-server and per-tool overrides. A call is forwarded only when the kernel
+// allows it AND Cedar permits it.
+//
+// Labels reach Cedar as small integers so rules can compare them:
+//   integrity:       0 untrusted, 1 trusted_tool, 2 trusted_user
+//   confidentiality: 0 public, 1 user, 2 secret
+
+entity Principal;
+entity Server;
+entity Tool in [Server] {
+  server: String,
+  name: String,
+  consequential: Bool,
+  open_world: Bool,
+};
+
+action "call" appliesTo {
+  principal: [Principal],
+  resource: [Tool],
+  context: {
+    mode: String,
+    // Join of every argument label and pc (mode A) or the context label (mode B).
+    integrity: Long,
+    confidentiality: Long,
+    readers_any: Bool,
+    recipients: Set<String>,
+    approved: Bool,
+  },
+};

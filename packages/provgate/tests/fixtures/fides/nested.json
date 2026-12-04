@@ -1,0 +1,13 @@
+{
+  "description": "Whole-result fallback plus a nested structuredContent field, as in fides-gateway tests",
+  "meta": {
+    "com.github.ifc/labels": {
+      "$": {"integrity": "untrusted", "confidentiality": ["user-s"]},
+      "$['structuredContent']['x']": {"integrity": "trusted", "confidentiality": ["public"]}
+    }
+  },
+  "expected": {
+    "$": {"integrity": "untrusted", "confidentiality": "secret", "readers": ["user-s"]},
+    "$['structuredContent']['x']": {"integrity": "trusted_tool", "confidentiality": "public", "readers": null}
+  }
+}

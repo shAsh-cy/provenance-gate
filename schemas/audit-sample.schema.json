@@ -1,0 +1,66 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://provgate.local/schemas/audit-sample.schema.json",
+  "title": "A sample audit log segment for in-browser verification",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "anchor",
+    "records"
+  ],
+  "properties": {
+    "schema": {
+      "const": "provgate.audit-sample/1"
+    },
+    "anchor": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "hash_rule": {
+      "type": "string"
+    },
+    "records": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "seq",
+          "ts_ms",
+          "kind",
+          "body",
+          "prev_hash",
+          "hash"
+        ],
+        "properties": {
+          "seq": {
+            "type": "integer"
+          },
+          "ts_ms": {
+            "type": "integer"
+          },
+          "kind": {
+            "enum": [
+              "config_load",
+              "pin",
+              "decision",
+              "approval",
+              "context_reset",
+              "checkpoint"
+            ]
+          },
+          "body": {
+            "type": "object"
+          },
+          "prev_hash": {
+            "type": "string"
+          },
+          "hash": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}

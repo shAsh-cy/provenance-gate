@@ -1,0 +1,351 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://provgate.local/schemas/events.schema.json",
+  "title": "Gateway local event stream (GET /events, text/event-stream, one JSON object per data line)",
+  "oneOf": [
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "ts",
+        "seq",
+        "gateway_version",
+        "schema_version",
+        "mode"
+      ],
+      "properties": {
+        "type": {
+          "const": "hello"
+        },
+        "ts": {
+          "type": "number"
+        },
+        "seq": {
+          "type": "integer"
+        },
+        "gateway_version": {
+          "type": "string"
+        },
+        "schema_version": {
+          "const": 1
+        },
+        "mode": {
+          "enum": [
+            "A",
+            "B"
+          ]
+        },
+        "servers": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "ts",
+        "seq",
+        "decision_id",
+        "context_id",
+        "server",
+        "tool",
+        "allowed",
+        "rule"
+      ],
+      "properties": {
+        "type": {
+          "const": "decision"
+        },
+        "ts": {
+          "type": "number"
+        },
+        "seq": {
+          "type": "integer"
+        },
+        "decision_id": {
+          "type": "string"
+        },
+        "context_id": {
+          "type": "string"
+        },
+        "server": {
+          "type": "string"
+        },
+        "tool": {
+          "type": "string"
+        },
+        "allowed": {
+          "type": "boolean"
+        },
+        "rule": {
+          "type": "string"
+        },
+        "code": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "control_label": {
+          "$ref": "#/$defs/label"
+        },
+        "arg_labels": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/label"
+          }
+        },
+        "path": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/flow_step"
+          }
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "ts",
+        "seq",
+        "context_id",
+        "server",
+        "tool",
+        "whole"
+      ],
+      "properties": {
+        "type": {
+          "const": "label"
+        },
+        "ts": {
+          "type": "number"
+        },
+        "seq": {
+          "type": "integer"
+        },
+        "context_id": {
+          "type": "string"
+        },
+        "server": {
+          "type": "string"
+        },
+        "tool": {
+          "type": "string"
+        },
+        "whole": {
+          "$ref": "#/$defs/label"
+        },
+        "paths": {
+          "type": "integer"
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "ts",
+        "seq",
+        "approval_id",
+        "call_hash",
+        "context_id",
+        "server",
+        "tool",
+        "rule",
+        "expires_at"
+      ],
+      "properties": {
+        "type": {
+          "const": "approval_requested"
+        },
+        "ts": {
+          "type": "number"
+        },
+        "seq": {
+          "type": "integer"
+        },
+        "approval_id": {
+          "type": "string"
+        },
+        "call_hash": {
+          "type": "string"
+        },
+        "context_id": {
+          "type": "string"
+        },
+        "server": {
+          "type": "string"
+        },
+        "tool": {
+          "type": "string"
+        },
+        "arguments": {
+          "type": "object"
+        },
+        "rule": {
+          "type": "string"
+        },
+        "path": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/flow_step"
+          }
+        },
+        "expires_at": {
+          "type": "number"
+        },
+        "batched": {
+          "type": "integer",
+          "description": "Further requests collapsed into this one by the rate limit."
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "ts",
+        "seq",
+        "approval_id",
+        "status"
+      ],
+      "properties": {
+        "type": {
+          "const": "approval_resolved"
+        },
+        "ts": {
+          "type": "number"
+        },
+        "seq": {
+          "type": "integer"
+        },
+        "approval_id": {
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "approved",
+            "denied",
+            "expired",
+            "used"
+          ]
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "ts",
+        "seq",
+        "context_id"
+      ],
+      "properties": {
+        "type": {
+          "const": "context_reset"
+        },
+        "ts": {
+          "type": "number"
+        },
+        "seq": {
+          "type": "integer"
+        },
+        "context_id": {
+          "type": "string"
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "ts",
+        "seq"
+      ],
+      "properties": {
+        "type": {
+          "const": "heartbeat"
+        },
+        "ts": {
+          "type": "number"
+        },
+        "seq": {
+          "type": "integer"
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "label": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "integrity",
+        "confidentiality",
+        "readers"
+      ],
+      "properties": {
+        "integrity": {
+          "enum": [
+            "trusted_user",
+            "trusted_tool",
+            "untrusted"
+          ]
+        },
+        "confidentiality": {
+          "enum": [
+            "public",
+            "user",
+            "secret"
+          ]
+        },
+        "readers": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "uniqueItems": true
+            }
+          ]
+        }
+      }
+    },
+    "flow_step": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "source",
+        "label",
+        "reason"
+      ],
+      "properties": {
+        "source": {
+          "type": "string"
+        },
+        "label": {
+          "$ref": "#/$defs/label"
+        },
+        "reason": {
+          "type": "string"
+        }
+      }
+    }
+  }
+}

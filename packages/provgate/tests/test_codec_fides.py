@@ -1,0 +1,84 @@
+"""fides-gateway convention codec: fixtures and round-trip properties (I11)."""
+
+import json
+from pathlib import Path
+
+import pytest
+from hypothesis import given
+from provgate.codecs.base import CodecError
+from provgate.codecs.fides import CONF_KEY, LABELS_KEY, FidesCodec
+from provgate.jsonpath import parse
+from provgate.labelmap import LabelMap
+from provgate.labels import ANY, Confidentiality, Integrity, Label, Readers
+from provgate.testing import label_maps
+
+FIXTURES = Path(__file__).parent / "fixtures" / "fides"
+CODEC = FidesCodec()
+
+
+def _label(spec: dict[str, object]) -> Label:
+    readers = spec["readers"]
+    return Label(
+        Integrity.from_wire(str(spec["integrity"])),
+        Confidentiality.from_wire(str(spec["confidentiality"])),
+        ANY if readers is None else Readers(frozenset(readers)),  # type: ignore[arg-type]
+    )
+
+
+@pytest.mark.parametrize("name", ["nested", "dotted_keys", "with_levels"])
+def test_fixture_decodes(name: str) -> None:
+    case = json.loads((FIXTURES / f"{name}.json").read_text())
+    decoded = CODEC.decode(case["meta"])
+    assert decoded is not None
+    expected = {parse(k): _label(v) for k, v in case["expected"].items()}
+    assert decoded.as_dict() == expected
+
+
+@pytest.mark.parametrize("meta", json.loads((FIXTURES / "malformed.json").read_text()))
+def test_malformed_raises(meta: dict[str, object]) -> None:
+    with pytest.raises(CodecError):
+        CODEC.decode(meta)  # type: ignore[arg-type]
+
+
+def test_absent_is_none() -> None:
+    assert CODEC.decode({"other": 1}) is None
+
+
+def test_encode_shape() -> None:
+    lm = LabelMap.whole(Label(Integrity.TRUSTED_USER, Confidentiality.USER, Readers.of("b", "a")))
+    meta = CODEC.encode(lm)
+    assert meta[LABELS_KEY] == {"$": {"integrity": "trusted", "confidentiality": ["a", "b"]}}
+    assert meta[CONF_KEY] == {"$": {"level": "user", "any": False}}
+
+
+def test_non_public_any_encodes_as_no_reader() -> None:
+    meta = CODEC.encode(LabelMap.whole(Label(Integrity.UNTRUSTED, Confidentiality.SECRET, ANY)))
+    assert meta[LABELS_KEY] == {"$": {"integrity": "untrusted", "confidentiality": []}}
+    decoded = CODEC.decode(meta)
+    assert decoded is not None
+    assert decoded.root == Label(Integrity.UNTRUSTED, Confidentiality.SECRET, ANY)
+
+
+def _represented(label: Label) -> tuple[bool, Confidentiality, Readers]:
+    return (label.integrity == Integrity.UNTRUSTED, label.confidentiality, label.readers)
+
+
+@given(label_maps())
+def test_round_trip_lossless_on_represented_fields_and_never_upgrades(lm: LabelMap) -> None:
+    decoded = CODEC.decode(CODEC.encode(lm))
+    assert decoded is not None
+    for path, label in lm:
+        back = decoded.as_dict()[path]
+        assert label.flows_to(back), "decode(encode(L)) must be at least as restrictive as L"
+        assert _represented(back) == _represented(label)
+
+
+@given(label_maps())
+def test_round_trip_without_extension_never_upgrades(lm: LabelMap) -> None:
+    """A consumer that ignores our extension key still never sees a weaker label."""
+    meta = CODEC.encode(lm)
+    del meta[CONF_KEY]
+    decoded = CODEC.decode(meta)
+    assert decoded is not None
+    for path, label in lm:
+        assert label.flows_to(decoded.as_dict()[path])

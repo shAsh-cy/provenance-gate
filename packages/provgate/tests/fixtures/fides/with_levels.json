@@ -1,0 +1,12 @@
+{
+  "description": "Our extension key restores the level and the ANY marker fides-gateway cannot express",
+  "meta": {
+    "com.github.ifc/labels": {
+      "$": {"integrity": "trusted", "confidentiality": ["public"]}
+    },
+    "io.github.shash-cy.provgate/confidentiality": {"$": {"level": "secret", "any": true}}
+  },
+  "expected": {
+    "$": {"integrity": "trusted_tool", "confidentiality": "secret", "readers": null}
+  }
+}

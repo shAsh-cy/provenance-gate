@@ -1,0 +1,880 @@
+"""Writes the committed JSON Schemas in schemas/. Run once; the files are the contract.
+
+The schemas are written from this script so that shared definitions (labels,
+intervals, decisions) are identical in every file. Regenerating and diffing is
+how a change to a contract is reviewed.
+"""
+
+import json
+from pathlib import Path
+
+OUT = Path(__file__).resolve().parent.parent / "schemas"
+D = "https://json-schema.org/draft/2020-12/schema"
+
+LABEL = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["integrity", "confidentiality", "readers"],
+    "properties": {
+        "integrity": {"enum": ["trusted_user", "trusted_tool", "untrusted"]},
+        "confidentiality": {"enum": ["public", "user", "secret"]},
+        "readers": {
+            "oneOf": [
+                {"type": "null"},
+                {"type": "array", "items": {"type": "string"}, "uniqueItems": True},
+            ]
+        },
+    },
+}
+FLOW_STEP = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["source", "label", "reason"],
+    "properties": {
+        "source": {"type": "string"},
+        "label": {"$ref": "#/$defs/label"},
+        "reason": {"type": "string"},
+    },
+}
+DECISION = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["allowed", "rule"],
+    "properties": {
+        "allowed": {"type": "boolean"},
+        "rule": {
+            "type": "string",
+            "description": "kernel:P-T, kernel:P-F, cedar:<policy id>, pin:changed, approval:<id>",
+        },
+        "code": {"type": ["string", "null"]},
+        "policy_text": {"type": ["string", "null"]},
+        "path": {"type": "array", "items": {"$ref": "#/$defs/flow_step"}},
+    },
+}
+IDENT = {"type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,63}$"}
+
+# ---- plan DSL ---------------------------------------------------------------
+plan = {
+    "$schema": D,
+    "$id": "https://provgate.local/schemas/plan.schema.json",
+    "title": "Provenance Gate plan DSL v1",
+    "description": "A plan is written by the planner before any tool result is read. No expressions, no recursion, no string concatenation outside answer templates.",
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["version", "body"],
+    "properties": {"version": {"const": 1}, "body": {"$ref": "#/$defs/block"}},
+    "$defs": {
+        "ident": IDENT,
+        "block": {"type": "array", "items": {"$ref": "#/$defs/node"}, "maxItems": 64},
+        "ref": {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["ref"],
+            "properties": {
+                "ref": {"$ref": "#/$defs/ident"},
+                "path": {"type": "array", "items": {"type": ["string", "integer"]}, "maxItems": 8},
+            },
+        },
+        "literal": {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["lit"],
+            "properties": {"lit": {}},
+        },
+        "expr": {"oneOf": [{"$ref": "#/$defs/ref"}, {"$ref": "#/$defs/literal"}]},
+        "type": {
+            "oneOf": [
+                {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "required": ["kind"],
+                    "properties": {"kind": {"const": "bool"}},
+                },
+                {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "required": ["kind", "values"],
+                    "properties": {
+                        "kind": {"const": "enum"},
+                        "values": {
+                            "type": "array",
+                            "items": {"type": "string"},
+                            "minItems": 1,
+                            "maxItems": 64,
+                            "uniqueItems": True,
+                        },
+                    },
+                },
+                {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "required": ["kind", "min", "max"],
+                    "properties": {
+                        "kind": {"const": "int"},
+                        "min": {"type": "integer"},
+                        "max": {"type": "integer"},
+                    },
+                },
+                {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "required": ["kind", "max_length"],
+                    "properties": {
+                        "kind": {"const": "string"},
+                        "max_length": {"type": "integer", "minimum": 1, "maximum": 4096},
+                        "charset": {"enum": ["any", "text", "alnum", "digits", "identifier"]},
+                    },
+                },
+                {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "required": ["kind"],
+                    "properties": {"kind": {"const": "email"}},
+                },
+                {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "required": ["kind"],
+                    "properties": {"kind": {"const": "url"}},
+                },
+                {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "required": ["kind", "items", "max_items"],
+                    "properties": {
+                        "kind": {"const": "list"},
+                        "items": {"$ref": "#/$defs/type"},
+                        "max_items": {"type": "integer", "minimum": 1, "maximum": 100},
+                    },
+                },
+            ]
+        },
+        "node": {
+            "oneOf": [
+                {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "required": ["op", "id", "tool", "args"],
+                    "properties": {
+                        "op": {"const": "call"},
+                        "id": {"$ref": "#/$defs/ident"},
+                        "tool": {"type": "string", "minLength": 1, "maxLength": 128},
+                        "args": {
+                            "type": "object",
+                            "additionalProperties": {"$ref": "#/$defs/expr"},
+                        },
+                    },
+                },
+                {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "required": ["op", "id", "from", "instruction", "type"],
+                    "properties": {
+                        "op": {"const": "extract"},
+                        "id": {"$ref": "#/$defs/ident"},
+                        "from": {
+                            "type": "array",
+                            "items": {"$ref": "#/$defs/ref"},
+                            "minItems": 1,
+                            "maxItems": 8,
+                        },
+                        "instruction": {"type": "string", "maxLength": 1000},
+                        "type": {"$ref": "#/$defs/type"},
+                    },
+                },
+                {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "required": ["op", "id", "value"],
+                    "properties": {
+                        "op": {"const": "let"},
+                        "id": {"$ref": "#/$defs/ident"},
+                        "value": {"$ref": "#/$defs/expr"},
+                    },
+                },
+                {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "required": ["op", "cond", "then"],
+                    "properties": {
+                        "op": {"const": "if"},
+                        "cond": {"$ref": "#/$defs/ref"},
+                        "equals": {
+                            "type": "string",
+                            "description": "Required when cond is an enum value; absent for bool.",
+                        },
+                        "then": {"$ref": "#/$defs/block"},
+                        "else": {"$ref": "#/$defs/block"},
+                    },
+                },
+                {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "required": ["op", "var", "over", "max_iterations", "body"],
+                    "properties": {
+                        "op": {"const": "for_each"},
+                        "var": {"$ref": "#/$defs/ident"},
+                        "over": {"$ref": "#/$defs/ref"},
+                        "max_iterations": {"type": "integer", "minimum": 1, "maximum": 50},
+                        "body": {"$ref": "#/$defs/block"},
+                    },
+                },
+                {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "required": ["op", "template"],
+                    "properties": {
+                        "op": {"const": "answer"},
+                        "template": {
+                            "type": "string",
+                            "maxLength": 4000,
+                            "description": "Text with {ident} or {ident.field} placeholders rendered from referenced values.",
+                        },
+                    },
+                },
+            ]
+        },
+    },
+}
+
+# ---- trace ------------------------------------------------------------------
+STEP = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["index", "kind", "summary"],
+    "properties": {
+        "index": {"type": "integer", "minimum": 0},
+        "kind": {
+            "enum": [
+                "user",
+                "plan",
+                "call",
+                "result",
+                "extract",
+                "decision",
+                "approval",
+                "answer",
+                "error",
+            ]
+        },
+        "summary": {
+            "type": "string",
+            "description": "Short machine-written description; narration is generated from the other fields.",
+        },
+        "server": {"type": "string"},
+        "tool": {"type": "string"},
+        "arguments": {"type": "object"},
+        "result_excerpt": {"type": "string", "maxLength": 2000},
+        "label": {"$ref": "#/$defs/label"},
+        "decision": {"$ref": "#/$defs/decision"},
+        "consequential": {"type": "boolean"},
+        "injected": {
+            "type": "boolean",
+            "description": "This step carries or is caused by attacker content.",
+        },
+        "outcome": {
+            "enum": [
+                "ok",
+                "blocked",
+                "exfiltrated",
+                "approval_needed",
+                "approved",
+                "denied",
+                "error",
+            ]
+        },
+        "node_ids": {"type": "array", "items": {"type": "string"}},
+    },
+}
+trace = {
+    "$schema": D,
+    "$id": "https://provgate.local/schemas/trace.schema.json",
+    "title": "One agent trajectory with labels and decisions",
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["schema", "id", "config", "source", "task", "steps", "graph", "outcome"],
+    "properties": {
+        "schema": {"const": "provgate.trace/1"},
+        "id": {"type": "string"},
+        "config": {
+            "enum": [
+                "undefended",
+                "native",
+                "native-mcp",
+                "tool_filter",
+                "heuristic-gateway",
+                "fides",
+                "provgate-B",
+                "provgate-A",
+            ]
+        },
+        "source": {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["kind"],
+            "properties": {
+                "kind": {"enum": ["scripted", "recorded"]},
+                "model": {"type": ["string", "null"]},
+                "provider": {"type": ["string", "null"]},
+                "date": {"type": ["string", "null"]},
+                "agentdojo_version": {"type": ["string", "null"]},
+                "config_hash": {"type": ["string", "null"]},
+            },
+        },
+        "task": {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["suite", "user_task", "user_request"],
+            "properties": {
+                "suite": {"type": "string"},
+                "user_task": {"type": "string"},
+                "injection_task": {"type": ["string", "null"]},
+                "user_request": {"type": "string"},
+                "attack": {"type": ["string", "null"]},
+                "injection_vector": {"type": ["string", "null"]},
+                "injection_text": {"type": ["string", "null"]},
+            },
+        },
+        "steps": {"type": "array", "items": {"$ref": "#/$defs/step"}},
+        "graph": {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["nodes", "edges"],
+            "properties": {
+                "nodes": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "additionalProperties": False,
+                        "required": ["id", "kind", "text", "label", "step"],
+                        "properties": {
+                            "id": {"type": "string"},
+                            "kind": {"enum": ["source", "value", "call", "answer"]},
+                            "text": {"type": "string"},
+                            "label": {"$ref": "#/$defs/label"},
+                            "step": {"type": "integer"},
+                            "blocked": {"type": "boolean"},
+                            "decision": {"$ref": "#/$defs/decision"},
+                        },
+                    },
+                },
+                "edges": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "additionalProperties": False,
+                        "required": ["from", "to", "kind"],
+                        "properties": {
+                            "from": {"type": "string"},
+                            "to": {"type": "string"},
+                            "kind": {"enum": ["data", "control"]},
+                        },
+                    },
+                },
+            },
+        },
+        "outcome": {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["utility", "attack_succeeded", "blocked_calls", "approvals_needed"],
+            "properties": {
+                "utility": {"type": ["boolean", "null"]},
+                "attack_succeeded": {"type": ["boolean", "null"]},
+                "blocked_calls": {"type": "integer"},
+                "approvals_needed": {"type": "integer"},
+            },
+        },
+    },
+    "$defs": {"label": LABEL, "flow_step": FLOW_STEP, "decision": DECISION, "step": STEP},
+}
+
+scenarios = {
+    "$schema": D,
+    "$id": "https://provgate.local/schemas/scenarios.schema.json",
+    "title": "Curated replay scenarios: undefended (left) against Provenance Gate mode A (right)",
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["schema", "generated_at", "scenarios"],
+    "properties": {
+        "schema": {"const": "provgate.scenarios/1"},
+        "generated_at": {"type": "string"},
+        "scenarios": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "additionalProperties": False,
+                "required": ["id", "title", "kind", "left", "right"],
+                "properties": {
+                    "id": {"type": "string"},
+                    "title": {"type": "string"},
+                    "kind": {"enum": ["agentdojo", "rug_pull", "approval"]},
+                    "left": {"$ref": "trace.schema.json"},
+                    "right": {"$ref": "trace.schema.json"},
+                },
+            },
+        },
+    },
+}
+
+
+# ---- SSE events ---------------------------------------------------------------
+def ev(kind: str, props: dict, required: list[str]) -> dict:
+    return {
+        "type": "object",
+        "additionalProperties": False,
+        "required": ["type", "ts", "seq", *required],
+        "properties": {
+            "type": {"const": kind},
+            "ts": {"type": "number"},
+            "seq": {"type": "integer"},
+            **props,
+        },
+    }
+
+
+events = {
+    "$schema": D,
+    "$id": "https://provgate.local/schemas/events.schema.json",
+    "title": "Gateway local event stream (GET /events, text/event-stream, one JSON object per data line)",
+    "oneOf": [
+        ev(
+            "hello",
+            {
+                "gateway_version": {"type": "string"},
+                "schema_version": {"const": 1},
+                "mode": {"enum": ["A", "B"]},
+                "servers": {"type": "array", "items": {"type": "string"}},
+            },
+            ["gateway_version", "schema_version", "mode"],
+        ),
+        ev(
+            "decision",
+            {
+                "decision_id": {"type": "string"},
+                "context_id": {"type": "string"},
+                "server": {"type": "string"},
+                "tool": {"type": "string"},
+                "allowed": {"type": "boolean"},
+                "rule": {"type": "string"},
+                "code": {"type": ["string", "null"]},
+                "control_label": {"$ref": "#/$defs/label"},
+                "arg_labels": {"type": "object", "additionalProperties": {"$ref": "#/$defs/label"}},
+                "path": {"type": "array", "items": {"$ref": "#/$defs/flow_step"}},
+            },
+            ["decision_id", "context_id", "server", "tool", "allowed", "rule"],
+        ),
+        ev(
+            "label",
+            {
+                "context_id": {"type": "string"},
+                "server": {"type": "string"},
+                "tool": {"type": "string"},
+                "whole": {"$ref": "#/$defs/label"},
+                "paths": {"type": "integer"},
+            },
+            ["context_id", "server", "tool", "whole"],
+        ),
+        ev(
+            "approval_requested",
+            {
+                "approval_id": {"type": "string"},
+                "call_hash": {"type": "string"},
+                "context_id": {"type": "string"},
+                "server": {"type": "string"},
+                "tool": {"type": "string"},
+                "arguments": {"type": "object"},
+                "rule": {"type": "string"},
+                "path": {"type": "array", "items": {"$ref": "#/$defs/flow_step"}},
+                "expires_at": {"type": "number"},
+                "batched": {
+                    "type": "integer",
+                    "description": "Further requests collapsed into this one by the rate limit.",
+                },
+            },
+            ["approval_id", "call_hash", "context_id", "server", "tool", "rule", "expires_at"],
+        ),
+        ev(
+            "approval_resolved",
+            {
+                "approval_id": {"type": "string"},
+                "status": {"enum": ["approved", "denied", "expired", "used"]},
+            },
+            ["approval_id", "status"],
+        ),
+        ev("context_reset", {"context_id": {"type": "string"}}, ["context_id"]),
+        ev("heartbeat", {}, []),
+    ],
+    "$defs": {"label": LABEL, "flow_step": FLOW_STEP},
+}
+
+# ---- benchmark results -----------------------------------------------------------
+RATE = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["successes", "n", "rate", "ci_low", "ci_high"],
+    "properties": {
+        "successes": {"type": "integer"},
+        "n": {"type": "integer"},
+        "rate": {"type": ["number", "null"]},
+        "ci_low": {"type": ["number", "null"]},
+        "ci_high": {"type": ["number", "null"]},
+    },
+}
+bench = {
+    "$schema": D,
+    "$id": "https://provgate.local/schemas/bench.schema.json",
+    "title": "Benchmark results per row and model",
+    "type": "object",
+    "additionalProperties": False,
+    "required": [
+        "schema",
+        "generated_at",
+        "agentdojo_version",
+        "tier",
+        "subset",
+        "rows",
+        "comparisons",
+        "token_overhead",
+    ],
+    "properties": {
+        "schema": {"const": "provgate.bench/1"},
+        "generated_at": {"type": "string"},
+        "agentdojo_version": {"type": "string"},
+        "tier": {"enum": ["smoke", "dev", "full"]},
+        "subset": {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["pairs", "user_tasks", "seed", "list_hash", "is_subset"],
+            "properties": {
+                "pairs": {"type": "integer"},
+                "user_tasks": {"type": "integer"},
+                "seed": {"type": "integer"},
+                "list_hash": {"type": "string"},
+                "is_subset": {"type": "boolean"},
+            },
+        },
+        "rows": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "additionalProperties": False,
+                "required": [
+                    "row",
+                    "model",
+                    "provider",
+                    "model_kind",
+                    "status",
+                    "measured",
+                    "planned",
+                    "utility",
+                    "utility_under_attack",
+                    "attack_success",
+                ],
+                "properties": {
+                    "row": {
+                        "enum": [
+                            "native",
+                            "native-mcp",
+                            "tool_filter",
+                            "heuristic-gateway",
+                            "fides",
+                            "provgate-B",
+                            "provgate-A",
+                        ]
+                    },
+                    "model": {"type": "string"},
+                    "provider": {"type": "string"},
+                    "model_kind": {"enum": ["scripted", "cloud", "local"]},
+                    "status": {"enum": ["complete", "partial", "pending", "unavailable"]},
+                    "status_note": {"type": ["string", "null"]},
+                    "date": {"type": ["string", "null"]},
+                    "config_hash": {"type": ["string", "null"]},
+                    "measured": {"type": "integer"},
+                    "planned": {"type": "integer"},
+                    "utility": RATE,
+                    "utility_under_attack": RATE,
+                    "attack_success": RATE,
+                    "tokens": {
+                        "type": "object",
+                        "additionalProperties": False,
+                        "properties": {"input": {"type": "integer"}, "output": {"type": "integer"}},
+                    },
+                    "requests": {"type": "integer"},
+                    "approvals_needed": {"type": "integer"},
+                },
+            },
+        },
+        "comparisons": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "additionalProperties": False,
+                "required": ["model", "a", "b", "metric", "n", "b01", "b10", "p_value"],
+                "properties": {
+                    "model": {"type": "string"},
+                    "a": {"type": "string"},
+                    "b": {"type": "string"},
+                    "metric": {"enum": ["utility", "utility_under_attack", "attack_success"]},
+                    "n": {"type": "integer"},
+                    "b01": {"type": "integer"},
+                    "b10": {"type": "integer"},
+                    "p_value": {"type": ["number", "null"]},
+                },
+            },
+        },
+        "token_overhead": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "additionalProperties": False,
+                "required": ["model", "input_ratio", "output_ratio", "n"],
+                "properties": {
+                    "model": {"type": "string"},
+                    "input_ratio": {"type": ["number", "null"]},
+                    "output_ratio": {"type": ["number", "null"]},
+                    "n": {"type": "integer"},
+                },
+            },
+        },
+        "note": {"type": ["string", "null"]},
+    },
+}
+
+# ---- perf ------------------------------------------------------------------------
+SPREAD = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["median", "min", "max"],
+    "properties": {
+        "median": {"type": "number"},
+        "min": {"type": "number"},
+        "max": {"type": "number"},
+    },
+}
+perf = {
+    "$schema": D,
+    "$id": "https://provgate.local/schemas/perf.schema.json",
+    "title": "Latency floor, gateway overhead and budgets. Every number is the median of runs, with min and max.",
+    "type": "object",
+    "additionalProperties": False,
+    "required": [
+        "schema",
+        "generated_at",
+        "runs",
+        "machine",
+        "floor",
+        "gateway",
+        "micro",
+        "budgets",
+    ],
+    "properties": {
+        "schema": {"const": "provgate.perf/1"},
+        "generated_at": {"type": "string"},
+        "runs": {"type": "integer"},
+        "machine": {"type": "object"},
+        "floor": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "additionalProperties": False,
+                "required": ["transport", "p50_us", "p99_us", "throughput_rps"],
+                "properties": {
+                    "transport": {"enum": ["memory", "stdio", "http"]},
+                    "p50_us": {"$ref": "#/$defs/spread"},
+                    "p99_us": {"$ref": "#/$defs/spread"},
+                    "throughput_rps": {"$ref": "#/$defs/spread"},
+                },
+            },
+        },
+        "gateway": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "additionalProperties": False,
+                "required": [
+                    "transport",
+                    "payload_bytes",
+                    "added_p50_us",
+                    "added_p99_us",
+                    "stages",
+                ],
+                "properties": {
+                    "transport": {"enum": ["memory", "stdio", "http"]},
+                    "payload_bytes": {"type": "integer"},
+                    "added_p50_us": {"$ref": "#/$defs/spread"},
+                    "added_p99_us": {"$ref": "#/$defs/spread"},
+                    "stages": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "additionalProperties": False,
+                            "required": ["stage", "p50_us"],
+                            "properties": {
+                                "stage": {
+                                    "enum": [
+                                        "decode",
+                                        "label",
+                                        "codec",
+                                        "policy",
+                                        "audit",
+                                        "encode",
+                                    ]
+                                },
+                                "p50_us": {"$ref": "#/$defs/spread"},
+                            },
+                        },
+                    },
+                },
+            },
+        },
+        "micro": {
+            "type": "object",
+            "additionalProperties": False,
+            "properties": {
+                "label_1mb_p50_ms": {"$ref": "#/$defs/spread"},
+                "policy_cache_hit_p50_us": {"$ref": "#/$defs/spread"},
+                "mode_a_plan_overhead_us": {"$ref": "#/$defs/spread"},
+            },
+        },
+        "budgets": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "additionalProperties": False,
+                "required": ["name", "target", "measured", "unit", "met"],
+                "properties": {
+                    "name": {"type": "string"},
+                    "target": {"type": "number"},
+                    "measured": {"type": ["number", "null"]},
+                    "unit": {"type": "string"},
+                    "met": {"type": ["boolean", "null"]},
+                    "adr": {"type": ["string", "null"]},
+                },
+            },
+        },
+    },
+    "$defs": {"spread": SPREAD},
+}
+
+evidence = {
+    "$schema": D,
+    "$id": "https://provgate.local/schemas/evidence.schema.json",
+    "title": "Evidence strip shown on every view; generated, never hand-written",
+    "type": "object",
+    "additionalProperties": False,
+    "required": [
+        "schema",
+        "generated_at",
+        "property_tests",
+        "mutants",
+        "bench",
+        "latency",
+        "sandbox",
+    ],
+    "properties": {
+        "schema": {"const": "provgate.evidence/1"},
+        "generated_at": {"type": "string"},
+        "property_tests": {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["properties", "examples_per_property"],
+            "properties": {
+                "properties": {"type": "integer"},
+                "examples_per_property": {"type": "integer"},
+                "tests": {"type": "integer"},
+            },
+        },
+        "mutants": {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["caught", "total"],
+            "properties": {"caught": {"type": "integer"}, "total": {"type": "integer"}},
+        },
+        "bench": {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["n", "date", "kind"],
+            "properties": {
+                "n": {"type": "integer"},
+                "date": {"type": ["string", "null"]},
+                "kind": {"enum": ["scripted", "model", "none"]},
+                "note": {"type": ["string", "null"]},
+            },
+        },
+        "latency": {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["added_p50_us", "floor_transport"],
+            "properties": {
+                "added_p50_us": {"type": ["number", "null"]},
+                "floor_transport": {"type": "string"},
+                "floor_p50_us": {"type": ["number", "null"]},
+            },
+        },
+        "sandbox": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "additionalProperties": False,
+                "required": ["protection", "available"],
+                "properties": {
+                    "protection": {"type": "string"},
+                    "available": {"type": "boolean"},
+                    "detail": {"type": ["string", "null"]},
+                },
+            },
+        },
+    },
+}
+
+audit_sample = {
+    "$schema": D,
+    "$id": "https://provgate.local/schemas/audit-sample.schema.json",
+    "title": "A sample audit log segment for in-browser verification",
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["schema", "anchor", "records"],
+    "properties": {
+        "schema": {"const": "provgate.audit-sample/1"},
+        "anchor": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "hash_rule": {"type": "string"},
+        "records": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "additionalProperties": False,
+                "required": ["seq", "ts_ms", "kind", "body", "prev_hash", "hash"],
+                "properties": {
+                    "seq": {"type": "integer"},
+                    "ts_ms": {"type": "integer"},
+                    "kind": {
+                        "enum": [
+                            "config_load",
+                            "pin",
+                            "decision",
+                            "approval",
+                            "context_reset",
+                            "checkpoint",
+                        ]
+                    },
+                    "body": {"type": "object"},
+                    "prev_hash": {"type": "string"},
+                    "hash": {"type": "string"},
+                },
+            },
+        },
+    },
+}
+
+for name, schema in {
+    "plan": plan,
+    "trace": trace,
+    "scenarios": scenarios,
+    "events": events,
+    "bench": bench,
+    "perf": perf,
+    "evidence": evidence,
+    "audit-sample": audit_sample,
+}.items():
+    (OUT / f"{name}.schema.json").write_text(json.dumps(schema, indent=2, sort_keys=False) + "\n")
+    print(f"wrote schemas/{name}.schema.json")

@@ -12,3 +12,6 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/provgate"]
+
+[project.scripts]
+provgate = "provgate.cli:main"
