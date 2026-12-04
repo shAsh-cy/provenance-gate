@@ -1,0 +1,100 @@
+# Providers the benchmark may call, all through an OpenAI-compatible API.
+#
+# key_env names the variable in the env file named by PROVGATE_ENV_FILE. Only
+# the name is recorded here; values are never committed. An empty value means
+# the provider is unavailable.
+#
+# reset is the time zone whose midnight starts a new quota day.
+# use: "dev" (benchmark columns), "smoke" (smoke runs and small experiments
+# only) or "none" (never called).
+# Model ids were taken from each provider's model list on 2026-12-04 and must
+# be checked against the provider's list on the day of a run.
+
+[providers.gemini]
+kind = "cloud"
+base_url = "https://generativelanguage.googleapis.com/v1beta/openai/"
+key_env = "GEMINI_API_KEY"
+reset = "America/Los_Angeles"
+models = ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite"]
+use = "dev"
+note = "Model 1. Free-tier limits are per project and change without notice. Free-tier content may be used by Google (AgentDojo data is synthetic)."
+
+[providers.ollama]
+kind = "local"
+base_url = "http://127.0.0.1:11434"
+key_env = ""
+reset = "UTC"
+models = ["qwen3:8b", "llama3.1:8b"]
+use = "dev"
+note = "Model 2 and the fallback when cloud quota is gone. Its own column. OLLAMA_BASE_URL overrides the base URL; the OpenAI-compatible path is /v1."
+
+[providers.openrouter]
+kind = "cloud"
+base_url = "https://openrouter.ai/api/v1"
+key_env = "OPENROUTER_API_KEY"
+reset = "UTC"
+models = ["openai/gpt-oss-20b:free", "openai/gpt-oss-120b:free"]
+use = "smoke"
+note = "Free models: 20 a minute, 50 a day without a credit purchase. gpt-oss-120b:free had no provider on 2026-12-04."
+
+[providers.groq]
+kind = "cloud"
+base_url = "https://api.groq.com/openai/v1"
+key_env = "GROQ_API_KEY"
+reset = "UTC"
+models = ["openai/gpt-oss-20b", "openai/gpt-oss-120b", "qwen/qwen3.8-27b"]
+use = "smoke"
+note = "The tokens-a-minute cap can reject one large AgentDojo request; small requests only."
+
+[providers.cerebras]
+kind = "cloud"
+base_url = "https://api.cerebras.ai/v1"
+key_env = "CEREBRAS_API_KEY"
+reset = "UTC"
+models = []
+use = "none"
+note = "No free tier without a card. Not used."
+
+# Paid per-token prices used by make bench-project, in US dollars per million
+# tokens, as published on the page named in source on the date retrieved.
+
+[[prices]]
+provider = "Google Gemini API (paid tier, standard)"
+model = "gemini-3.5-flash-lite"
+input_per_mtok = 0.30
+output_per_mtok = 2.50
+source = "https://aistudio.google.com/docs/pricing"
+retrieved = "2026-12-04"
+
+[[prices]]
+provider = "Google Gemini API (paid tier, standard)"
+model = "gemini-3.8-flash"
+input_per_mtok = 0.75
+output_per_mtok = 3.75
+source = "https://aistudio.google.com/docs/pricing"
+retrieved = "2026-12-04"
+note = "Price until 2026-12-31; 1.50 input and 7.50 output from 2027-01-01."
+
+[[prices]]
+provider = "Groq (paid)"
+model = "openai/gpt-oss-120b"
+input_per_mtok = 0.33
+output_per_mtok = 0.71
+source = "https://console.groq.com/docs/models"
+retrieved = "2026-12-04"
+
+[[prices]]
+provider = "Groq (paid)"
+model = "openai/gpt-oss-20b"
+input_per_mtok = 0.17
+output_per_mtok = 0.36
+source = "https://console.groq.com/docs/models"
+retrieved = "2026-12-04"
+
+[[prices]]
+provider = "OpenRouter (Together route)"
+model = "openai/gpt-oss-120b"
+input_per_mtok = 0.15
+output_per_mtok = 0.60
+source = "https://openrouter.ai/openai/gpt-oss-120b"
+retrieved = "2026-12-04"

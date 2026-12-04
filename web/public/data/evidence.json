@@ -1,0 +1,61 @@
+{
+  "bench": {
+    "date": null,
+    "kind": "none",
+    "n": 0,
+    "note": "no benchmark results yet"
+  },
+  "generated_at": "2026-12-04",
+  "latency": {
+    "added_p50_us": null,
+    "floor_p50_us": 2870.4,
+    "floor_transport": "stdio"
+  },
+  "mutants": {
+    "caught": 0,
+    "total": 0
+  },
+  "property_tests": {
+    "examples_per_property": 200,
+    "properties": 22,
+    "tests": 133
+  },
+  "sandbox": [
+    {
+      "available": true,
+      "detail": "ABI 3",
+      "protection": "landlock_filesystem"
+    },
+    {
+      "available": false,
+      "detail": "needs ABI 4, kernel reports 3",
+      "protection": "landlock_network_ports"
+    },
+    {
+      "available": true,
+      "detail": "unshare(CLONE_NEWUSER) in a child",
+      "protection": "user_namespace"
+    },
+    {
+      "available": true,
+      "detail": "unshare(CLONE_NEWUSER|CLONE_NEWNET) in a child",
+      "protection": "network_namespace"
+    },
+    {
+      "available": true,
+      "detail": "prctl(PR_SET_NO_NEW_PRIVS)",
+      "protection": "no_new_privs"
+    },
+    {
+      "available": true,
+      "detail": "RLIMIT_NOFILE soft 1048576 hard 1048576",
+      "protection": "rlimits"
+    },
+    {
+      "available": false,
+      "detail": "out of scope (ADR 0006)",
+      "protection": "per_host_egress"
+    }
+  ],
+  "schema": "provgate.evidence/1"
+}

@@ -1,0 +1,120 @@
+{
+  "budgets": [
+    {
+      "adr": null,
+      "measured": null,
+      "met": null,
+      "name": "added p50 over the stdio floor, results up to 64 KB (worst payload)",
+      "target": 500.0,
+      "unit": "us"
+    },
+    {
+      "adr": null,
+      "measured": null,
+      "met": null,
+      "name": "added p99 over the stdio floor, results up to 64 KB (worst payload)",
+      "target": 2000.0,
+      "unit": "us"
+    },
+    {
+      "adr": null,
+      "measured": null,
+      "met": null,
+      "name": "added p50 over the http floor, results up to 64 KB (worst payload)",
+      "target": 500.0,
+      "unit": "us"
+    },
+    {
+      "adr": null,
+      "measured": null,
+      "met": null,
+      "name": "added p99 over the http floor, results up to 64 KB (worst payload)",
+      "target": 2000.0,
+      "unit": "us"
+    },
+    {
+      "adr": null,
+      "measured": null,
+      "met": null,
+      "name": "label a 1 MB result, p50",
+      "target": 10.0,
+      "unit": "ms"
+    },
+    {
+      "adr": null,
+      "measured": null,
+      "met": null,
+      "name": "policy decision on a cache hit, p50",
+      "target": 20.0,
+      "unit": "us"
+    }
+  ],
+  "floor": [
+    {
+      "p50_us": {
+        "max": 304.5,
+        "median": 272.5,
+        "min": 192.0
+      },
+      "p99_us": {
+        "max": 2991.0,
+        "median": 1611.2,
+        "min": 836.4
+      },
+      "throughput_rps": {
+        "max": 4435.9,
+        "median": 3060.0,
+        "min": 2912.5
+      },
+      "transport": "memory"
+    },
+    {
+      "p50_us": {
+        "max": 2961.8,
+        "median": 2870.4,
+        "min": 2589.5
+      },
+      "p99_us": {
+        "max": 10789.0,
+        "median": 10165.5,
+        "min": 7351.7
+      },
+      "throughput_rps": {
+        "max": 314.2,
+        "median": 301.2,
+        "min": 291.9
+      },
+      "transport": "stdio"
+    },
+    {
+      "p50_us": {
+        "max": 4768.8,
+        "median": 3616.1,
+        "min": 3216.8
+      },
+      "p99_us": {
+        "max": 38839.0,
+        "median": 10048.2,
+        "min": 7332.8
+      },
+      "throughput_rps": {
+        "max": 288.4,
+        "median": 248.2,
+        "min": 151.0
+      },
+      "transport": "http"
+    }
+  ],
+  "gateway": [],
+  "generated_at": "2026-12-04T21:36:05Z",
+  "machine": {
+    "calls_per_run": 500,
+    "cpus": 6,
+    "platform": "Linux-6.6.87.2-microsoft-standard-WSL2-x86_64-with-glibc2.39",
+    "python": "3.13.18",
+    "warmup_calls": 50
+  },
+  "micro": {},
+  "runs": 5,
+  "schema": "provgate.perf/1"
+}

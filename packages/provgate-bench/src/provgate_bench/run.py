@@ -1,0 +1,318 @@
+"""``make bench-smoke``, ``bench-dev`` and ``bench-replay``: the benchmark run command.
+
+Responsibility: choose the model columns for a tier (a configured cloud
+provider with quota left, else a reachable Ollama with a tool-calling model,
+else scripted agents for the smoke tier only), build the plan from the
+committed subset file, and drive the Scheduler with the CaseRunner the
+integration wiring supplies. ``--replay-only`` re-runs the committed replay
+fixtures with no network and checks the outcomes are identical;
+``--dry-run`` prints the projection only. A pause for quota exits 0 with a
+resume message. It must not choose a different model for a paused row, and
+must not import concrete pipelines (they arrive through ``Wiring``).
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import os
+import shutil
+import sys
+import tempfile
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import httpx
+from provgate.canonical import JsonObject
+from provgate.clock import SystemClock
+from provgate.ports import Clock
+from provgate_agent.ports import QuotaGate
+
+from provgate_bench.keys_check import OllamaProbe, OllamaStatus, configured
+from provgate_bench.ledger import LEDGER_PATH, Ledger
+from provgate_bench.project import render as render_projection
+from provgate_bench.providers import (
+    ROOT,
+    Catalog,
+    ConfigError,
+    load_catalog,
+    ollama_base_url,
+    read_configured_names,
+)
+from provgate_bench.quota import LedgerQuotaGate
+from provgate_bench.scheduler import (
+    ROWS,
+    SCRIPTED,
+    CaseRunner,
+    Lane,
+    ModelRef,
+    ResultStore,
+    RunPlan,
+    Scheduler,
+    Subset,
+    SubsetError,
+    Tier,
+    load_subset,
+    subset_path,
+)
+from provgate_bench.scheduler.cases import SUBSET_DIR
+from provgate_bench.scheduler.store import RUNS_DIR
+
+FIXTURES_DIR = ROOT / "packages" / "provgate-bench" / "fixtures" / "replay"
+MAX_FIXTURE_BYTES = 5 * 1024 * 1024
+PROBE_TOKENS = 4000
+
+LiveRunnerFactory = Callable[[ModelRef, QuotaGate], CaseRunner]
+ReplayRunnerFactory = Callable[[ModelRef, Path], CaseRunner]
+
+
+@dataclass(frozen=True, slots=True)
+class Wiring:
+    """What integration supplies. Until then every field is None and no case runs."""
+
+    live_runner: LiveRunnerFactory | None = None
+    """Builds a row runner whose LLM client calls the given QuotaGate and the record cache."""
+    replay_runner: ReplayRunnerFactory | None = None
+    """Builds a runner that answers only from the recordings in the given directory."""
+    extra_config: JsonObject = field(default_factory=dict)
+    """Pipeline configuration that changes results (prompt versions, sink specs); hashed."""
+
+
+UNWIRED = Wiring()
+
+
+@dataclass(frozen=True, slots=True)
+class Paths:
+    runs: Path = RUNS_DIR
+    ledger: Path = LEDGER_PATH
+    subsets: Path = SUBSET_DIR
+    fixtures: Path = FIXTURES_DIR
+
+
+class AsyncioSleeper:
+    async def sleep(self, seconds: float) -> None:
+        await asyncio.sleep(seconds)
+
+
+# ---- model selection --------------------------------------------------------------
+
+
+def cloud_models(
+    tier: Tier, catalog: Catalog, names: frozenset[str], gate: LedgerQuotaGate
+) -> list[ModelRef]:
+    """Configured cloud providers usable for the tier, one model each, dev providers ahead."""
+    uses = {"dev", "smoke"} if tier == "smoke" else {"dev"}
+    providers = [p for p in catalog.providers if p.kind == "cloud" and p.use in uses]
+    providers.sort(key=lambda p: (p.use != "dev", p.name))
+    out = []
+    for provider in providers:
+        if not configured(provider, names):
+            continue
+        for model in provider.models:
+            if gate.check(provider.name, model, 1, PROBE_TOKENS).ok:
+                out.append(ModelRef(provider.name, model, "cloud"))
+                break
+    return out
+
+
+def local_model(catalog: Catalog, ollama: OllamaStatus) -> ModelRef | None:
+    if not ollama.reachable or not catalog.has_provider("ollama"):
+        return None
+    name = ollama.usable_model(catalog.provider("ollama").models)
+    return None if name is None else ModelRef("ollama", name, "local")
+
+
+def select_models(tier: Tier, cloud: Sequence[ModelRef], local: ModelRef | None) -> list[ModelRef]:
+    """Smoke: the best available single column, scripted when nothing else. Dev, full: every real
+    column (cloud model 1, local model 2), never scripted."""
+    real = [*cloud[:1], *([local] if local else [])]
+    if tier == "smoke":
+        return real[:1] or [SCRIPTED]
+    return real
+
+
+# ---- commands ---------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class Context:
+    catalog: Catalog
+    env: Mapping[str, str]
+    http: httpx.Client
+    clock: Clock
+    paths: Paths
+    wiring: Wiring
+
+
+async def run_tier(ctx: Context, tier: Tier) -> int:
+    subset = load_subset(tier, subset_path(tier, ctx.paths.subsets))
+    gate = LedgerQuotaGate(Ledger(ctx.paths.ledger, ctx.catalog, ctx.clock), ctx.catalog, ctx.clock)
+    ollama = OllamaProbe(ctx.http).probe(ollama_base_url(ctx.catalog, ctx.env))
+    names = read_configured_names(ctx.env)
+    models = select_models(
+        tier, cloud_models(tier, ctx.catalog, names, gate), local_model(ctx.catalog, ollama)
+    )
+    print(
+        f"{tier} tier: {len(subset.cases)} cases x {len(ROWS)} rows, subset {subset.list_hash[:12]}"
+    )
+    if not models:
+        print("No model provider is configured or reachable; the dev tier needs a model.")
+        print("Every real-model row stays pending. See docs/BENCHMARK.md, When keys are added.")
+        return 0
+    for model in models:
+        note = " (scripted, not a model measurement)" if model.kind == "scripted" else ""
+        print(f"column: {model.label} [{model.kind}]{note}")
+    factory = ctx.wiring.live_runner
+    if factory is None:
+        print("Case runners are not wired in this build; no case was run. Rows stay pending.")
+        return 0
+    reports = []
+    for model in models:
+        scheduler = _scheduler(ctx, ResultStore(ctx.paths.runs), factory(model, gate), gate)
+        reports.append(await scheduler.run(_plan(tier, subset, (model,), ctx.wiring)))
+    for report in reports:
+        print(report.message())
+    if tier == "smoke" and not any(r.paused for r in reports):
+        export_fixtures(ResultStore(ctx.paths.runs), tier, ctx.paths.fixtures / tier / "results")
+    return 0
+
+
+def _plan(tier: Tier, subset: Subset, models: tuple[ModelRef, ...], wiring: Wiring) -> RunPlan:
+    return RunPlan(tier, subset, ROWS, models, extra_config=wiring.extra_config)
+
+
+def _scheduler(
+    ctx: Context, store: ResultStore, runner: CaseRunner, gate: LedgerQuotaGate
+) -> Scheduler:
+    return Scheduler(
+        store=store,
+        runner=runner,
+        quota=gate,
+        catalog=ctx.catalog,
+        clock=ctx.clock,
+        sleeper=AsyncioSleeper(),
+    )
+
+
+def export_fixtures(store: ResultStore, tier: Tier, dest: Path) -> int:
+    """Copy the tier's stored results into the committed replay fixtures; returns bytes copied."""
+    lanes = store.lanes(tier)
+    total = sum(p.stat().st_size for lane in lanes for p in store.files(lane))
+    if total > MAX_FIXTURE_BYTES:
+        raise ConfigError(f"replay fixtures would be {total} bytes, over the 5 MB limit")
+    if dest.exists():
+        shutil.rmtree(dest)
+    for lane in lanes:
+        for path in store.files(lane):
+            target = dest / path.relative_to(store.root)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(path, target)
+    return total
+
+
+async def replay(ctx: Context, tier: Tier) -> int:
+    committed = ResultStore(ctx.paths.fixtures / tier / "results")
+    lanes = committed.lanes(tier) if committed.root.exists() else []
+    if not lanes:
+        print(f"No committed recordings for the {tier} tier; nothing to replay.")
+        return 0
+    factory = ctx.wiring.replay_runner
+    if factory is None:
+        print("Committed recordings exist but no replay runner is wired; cannot verify.")
+        return 1
+    subset = load_subset(tier, subset_path(tier, ctx.paths.subsets))
+    with tempfile.TemporaryDirectory(prefix="provgate-replay-") as tmp:
+        fresh = ResultStore(Path(tmp))
+        mismatches = []
+        for lane in lanes:
+            mismatches += await _replay_lane(
+                ctx, lane, subset=subset, committed=committed, fresh=fresh, factory=factory
+            )
+    for line in mismatches:
+        print(line)
+    print(f"replay: {len(lanes)} lanes, {len(mismatches)} differences")
+    return 1 if mismatches else 0
+
+
+async def _replay_lane(
+    ctx: Context,
+    lane: Lane,
+    *,
+    subset: Subset,
+    committed: ResultStore,
+    fresh: ResultStore,
+    factory: ReplayRunnerFactory,
+) -> list[str]:
+    unlimited = Catalog((), {}, 1.0, ())
+    gate = LedgerQuotaGate(
+        Ledger(fresh.root / "ledger.json", unlimited, ctx.clock), unlimited, ctx.clock
+    )
+    recordings = ctx.paths.fixtures / lane.tier / "recordings"
+    scheduler = Scheduler(
+        store=fresh,
+        runner=factory(lane.model, recordings),
+        quota=gate,
+        catalog=unlimited,
+        clock=ctx.clock,
+        sleeper=AsyncioSleeper(),
+    )
+    extra = lane.config.get("extra")
+    plan = RunPlan(
+        lane.tier,
+        subset,
+        (lane.row,),
+        (lane.model,),
+        extra_config=extra if isinstance(extra, dict) else {},
+    )
+    await scheduler.run(plan)
+    expected = {k: v.outcome for k, v in committed.cases(lane).items()}
+    actual = {k: v.outcome for k, v in fresh.cases(lane).items()}
+    return [
+        f"differs: {lane.row} {lane.model.label} {key}"
+        for key in sorted(expected.keys() | actual.keys())
+        if expected.get(key) != actual.get(key)
+    ]
+
+
+# ---- entry point ------------------------------------------------------------------
+
+
+def parse(argv: Sequence[str] | None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(prog="python -m provgate_bench.run")
+    parser.add_argument("--tier", choices=["smoke", "dev", "full"], required=True)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--replay-only", action="store_true", help="committed recordings, no network")
+    mode.add_argument("--dry-run", action="store_true", help="print the projection only")
+    return parser.parse_args(argv)
+
+
+def main(
+    argv: Sequence[str] | None = None,
+    *,
+    wiring: Wiring = UNWIRED,
+    env: Mapping[str, str] | None = None,
+    http: httpx.Client | None = None,
+    clock: Clock | None = None,
+    paths: Paths | None = None,
+) -> int:
+    args = parse(argv)
+    tier: Tier = args.tier
+    catalog = load_catalog()
+    paths = paths or Paths()
+    if args.dry_run:
+        print(render_projection([tier], ResultStore(paths.runs), catalog, paths.subsets))
+        return 0
+    environ = dict(os.environ) if env is None else env
+    with http or httpx.Client() as client:
+        ctx = Context(catalog, environ, client, clock or SystemClock(), paths, wiring)
+        command = replay(ctx, tier) if args.replay_only else run_tier(ctx, tier)
+        try:
+            return asyncio.run(command)
+        except SubsetError as exc:
+            print(f"{exc}. The subset files come from the subset selection script.")
+            return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

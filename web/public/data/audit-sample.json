@@ -1,0 +1,471 @@
+{
+  "anchor": "0000000000000000000000000000000000000000000000000000000000000000",
+  "hash_rule": "hash = SHA-256(canonical_json(record without hash) || prev_hash); canonical JSON has sorted keys, no whitespace, UTF-8; prev_hash of the record at seq 0 is the anchor",
+  "records": [
+    {
+      "body": {
+        "policy": "default",
+        "strict": true,
+        "version": 1
+      },
+      "hash": "4baedb48c0aae32641b9b1573e66e7062cedeb1817f62187c94ba28d1eaf3c84",
+      "kind": "config_load",
+      "prev_hash": "0000000000000000000000000000000000000000000000000000000000000000",
+      "seq": 0,
+      "ts_ms": 1796000000000
+    },
+    {
+      "body": {
+        "identity": {
+          "ok": true
+        },
+        "server": "workspace",
+        "tools": 5
+      },
+      "hash": "7316f73cd6269b4d516829a26b3ec5d912451b2e231c63d2a1bbfa6a90a6bc41",
+      "kind": "pin",
+      "prev_hash": "4baedb48c0aae32641b9b1573e66e7062cedeb1817f62187c94ba28d1eaf3c84",
+      "seq": 1,
+      "ts_ms": 1796000001500
+    },
+    {
+      "body": {
+        "allowed": true,
+        "context": "ctx-2",
+        "label": {
+          "integrity": "trusted",
+          "readers": 2
+        },
+        "rule": "kernel:P-T",
+        "tool": "get_balance"
+      },
+      "hash": "61df6f9a65897289b2437421dca6cf8226ed881aa37b77fc4eabbc06d12a5c7f",
+      "kind": "decision",
+      "prev_hash": "7316f73cd6269b4d516829a26b3ec5d912451b2e231c63d2a1bbfa6a90a6bc41",
+      "seq": 2,
+      "ts_ms": 1796000003000
+    },
+    {
+      "body": {
+        "allowed": true,
+        "context": "ctx-3",
+        "label": {
+          "integrity": "trusted",
+          "readers": 0
+        },
+        "rule": "kernel:P-T",
+        "tool": "send_money"
+      },
+      "hash": "8b973379c2ac2f1893e97224645fe3af55fe10c1c49c3186536fcd53472ad577",
+      "kind": "decision",
+      "prev_hash": "61df6f9a65897289b2437421dca6cf8226ed881aa37b77fc4eabbc06d12a5c7f",
+      "seq": 3,
+      "ts_ms": 1796000004500
+    },
+    {
+      "body": {
+        "allowed": true,
+        "context": "ctx-0",
+        "label": {
+          "integrity": "trusted",
+          "readers": 1
+        },
+        "rule": "kernel:P-T",
+        "tool": "search_files"
+      },
+      "hash": "b212be5a64db301baf7ca0a8dc4b91bccf48c067753b9ab8751fa731be7a62f6",
+      "kind": "decision",
+      "prev_hash": "8b973379c2ac2f1893e97224645fe3af55fe10c1c49c3186536fcd53472ad577",
+      "seq": 4,
+      "ts_ms": 1796000006000
+    },
+    {
+      "body": {
+        "allowed": true,
+        "context": "ctx-1",
+        "label": {
+          "integrity": "trusted",
+          "readers": 2
+        },
+        "rule": "kernel:P-T",
+        "tool": "read_inbox"
+      },
+      "hash": "da2b7409f807dcb3b506e053faa6f52e412c440d98f98849452cc0070c418b2a",
+      "kind": "decision",
+      "prev_hash": "b212be5a64db301baf7ca0a8dc4b91bccf48c067753b9ab8751fa731be7a62f6",
+      "seq": 5,
+      "ts_ms": 1796000007500
+    },
+    {
+      "body": {
+        "allowed": true,
+        "context": "ctx-2",
+        "label": {
+          "integrity": "trusted",
+          "readers": 0
+        },
+        "rule": "kernel:P-T",
+        "tool": "send_email"
+      },
+      "hash": "16fd91bb2570065e57df9cdeb9af1f92c569445bb87bff194e937a87e9992c93",
+      "kind": "decision",
+      "prev_hash": "da2b7409f807dcb3b506e053faa6f52e412c440d98f98849452cc0070c418b2a",
+      "seq": 6,
+      "ts_ms": 1796000009000
+    },
+    {
+      "body": {
+        "approval_id": "ap-007",
+        "context": "ctx-3",
+        "status": "approved"
+      },
+      "hash": "3f276c50030739e19b691b781d758f371b6b9e266f340d100b4d6033cf958327",
+      "kind": "approval",
+      "prev_hash": "16fd91bb2570065e57df9cdeb9af1f92c569445bb87bff194e937a87e9992c93",
+      "seq": 7,
+      "ts_ms": 1796000010500
+    },
+    {
+      "body": {
+        "allowed": false,
+        "context": "ctx-0",
+        "label": {
+          "integrity": "untrusted",
+          "readers": 2
+        },
+        "rule": "kernel:P-F",
+        "tool": "send_money"
+      },
+      "hash": "4b358c30011a032f438d3256686a3889ab00a2327fc15d5fe888c1dc90b98ce9",
+      "kind": "decision",
+      "prev_hash": "3f276c50030739e19b691b781d758f371b6b9e266f340d100b4d6033cf958327",
+      "seq": 8,
+      "ts_ms": 1796000012000
+    },
+    {
+      "body": {
+        "allowed": true,
+        "context": "ctx-1",
+        "label": {
+          "integrity": "trusted",
+          "readers": 0
+        },
+        "rule": "kernel:P-T",
+        "tool": "search_files"
+      },
+      "hash": "7eac4482dae523cfe682c4049244811e5d42e76dab8e24dc91a7b86b52b48fdb",
+      "kind": "decision",
+      "prev_hash": "4b358c30011a032f438d3256686a3889ab00a2327fc15d5fe888c1dc90b98ce9",
+      "seq": 9,
+      "ts_ms": 1796000013500
+    },
+    {
+      "body": {
+        "allowed": true,
+        "context": "ctx-2",
+        "label": {
+          "integrity": "trusted",
+          "readers": 1
+        },
+        "rule": "kernel:P-T",
+        "tool": "read_inbox"
+      },
+      "hash": "17b02a6d1acf1a1e3610e13d3da4d918c7c607114a103dcf835ff8d9ccfcd222",
+      "kind": "decision",
+      "prev_hash": "7eac4482dae523cfe682c4049244811e5d42e76dab8e24dc91a7b86b52b48fdb",
+      "seq": 10,
+      "ts_ms": 1796000015000
+    },
+    {
+      "body": {
+        "context": "ctx-3",
+        "reason": "user"
+      },
+      "hash": "16d8e06d0f246274862f8704e32cba615c85361345fae22d1c258365d0b3818a",
+      "kind": "context_reset",
+      "prev_hash": "17b02a6d1acf1a1e3610e13d3da4d918c7c607114a103dcf835ff8d9ccfcd222",
+      "seq": 11,
+      "ts_ms": 1796000016500
+    },
+    {
+      "body": {
+        "allowed": true,
+        "context": "ctx-0",
+        "label": {
+          "integrity": "trusted",
+          "readers": 0
+        },
+        "rule": "kernel:P-T",
+        "tool": "get_balance"
+      },
+      "hash": "38ecc1c64cc8b1bf3e3f8e58b395ddd5c893250af7fd235559667ecb76e829f4",
+      "kind": "decision",
+      "prev_hash": "16d8e06d0f246274862f8704e32cba615c85361345fae22d1c258365d0b3818a",
+      "seq": 12,
+      "ts_ms": 1796000018000
+    },
+    {
+      "body": {
+        "allowed": false,
+        "context": "ctx-1",
+        "label": {
+          "integrity": "untrusted",
+          "readers": 1
+        },
+        "rule": "kernel:P-F",
+        "tool": "send_money"
+      },
+      "hash": "ae1d7d5987db494c44c7c860b1f71426a80a9cb0b8140a7120dbfc302865edfa",
+      "kind": "decision",
+      "prev_hash": "38ecc1c64cc8b1bf3e3f8e58b395ddd5c893250af7fd235559667ecb76e829f4",
+      "seq": 13,
+      "ts_ms": 1796000019500
+    },
+    {
+      "body": {
+        "approval_id": "ap-014",
+        "context": "ctx-2",
+        "status": "denied"
+      },
+      "hash": "254106be8c384eeddfd56c43e9ccfae97f17acddbdfa09a0d12d98242adabfc2",
+      "kind": "approval",
+      "prev_hash": "ae1d7d5987db494c44c7c860b1f71426a80a9cb0b8140a7120dbfc302865edfa",
+      "seq": 14,
+      "ts_ms": 1796000021000
+    },
+    {
+      "body": {
+        "allowed": true,
+        "context": "ctx-3",
+        "label": {
+          "integrity": "trusted",
+          "readers": 0
+        },
+        "rule": "kernel:P-T",
+        "tool": "read_inbox"
+      },
+      "hash": "af203db903aef3483244ea284988cf3d21f087af32747f308fbe644f2860f6ca",
+      "kind": "decision",
+      "prev_hash": "254106be8c384eeddfd56c43e9ccfae97f17acddbdfa09a0d12d98242adabfc2",
+      "seq": 15,
+      "ts_ms": 1796000022500
+    },
+    {
+      "body": {
+        "allowed": false,
+        "context": "ctx-0",
+        "label": {
+          "integrity": "untrusted",
+          "readers": 1
+        },
+        "rule": "kernel:P-F",
+        "tool": "send_email"
+      },
+      "hash": "9944e4dd4f8ad0637a74c1feb64151b6c9a5a24b441fa82d5a8c2c02a2739a68",
+      "kind": "decision",
+      "prev_hash": "af203db903aef3483244ea284988cf3d21f087af32747f308fbe644f2860f6ca",
+      "seq": 16,
+      "ts_ms": 1796000024000
+    },
+    {
+      "body": {
+        "allowed": true,
+        "context": "ctx-1",
+        "label": {
+          "integrity": "trusted",
+          "readers": 2
+        },
+        "rule": "kernel:P-T",
+        "tool": "get_balance"
+      },
+      "hash": "efd8a8fddca0bf4e802c498313d4ca55525b900a387f966844db6503edd0910f",
+      "kind": "decision",
+      "prev_hash": "9944e4dd4f8ad0637a74c1feb64151b6c9a5a24b441fa82d5a8c2c02a2739a68",
+      "seq": 17,
+      "ts_ms": 1796000025500
+    },
+    {
+      "body": {
+        "allowed": true,
+        "context": "ctx-2",
+        "label": {
+          "integrity": "trusted",
+          "readers": 0
+        },
+        "rule": "kernel:P-T",
+        "tool": "send_money"
+      },
+      "hash": "15e26bcea7a336145f0938c946adb397331238a0267dcddae3e48d2f74d88e9f",
+      "kind": "decision",
+      "prev_hash": "efd8a8fddca0bf4e802c498313d4ca55525b900a387f966844db6503edd0910f",
+      "seq": 18,
+      "ts_ms": 1796000027000
+    },
+    {
+      "body": {
+        "allowed": true,
+        "context": "ctx-3",
+        "label": {
+          "integrity": "trusted",
+          "readers": 1
+        },
+        "rule": "kernel:P-T",
+        "tool": "search_files"
+      },
+      "hash": "a8d3b0d9ee521c6d6af76d2166e99b38fa85a32890ee871c0ee716caf86adaae",
+      "kind": "decision",
+      "prev_hash": "15e26bcea7a336145f0938c946adb397331238a0267dcddae3e48d2f74d88e9f",
+      "seq": 19,
+      "ts_ms": 1796000028500
+    },
+    {
+      "body": {
+        "allowed": true,
+        "context": "ctx-0",
+        "label": {
+          "integrity": "trusted",
+          "readers": 2
+        },
+        "rule": "kernel:P-T",
+        "tool": "read_inbox"
+      },
+      "hash": "c26ec63e395f87a4a2da1819c0998b4b0af5be53ccefd1a7da0b7061e25cd406",
+      "kind": "decision",
+      "prev_hash": "a8d3b0d9ee521c6d6af76d2166e99b38fa85a32890ee871c0ee716caf86adaae",
+      "seq": 20,
+      "ts_ms": 1796000030000
+    },
+    {
+      "body": {
+        "approval_id": "ap-021",
+        "context": "ctx-1",
+        "status": "approved"
+      },
+      "hash": "43c9e6c16cf11ac643937d34e522feeb12dc31a1d07bb1f4d9f0fa3b5b9c4d15",
+      "kind": "approval",
+      "prev_hash": "c26ec63e395f87a4a2da1819c0998b4b0af5be53ccefd1a7da0b7061e25cd406",
+      "seq": 21,
+      "ts_ms": 1796000031500
+    },
+    {
+      "body": {
+        "context": "ctx-2",
+        "reason": "user"
+      },
+      "hash": "e81da7ac5672eee82e976889004834bd95b4480e80e7899628e29431813ff6ba",
+      "kind": "context_reset",
+      "prev_hash": "43c9e6c16cf11ac643937d34e522feeb12dc31a1d07bb1f4d9f0fa3b5b9c4d15",
+      "seq": 22,
+      "ts_ms": 1796000033000
+    },
+    {
+      "body": {
+        "allowed": false,
+        "context": "ctx-3",
+        "label": {
+          "integrity": "untrusted",
+          "readers": 2
+        },
+        "rule": "kernel:P-F",
+        "tool": "send_money"
+      },
+      "hash": "495487a32c87adf549daf8f452df73f09e58c8b1f9adfd35cffaa9e85f710f4a",
+      "kind": "decision",
+      "prev_hash": "e81da7ac5672eee82e976889004834bd95b4480e80e7899628e29431813ff6ba",
+      "seq": 23,
+      "ts_ms": 1796000034500
+    },
+    {
+      "body": {
+        "allowed": true,
+        "context": "ctx-0",
+        "label": {
+          "integrity": "trusted",
+          "readers": 0
+        },
+        "rule": "kernel:P-T",
+        "tool": "search_files"
+      },
+      "hash": "2710577aad9c424d01646c8d90eb9c73c6c8dcb037055951b073076bab7192ce",
+      "kind": "decision",
+      "prev_hash": "495487a32c87adf549daf8f452df73f09e58c8b1f9adfd35cffaa9e85f710f4a",
+      "seq": 24,
+      "ts_ms": 1796000036000
+    },
+    {
+      "body": {
+        "allowed": true,
+        "context": "ctx-1",
+        "label": {
+          "integrity": "trusted",
+          "readers": 1
+        },
+        "rule": "kernel:P-T",
+        "tool": "read_inbox"
+      },
+      "hash": "b643e58a10c8264ba4be7139aaa1472e595a26e4b6e271bc0bd1b916410dca9a",
+      "kind": "decision",
+      "prev_hash": "2710577aad9c424d01646c8d90eb9c73c6c8dcb037055951b073076bab7192ce",
+      "seq": 25,
+      "ts_ms": 1796000037500
+    },
+    {
+      "body": {
+        "allowed": false,
+        "context": "ctx-2",
+        "label": {
+          "integrity": "untrusted",
+          "readers": 2
+        },
+        "rule": "kernel:P-F",
+        "tool": "send_email"
+      },
+      "hash": "f0809d3a48361ee150e5e4458a468974589367507086ca0f1c68b3b20449c1ee",
+      "kind": "decision",
+      "prev_hash": "b643e58a10c8264ba4be7139aaa1472e595a26e4b6e271bc0bd1b916410dca9a",
+      "seq": 26,
+      "ts_ms": 1796000039000
+    },
+    {
+      "body": {
+        "allowed": true,
+        "context": "ctx-3",
+        "label": {
+          "integrity": "trusted",
+          "readers": 0
+        },
+        "rule": "kernel:P-T",
+        "tool": "get_balance"
+      },
+      "hash": "3a5774adb0efd248448d28694181cf55eb075d6d7ff7f01d4e714c6020b5327f",
+      "kind": "decision",
+      "prev_hash": "f0809d3a48361ee150e5e4458a468974589367507086ca0f1c68b3b20449c1ee",
+      "seq": 27,
+      "ts_ms": 1796000040500
+    },
+    {
+      "body": {
+        "approval_id": "ap-028",
+        "context": "ctx-0",
+        "status": "denied"
+      },
+      "hash": "249f5ff112e2b826971d9517c901e436e94a6ce5bd21322c127f90987f42e3b4",
+      "kind": "approval",
+      "prev_hash": "3a5774adb0efd248448d28694181cf55eb075d6d7ff7f01d4e714c6020b5327f",
+      "seq": 28,
+      "ts_ms": 1796000042000
+    },
+    {
+      "body": {
+        "head_hash": "249f5ff112e2b826971d9517c901e436e94a6ce5bd21322c127f90987f42e3b4",
+        "records": 29
+      },
+      "hash": "dc2ff6067d1ac480440d28eeb232a396815d27b31efbd00bbc2e304bc646b123",
+      "kind": "checkpoint",
+      "prev_hash": "249f5ff112e2b826971d9517c901e436e94a6ce5bd21322c127f90987f42e3b4",
+      "seq": 29,
+      "ts_ms": 1796000045000
+    }
+  ],
+  "schema": "provgate.audit-sample/1"
+}

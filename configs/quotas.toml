@@ -1,0 +1,31 @@
+# Free-tier limits per provider and model, as published on 2026-12-04 and not
+# verified by a live call (no keys were configured). rpm and rpd are requests
+# a minute and a day; tpm and tpd are tokens (input plus output) a minute and
+# a day. A missing key means no published limit, and it is not enforced.
+# "*" applies to every model of the provider that has no entry of its own.
+#
+# margin: the ledger stops at floor(limit * margin), so it stops before a
+# limit rather than at it. Token counts are estimates until a response arrives.
+
+margin = 0.95
+
+[limits.gemini."gemini-3.5-flash-lite"]
+rpd = 500
+rpm = 10  # local pacing choice, not a published figure
+
+[limits.gemini."gemini-3.1-flash-lite"]
+rpd = 500
+rpm = 10  # local pacing choice, not a published figure
+
+[limits.gemini."*"]
+rpd = 20  # Flash models
+
+[limits.groq."*"]
+rpm = 30
+rpd = 1000
+tpm = 8000
+tpd = 200000
+
+[limits.openrouter."*"]
+rpm = 20
+rpd = 50

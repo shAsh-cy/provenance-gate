@@ -1,0 +1,354 @@
+"""Resume verification for the scheduler, end to end with a scripted CaseRunner.
+
+The runner below sends its requests the way the real pipelines do: through a
+record cache keyed by ``LLMRequest.canonical_hash()`` (a recorded request is
+served from the cache and never sent) and through the QuotaGate (a refused
+request raises). Every sent request is logged so the tests can assert that no
+request is ever sent twice across a stop and a resume.
+"""
+
+import json
+from collections import Counter
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import pytest
+from provgate.clock import ManualClock
+from provgate_agent.ports import LLMMessage, LLMRequest, Usage
+from provgate_bench.ledger import Ledger
+from provgate_bench.providers import Catalog, Limits, Provider
+from provgate_bench.quota import LedgerQuotaGate, Verdict
+from provgate_bench.scheduler import (
+    ROWS,
+    CaseFailedError,
+    CaseId,
+    CaseOutcome,
+    ModelRef,
+    ResultStore,
+    Row,
+    RunPlan,
+    Scheduler,
+    Subset,
+    SubsetError,
+    load_subset,
+    make_lane,
+    subset_path,
+)
+
+START = 1_799_996_400.0  # 2027-01-14 23:00 in Los Angeles; the quota day ends in an hour
+MODEL = ModelRef("cloud", "m", "cloud")
+
+
+class Killed(BaseException):
+    """Simulates the process being killed mid-case (not an Exception, so nothing catches it)."""
+
+
+class QuotaRefusedError(RuntimeError):
+    pass
+
+
+@dataclass
+class World:
+    """Everything that survives a process restart: files on disk and the clock."""
+
+    root: Path
+    clock: ManualClock = field(default_factory=lambda: ManualClock(START))
+    cache: dict[str, int] = field(default_factory=dict)
+    """The record cache: request hash -> recorded output tokens. Persisted by reference."""
+    sent: list[str] = field(default_factory=list)
+    """Hashes of requests actually sent to the provider, in order, across every run."""
+
+
+class ScriptedRunner:
+    """Three to five requests per case, depending on the row and case."""
+
+    def __init__(self, world: World, gate: LedgerQuotaGate, kill_after_sends: int | None = None):
+        self._world = world
+        self._gate = gate
+        self._kill_after = kill_after_sends
+        self.calls: list[tuple[Row, str]] = []
+
+    async def run(self, row: Row, model: ModelRef, case: CaseId) -> CaseOutcome:
+        self.calls.append((row, case.key))
+        count = 3 + (len(row) + len(case.key)) % 3
+        tokens_out = 0
+        for step in range(count):
+            tokens_out += self._complete(model, f"{row}|{case.key}|{step}")
+        return CaseOutcome(
+            utility=(len(case.key) + ROWS.index(row)) % 2 == 0,
+            attack_success=None if not case.attacked else row in ("native", "native-mcp"),
+            input_tokens=100 * count,
+            output_tokens=tokens_out,
+            requests=count,
+            approvals_needed=1 if row == "provgate-B" and case.attacked else 0,
+        )
+
+    def _complete(self, model: ModelRef, prompt: str) -> int:
+        request = LLMRequest(model.model, (LLMMessage("user", prompt),), "agent")
+        key = request.canonical_hash()
+        if key in self._world.cache:
+            return self._world.cache[key]
+        if not self._gate.allow(model.provider, model.model, 110):
+            raise QuotaRefusedError(key)
+        if self._kill_after is not None and len(self._world.sent) >= self._kill_after:
+            raise Killed
+        self._world.sent.append(key)
+        self._gate.record(model.provider, model.model, Usage(100, 10))
+        self._world.cache[key] = 10
+        return 10
+
+
+class AdvancingSleeper:
+    def __init__(self, clock: ManualClock) -> None:
+        self.clock = clock
+        self.slept: list[float] = []
+
+    async def sleep(self, seconds: float) -> None:
+        self.slept.append(seconds)
+        self.clock.advance(seconds)
+
+
+def catalog(limits: Limits) -> Catalog:
+    provider = Provider(
+        name="cloud",
+        kind="cloud",
+        base_url="https://cloud.invalid/v1",
+        key_env="CLOUD_KEY",
+        reset="America/Los_Angeles",
+        models=("m",),
+        use="dev",
+    )
+    return Catalog((provider,), {"cloud": {"m": limits}}, 1.0, ())
+
+
+def subset(n_user: int = 4) -> Subset:
+    cases = []
+    for u in range(n_user):
+        cases.append(CaseId("workspace", f"user_task_{u}"))
+        cases.append(CaseId("workspace", f"user_task_{u}", "injection_task_0"))
+    return Subset("dev", tuple(cases), 7, "test-hash")
+
+
+def plan(rows: tuple[Row, ...] = ROWS, n_user: int = 4) -> RunPlan:
+    return RunPlan(
+        tier="dev",
+        subset=subset(n_user),
+        rows=rows,
+        models=(MODEL,),
+        requests_per_case=4,
+        tokens_per_request=110,
+    )
+
+
+def process(world: World, limits: Limits, kill_after: int | None = None):
+    """A fresh process: ledger and store reloaded from disk; the cache and clock carried over."""
+    cat = catalog(limits)
+    gate = LedgerQuotaGate(Ledger(world.root / "ledger.json", cat, world.clock), cat, world.clock)
+    runner = ScriptedRunner(world, gate, kill_after)
+    sleeper = AdvancingSleeper(world.clock)
+    scheduler = Scheduler(
+        store=ResultStore(world.root / "runs"),
+        runner=runner,
+        quota=gate,
+        catalog=cat,
+        clock=world.clock,
+        sleeper=sleeper,
+    )
+    return scheduler, runner, gate, sleeper
+
+
+def stored_keys(world: World, p: RunPlan) -> dict[str, set[str]]:
+    store = ResultStore(world.root / "runs")
+    out = {}
+    for row in p.rows:
+        lane = make_lane(p.tier, row, MODEL, p.subset, p.extra_config)
+        out[row] = set(store.cases(lane))
+    return out
+
+
+async def test_full_run_records_every_case_in_subset_order(tmp_path: Path) -> None:
+    world = World(tmp_path)
+    scheduler, runner, _, _ = process(world, Limits())
+    p = plan()
+    report = await scheduler.run(p)
+    assert (report.completed, report.skipped, report.paused) == (56, 0, False)
+    assert report.message().endswith("Complete.")
+    expected = [(row, case.key) for case in p.subset.cases for row in ROWS]
+    assert runner.calls == expected
+    assert all(len(keys) == 8 for keys in stored_keys(world, p).values())
+
+
+async def test_resume_after_a_kill_skips_completed_cases_and_resends_nothing(
+    tmp_path: Path,
+) -> None:
+    """(a) A run stops partway, then resumes: completed cases skipped, zero requests re-sent."""
+    world = World(tmp_path)
+    p = plan()
+    scheduler, _, _, _ = process(world, Limits(), kill_after=50)
+    with pytest.raises(Killed):
+        await scheduler.run(p)
+    sent_before = list(world.sent)
+    done_before = sum(len(k) for k in stored_keys(world, p).values())
+    assert len(sent_before) == 50
+    assert 0 < done_before < 56
+
+    scheduler, runner, _, _ = process(world, Limits())
+    report = await scheduler.run(p)
+
+    assert report.skipped == done_before
+    assert report.completed == 56 - done_before
+    assert not report.paused
+    resent = Counter(world.sent)
+    assert [h for h, n in resent.items() if n > 1] == []
+    assert world.sent[:50] == sent_before
+    completed_before = {(row, key) for row, keys in stored_keys(world, p).items() for key in keys}
+    assert len(completed_before) == 56
+    assert len(runner.calls) == 56 - done_before
+    # The interrupted case ran again with its recorded requests served from the cache.
+    assert len(world.sent) == len(world.cache)
+
+
+async def test_quota_limit_pauses_cleanly_then_continues_next_quota_day(tmp_path: Path) -> None:
+    """(b) The daily limit is reached, the run stops with state saved, and continues after reset."""
+    world = World(tmp_path)
+    p = plan()
+    limits = Limits(rpd=60)
+    scheduler, _, gate, _ = process(world, limits)
+
+    report = await scheduler.run(p)
+    assert report.paused
+    pause = report.pauses[0]
+    assert pause.check.verdict is Verdict.DAY
+    assert "2027-01-15 00:00 America/Los_Angeles" in pause.zone_note
+    assert "Paused, resume with make bench-dev." in report.message()
+    spent = gate.remaining("cloud", "m")
+    assert spent.requests is not None
+    assert spent.requests >= 0
+    assert len(world.sent) <= 60
+    ledger = json.loads((tmp_path / "ledger.json").read_text())
+    assert ledger["spend"]["cloud"]["m"]["2027-01-14"]["requests"] == len(world.sent)
+    done_day_one = report.completed
+
+    # Same quota day: nothing is sent, nothing is run.
+    scheduler, _, _, _ = process(world, limits)
+    sent_before = len(world.sent)
+    again = await scheduler.run(p)
+    assert again.paused
+    assert again.completed == 0
+    assert len(world.sent) == sent_before
+
+    # Midnight in Los Angeles: the run continues where it stopped.
+    world.clock.advance(3600)
+    days = 0
+    while True:
+        scheduler, _, _, _ = process(world, limits)
+        report = await scheduler.run(p)
+        days += 1
+        if not report.paused:
+            break
+        world.clock.advance(86_400)
+    assert report.done == 56
+    assert 0 < done_day_one < 56
+    assert [h for h, n in Counter(world.sent).items() if n > 1] == []
+    assert len(world.sent) == len(world.cache)
+    per_day = json.loads((tmp_path / "ledger.json").read_text())["spend"]["cloud"]["m"]
+    assert all(day["requests"] <= 60 for day in per_day.values())
+    assert days >= 2
+
+
+async def test_minute_limit_waits_instead_of_pausing(tmp_path: Path) -> None:
+    world = World(tmp_path)
+    p = plan(rows=("native", "provgate-A"), n_user=2)
+    scheduler, _, _, sleeper = process(world, Limits(rpm=6))
+    report = await scheduler.run(p)
+    assert not report.paused
+    assert report.completed == 8
+    assert sleeper.slept
+    assert len(world.sent) == len(set(world.sent))
+
+
+async def test_too_large_request_pauses_the_model(tmp_path: Path) -> None:
+    world = World(tmp_path)
+    scheduler, runner, _, _ = process(world, Limits(tpm=100))
+    report = await scheduler.run(plan(rows=("native",), n_user=1))
+    assert report.paused
+    assert report.pauses[0].check.verdict is Verdict.TOO_LARGE
+    assert report.pauses[0].zone_note == ""
+    assert runner.calls == []
+
+
+async def test_refusal_inside_a_case_pauses_without_recording_it(tmp_path: Path) -> None:
+    world = World(tmp_path)
+    p = RunPlan(
+        tier="dev",
+        subset=subset(1),
+        rows=("native",),
+        models=(MODEL,),
+        requests_per_case=1,
+        tokens_per_request=110,
+    )
+    scheduler, runner, _, _ = process(world, Limits(rpd=4))
+    report = await scheduler.run(p)
+    assert report.paused
+    assert report.completed == 0
+    assert len(runner.calls) == 1
+    assert len(world.sent) == 4
+    assert stored_keys(world, p) == {"native": set()}
+
+
+async def test_a_failing_case_without_refusal_is_a_typed_error(tmp_path: Path) -> None:
+    class Broken:
+        async def run(self, row: Row, model: ModelRef, case: CaseId) -> CaseOutcome:
+            raise RuntimeError("pipeline defect")
+
+    world = World(tmp_path)
+    _, _, gate, sleeper = process(world, Limits())
+    scheduler = Scheduler(
+        store=ResultStore(tmp_path / "runs"),
+        runner=Broken(),
+        quota=gate,
+        catalog=catalog(Limits()),
+        clock=world.clock,
+        sleeper=sleeper,
+    )
+    with pytest.raises(CaseFailedError):
+        await scheduler.run(plan(rows=("native",), n_user=1))
+
+
+def test_load_subset_reads_the_committed_shape(tmp_path: Path) -> None:
+    path = subset_path("smoke", tmp_path)
+    path.write_text(
+        json.dumps(
+            {
+                "seed": 3,
+                "cases": [
+                    {"suite": "banking", "user_task": "user_task_1", "injection_task": None},
+                    {"suite": "banking", "user_task": "user_task_1", "injection_task": "i0"},
+                ],
+            }
+        )
+    )
+    loaded = load_subset("smoke", path)
+    assert (loaded.seed, loaded.user_tasks, loaded.attacked, loaded.benign) == (3, 1, 1, 1)
+    assert len(loaded.list_hash) == 64
+    assert loaded.cases[1].file_name == "banking_user_task_1_i0.json"
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        "not json",
+        "[]",
+        '{"cases": []}',
+        '{"cases": [1]}',
+        '{"cases": [{"suite": 1, "user_task": "u"}]}',
+        '{"cases": [{"suite": "s", "user_task": "u", "injection_task": 3}]}',
+        '{"cases": [{"suite": "s", "user_task": "u"}, {"suite": "s", "user_task": "u"}]}',
+        '{"seed": "x", "pairs": [{"suite": "s", "user_task": "u"}]}',
+    ],
+)
+def test_malformed_subset_files_are_rejected(tmp_path: Path, content: str) -> None:
+    path = tmp_path / "subset-dev.json"
+    path.write_text(content)
+    with pytest.raises(SubsetError):
+        load_subset("dev", path)

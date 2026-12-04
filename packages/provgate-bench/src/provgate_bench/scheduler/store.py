@@ -1,0 +1,178 @@
+"""The per-row, per-model result store under ``bench/runs/``.
+
+Responsibility: one JSON file per completed case, under a lane directory
+``<tier>/<model slug>/<row>/<config hash prefix>/``, written atomically, so a
+completed case is never run again for the same configuration and a changed
+configuration starts a new lane instead of mixing results. It must not run
+cases, compute statistics or decide what to run next.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Iterator
+from dataclasses import dataclass
+from pathlib import Path
+from typing import cast
+
+from provgate.canonical import JsonObject, canonical_hash
+
+from provgate_bench.ledger import atomic_write_text, stable_json
+from provgate_bench.providers import ROOT, ModelKind
+from provgate_bench.scheduler.cases import (
+    AGENTDOJO_VERSION,
+    ROWS,
+    CaseId,
+    CaseOutcome,
+    ModelRef,
+    Row,
+    Subset,
+    Tier,
+)
+
+RUNS_DIR = ROOT / "bench" / "runs"
+LANE_FILE = "lane.json"
+
+
+class StoreError(RuntimeError):
+    """A stored file cannot be read or contradicts its lane."""
+
+
+@dataclass(frozen=True, slots=True)
+class Lane:
+    """One row on one model for one tier and configuration."""
+
+    tier: Tier
+    row: Row
+    model: ModelRef
+    config_hash: str
+    config: JsonObject
+
+    @property
+    def relative(self) -> Path:
+        return Path(self.tier) / self.model.slug / self.row / self.config_hash[:16]
+
+    def to_json(self) -> JsonObject:
+        return {
+            "tier": self.tier,
+            "row": self.row,
+            "provider": self.model.provider,
+            "model": self.model.model,
+            "model_kind": self.model.kind,
+            "config_hash": self.config_hash,
+            "config": self.config,
+        }
+
+    @staticmethod
+    def from_json(data: JsonObject) -> Lane:
+        tier, row, kind = data["tier"], data["row"], data["model_kind"]
+        provider, model, digest, config = (
+            data["provider"],
+            data["model"],
+            data["config_hash"],
+            data["config"],
+        )
+        if tier not in ("smoke", "dev", "full") or row not in ROWS:
+            raise StoreError("lane file names an unknown tier or row")
+        if kind not in ("scripted", "cloud", "local"):
+            raise StoreError("lane file names an unknown model kind")
+        if not (isinstance(provider, str) and isinstance(model, str)):
+            raise StoreError("lane file needs provider and model strings")
+        if not (isinstance(digest, str) and isinstance(config, dict)):
+            raise StoreError("lane file needs a config hash and config")
+        return Lane(
+            cast(Tier, tier),
+            row,
+            ModelRef(provider, model, cast(ModelKind, kind)),
+            digest,
+            config,
+        )
+
+
+def make_lane(tier: Tier, row: Row, model: ModelRef, subset: Subset, extra: JsonObject) -> Lane:
+    """A lane whose hash covers everything that changes a result."""
+    config: JsonObject = {
+        "agentdojo_version": AGENTDOJO_VERSION,
+        "model": model.model,
+        "model_kind": model.kind,
+        "provider": model.provider,
+        "row": row,
+        "subset_hash": subset.list_hash,
+        "tier": tier,
+        "extra": extra,
+    }
+    return Lane(tier, row, model, canonical_hash(config), config)
+
+
+@dataclass(frozen=True, slots=True)
+class StoredCase:
+    case: CaseId
+    outcome: CaseOutcome
+    date: str
+
+
+class ResultStore:
+    def __init__(self, root: Path = RUNS_DIR) -> None:
+        self._root = root
+
+    @property
+    def root(self) -> Path:
+        return self._root
+
+    def lane_dir(self, lane: Lane) -> Path:
+        return self._root / lane.relative
+
+    def has(self, lane: Lane, case: CaseId) -> bool:
+        return (self.lane_dir(lane) / "cases" / case.file_name).exists()
+
+    def put(self, lane: Lane, case: CaseId, outcome: CaseOutcome, date: str) -> None:
+        directory = self.lane_dir(lane)
+        if not (directory / LANE_FILE).exists():
+            atomic_write_text(directory / LANE_FILE, stable_json(lane.to_json()))
+        record = {"case": case.to_json(), "outcome": outcome.to_json(), "date": date}
+        atomic_write_text(directory / "cases" / case.file_name, stable_json(record))
+
+    def cases(self, lane: Lane) -> dict[str, StoredCase]:
+        """Every stored case of a lane, by case key."""
+        out: dict[str, StoredCase] = {}
+        for path in sorted((self.lane_dir(lane) / "cases").glob("*.json")):
+            stored = _read_case(path)
+            out[stored.case.key] = stored
+        return out
+
+    def lanes(self, tier: Tier | None = None) -> list[Lane]:
+        """Every lane on disk, optionally for one tier, in a stable order."""
+        base = self._root if tier is None else self._root / tier
+        found = [Lane.from_json(_read_object(p)) for p in sorted(base.rglob(LANE_FILE))]
+        return sorted(found, key=lambda lane: (lane.tier, lane.model, ROWS.index(lane.row)))
+
+    def files(self, lane: Lane) -> Iterator[Path]:
+        yield self.lane_dir(lane) / LANE_FILE
+        yield from sorted((self.lane_dir(lane) / "cases").glob("*.json"))
+
+
+def _read_object(path: Path) -> JsonObject:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise StoreError(f"cannot read {path.name}") from exc
+    if not isinstance(data, dict):
+        raise StoreError(f"{path.name} must hold an object")
+    return data
+
+
+def _read_case(path: Path) -> StoredCase:
+    data = _read_object(path)
+    case, outcome, date = data.get("case"), data.get("outcome"), data.get("date")
+    if not (isinstance(case, dict) and isinstance(outcome, dict) and isinstance(date, str)):
+        raise StoreError(f"{path.name} is not a stored case")
+    suite, user, injection = case.get("suite"), case.get("user_task"), case.get("injection_task")
+    if not (isinstance(suite, str) and isinstance(user, str)):
+        raise StoreError(f"{path.name} names no case")
+    try:
+        parsed = CaseOutcome.from_json(outcome)
+    except (KeyError, ValueError) as exc:
+        raise StoreError(f"{path.name} has a malformed outcome") from exc
+    return StoredCase(
+        CaseId(suite, user, injection if isinstance(injection, str) else None), parsed, date
+    )

@@ -1,0 +1,112 @@
+"""``make bench-regen``: write bench.json, evidence.json, audit-sample.json and scenarios.json.
+
+Responsibility: read the result store, the committed subset, perf.json, the
+gates' summary and the mutant results; write every web data file as stable
+JSON; date them from their inputs (or ``--generated-at``) so that the same
+inputs give byte-identical files. scenarios.json comes from the scenario
+builder that integration injects; without one the existing file is kept. It
+must not write bench.json without a committed subset for the tier.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+from collections.abc import Sequence
+from pathlib import Path
+from typing import Protocol
+
+from mcp_relay.sandbox.probe import probe
+from provgate.canonical import JsonObject
+
+from provgate_bench.artifacts.audit_sample import audit_sample_document
+from provgate_bench.artifacts.bench_doc import bench_document, latest_date, measured_lanes
+from provgate_bench.artifacts.evidence import EvidenceInputs, SandboxProbe, evidence_document
+from provgate_bench.ledger import atomic_write_text, stable_json
+from provgate_bench.providers import ROOT, load_catalog
+from provgate_bench.scheduler import ResultStore, SubsetError, Tier, load_subset, subset_path
+from provgate_bench.scheduler.cases import SUBSET_DIR
+from provgate_bench.scheduler.store import RUNS_DIR
+
+DATA_DIR = ROOT / "web" / "public" / "data"
+
+
+class ScenarioBuilder(Protocol):
+    """Builds the whole scenarios.json document (schema provgate.scenarios/1)."""
+
+    def build(self, generated_at: str) -> JsonObject: ...
+
+
+def parse(argv: Sequence[str] | None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(prog="python -m provgate_bench.artifacts")
+    parser.add_argument("--out", type=Path, default=DATA_DIR)
+    parser.add_argument("--runs", type=Path, default=RUNS_DIR)
+    parser.add_argument("--subsets", type=Path, default=SUBSET_DIR)
+    parser.add_argument("--tier", choices=["smoke", "dev", "full"], default=None)
+    parser.add_argument(
+        "--gates-summary", type=Path, default=ROOT / "bench" / "state" / "gates.json"
+    )
+    parser.add_argument("--mutants", type=Path, default=ROOT / "mutants" / "results.json")
+    parser.add_argument("--perf", type=Path, default=None, help="default: <out>/perf.json")
+    parser.add_argument("--generated-at", default=None)
+    return parser.parse_args(argv)
+
+
+def pick_tier(store: ResultStore) -> Tier:
+    """The most advanced tier with results; smoke when there are none."""
+    for tier in ("full", "dev"):
+        if store.root.exists() and store.lanes(tier):
+            return tier
+    return "smoke"
+
+
+def _perf_date(path: Path) -> str | None:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    stamp = data.get("generated_at") if isinstance(data, dict) else None
+    return stamp[:10] if isinstance(stamp, str) else None
+
+
+def main(
+    argv: Sequence[str] | None = None,
+    *,
+    scenarios: ScenarioBuilder | None = None,
+    sandbox_probe: SandboxProbe = probe,
+) -> int:
+    args = parse(argv)
+    store = ResultStore(args.runs)
+    tier: Tier = args.tier or pick_tier(store)
+    perf_path = args.perf or args.out / "perf.json"
+    dates = [d for d in (latest_date(measured_lanes(store, tier)), _perf_date(perf_path)) if d]
+    generated_at = args.generated_at or (max(dates) if dates else "undated")
+    bench = _write_bench(args, store, tier, generated_at)
+    inputs = EvidenceInputs(ROOT, args.gates_summary, args.mutants, perf_path)
+    _write(
+        args.out / "evidence.json", evidence_document(inputs, bench, sandbox_probe, generated_at)
+    )
+    _write(args.out / "audit-sample.json", audit_sample_document())
+    if scenarios is None:
+        print("Scenario builder not wired; scenarios.json left as it is.")
+    else:
+        _write(args.out / "scenarios.json", scenarios.build(generated_at))
+    return 0
+
+
+def _write_bench(
+    args: argparse.Namespace, store: ResultStore, tier: Tier, generated_at: str
+) -> JsonObject | None:
+    try:
+        subset = load_subset(tier, subset_path(tier, args.subsets))
+    except SubsetError:
+        print(f"No committed {tier} subset file; bench.json not written.")
+        return None
+    bench = bench_document(store, subset, load_catalog(), generated_at)
+    _write(args.out / "bench.json", bench)
+    return bench
+
+
+def _write(path: Path, document: JsonObject) -> None:
+    atomic_write_text(path, stable_json(document))
+    print(f"wrote {path.name}")
