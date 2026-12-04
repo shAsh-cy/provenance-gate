@@ -1,0 +1,13 @@
+diff --git a/packages/provgate/src/provgate/codecs/fides.py b/packages/provgate/src/provgate/codecs/fides.py
+index 4e5d018..c7a5089 100644
+--- a/packages/provgate/src/provgate/codecs/fides.py
++++ b/packages/provgate/src/provgate/codecs/fides.py
+@@ -49,6 +49,8 @@ class FidesCodec:
+         extensions = _extensions(meta.get(CONF_KEY))
+         entries = {}
+         for key, raw in block.items():
++            if key != "$":
++                continue
+             try:
+                 path = parse(key)
+             except JsonPathError as exc:

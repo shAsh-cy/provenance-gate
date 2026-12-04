@@ -1,0 +1,13 @@
+diff --git a/packages/provgate/src/provgate/labels.py b/packages/provgate/src/provgate/labels.py
+index deae239..32a15f4 100644
+--- a/packages/provgate/src/provgate/labels.py
++++ b/packages/provgate/src/provgate/labels.py
+@@ -68,7 +68,7 @@ class Readers:
+             return other
+         if other.principals is None:
+             return self
+-        return Readers(self.principals & other.principals)
++        return Readers(self.principals | other.principals)
+ 
+     def includes(self, recipients: Iterable[str]) -> bool:
+         """True when every recipient is allowed to read."""

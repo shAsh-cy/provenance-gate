@@ -316,10 +316,12 @@ class AuditLog:
         return batch
 
     def _flush_locked(self) -> None:
+        """Write the queue, then prune. An empty flush changes nothing on disk."""
         batch = self._drain()
-        if batch:
-            self._write(batch)
-        self._prune_if_needed()
+        if not batch:
+            return
+        self._write(batch)
+        self._prune()
 
     def _open(self) -> BinaryIO:
         if self._file is None:
@@ -362,7 +364,7 @@ class AuditLog:
     def _rotate_locked(self) -> None:
         if self._segments[-1].size > 0:
             self._roll()
-        self._prune_if_needed()
+        self._prune()
 
     def _roll(self) -> None:
         """Close the current segment and open the next one."""
@@ -372,7 +374,17 @@ class AuditLog:
         self._open()
         _fsync_dir(self._dir)
 
-    def _prune_if_needed(self) -> None:
+    def _prune(self) -> None:
+        """Prune until nothing is prunable.
+
+        A checkpoint also writes records appended meanwhile, which may roll
+        further segments, so one pass can leave more than ``keep_segments``.
+        Each pass with nothing appended leaves at most ``keep_segments``.
+        """
+        while self._prune_once():
+            pass
+
+    def _prune_once(self) -> bool:
         """Delete the oldest closed segments after a checkpoint that anchors the rest.
 
         The checkpoint is the last record of the current segment, which is then
@@ -380,13 +392,14 @@ class AuditLog:
         """
         pruned = self._prunable()
         if not pruned:
-            return
+            return False
         self._write_checkpoint(pruned)
         self._roll()
         for segment in pruned:
             segment.path.unlink(missing_ok=True)
         self._segments = self._segments[len(pruned) :]
         _fsync_dir(self._dir)
+        return True
 
     def _prunable(self) -> list[_Segment]:
         """The oldest closed segments beyond ``keep_segments`` or older than ``keep_days``."""

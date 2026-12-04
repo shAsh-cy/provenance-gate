@@ -1,0 +1,13 @@
+diff --git a/packages/provgate/src/provgate/policy/engine.py b/packages/provgate/src/provgate/policy/engine.py
+index 7b16d31..57dbfd5 100644
+--- a/packages/provgate/src/provgate/policy/engine.py
++++ b/packages/provgate/src/provgate/policy/engine.py
+@@ -49,7 +49,7 @@ class CacheStats:
+ 
+ 
+ def _label_key(label: Label) -> LabelKey:
+-    return (label.integrity, label.confidentiality, label.readers)
++    return (label.integrity, label.confidentiality)  # type: ignore[return-value]
+ 
+ 
+ def _arg_key(arg: ArgLabel) -> tuple[str, LabelKey]:

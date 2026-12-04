@@ -1,0 +1,13 @@
+diff --git a/packages/provgate/src/provgate/pins/store.py b/packages/provgate/src/provgate/pins/store.py
+index 26e0f5d..5ae9fdf 100644
+--- a/packages/provgate/src/provgate/pins/store.py
++++ b/packages/provgate/src/provgate/pins/store.py
+@@ -98,7 +98,7 @@ def _obj(value: JsonValue) -> JsonObject | None:
+ 
+ 
+ def _differs(approved: JsonObject, observed: JsonObject) -> bool:
+-    return canonical_hash(approved) != canonical_hash(observed)
++    return approved.get("name") != observed.get("name")
+ 
+ 
+ def _changed_fields(approved: JsonObject, observed: JsonObject) -> tuple[str, ...]:

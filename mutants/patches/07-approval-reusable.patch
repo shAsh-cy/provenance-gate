@@ -1,0 +1,12 @@
+diff --git a/packages/provgate/src/provgate/approvals/broker.py b/packages/provgate/src/provgate/approvals/broker.py
+index 9ba508e..ac5de85 100644
+--- a/packages/provgate/src/provgate/approvals/broker.py
++++ b/packages/provgate/src/provgate/approvals/broker.py
+@@ -137,7 +137,6 @@ class ApprovalBrokerImpl:
+             return False
+         if entry.request.call_hash != call_hash or entry.request.context_id != context_id:
+             return False
+-        entry.request = replace(entry.request, status="used")
+         return True
+ 
+     def pending(self) -> list[ApprovalRequest]:

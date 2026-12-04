@@ -1,0 +1,95 @@
+{
+  "mutants": [
+    {
+      "caught": true,
+      "detail": "AssertionError: assert {(): Label(in...e', 'bob'})))} == {(): Label(in...e', 'bob'})))} Omitting 2 identical items, use -vv to show Differing items: {(): Label(integrity=<Integrity.TRUSTED_USER: 2>, confidentiality=<Confidentiality.SECRET: 2>, readers=Readers(principals=frozenset({'alice', 'bob'})))",
+      "earliest_failure": "packages/provgate/tests/test_codec_fides.py::test_fixture_decodes[dotted_keys]",
+      "id": "01",
+      "name": "join-max-integrity",
+      "seconds": 35,
+      "status": "caught",
+      "tests_run": 40
+    },
+    {
+      "caught": true,
+      "detail": "AssertionError: assert False + where False = i3_readers_never_grow([FlowEdge(source=Label(integrity=<Integrity.UNTRUSTED: 0>, confidentiality=<Confidentiality.PUBLIC: 0>, readers=Reader...D: 0>, confidentiality=<Confidentiality.PUBLIC: 0>, readers=Readers(principals=frozenset({'alice'}))), approved=",
+      "earliest_failure": "packages/provgate/tests/test_invariants.py::test_joins_along_a_path_never_raise_integrity_or_widen_readers",
+      "id": "02",
+      "name": "readers-join-union",
+      "seconds": 43,
+      "status": "caught",
+      "tests_run": 57
+    },
+    {
+      "caught": true,
+      "detail": "AssertionError: assert ('453769080706...d3e6fc83b5b18' == '453769080706...d3e6fc83b5b18' Skipping 53 identical leading characters in diff, use -v to show e6fc83b5b18) == False Failing test case: test_call_hash_binds_every_component( # The test always failed when commented parts were varied together.",
+      "earliest_failure": "packages/provgate/tests/test_approvals_broker.py::test_call_hash_binds_every_component",
+      "id": "06",
+      "name": "approval-bound-to-tool-name",
+      "seconds": 23,
+      "status": "caught",
+      "tests_run": 8
+    },
+    {
+      "caught": true,
+      "detail": "AssertionError: assert not True + where True = consume('a76266af79a286d9b73cd08fb2507e96', '2b3e8af2579131e5e8710f65dd5723e55635326e6f7526c543ade60efc33d946', 'c1') + where consume = <provgate.approvals.broker.ApprovalBrokerImpl object at 0x795f9497eb70>.consume [+1 more line; full report in element",
+      "earliest_failure": "packages/provgate/tests/test_approvals_broker.py::test_approved_call_is_consumed_exactly_once",
+      "id": "07",
+      "name": "approval-reusable",
+      "seconds": 17,
+      "status": "caught",
+      "tests_run": 11
+    },
+    {
+      "caught": true,
+      "detail": "AssertionError: assert {'f49707e12e7...c131e854080c'} == set() Extra items in the left set: 'f49707e12e78da25e989c131e854080c' Use -v to get more diff Failing test case: test_random_sequences_match_model( # The test always failed when commented parts were varied together. ttl=1.0, per_minute=1, # or",
+      "earliest_failure": "packages/provgate/tests/test_approvals_broker.py::test_random_sequences_match_model",
+      "id": "08",
+      "name": "approval-ttl-ignored",
+      "seconds": 16,
+      "status": "caught",
+      "tests_run": 10
+    },
+    {
+      "caught": true,
+      "detail": "AssertionError: assert {(): Label(in...{'user-s'})))} == {(): Label(in...cipals=None))} Omitting 1 identical items, use -vv to show Right contains 1 more item: {('structuredContent', 'x'): Label(integrity=<Integrity.TRUSTED_TOOL: 1>, confidentiality=<Confidentiality.PUBLIC: 0>, readers=Readers(princ",
+      "earliest_failure": "packages/provgate/tests/test_codec_fides.py::test_fixture_decodes[nested]",
+      "id": "09",
+      "name": "fides-keeps-only-root-label",
+      "seconds": 44,
+      "status": "caught",
+      "tests_run": 39
+    },
+    {
+      "caught": true,
+      "detail": "AssertionError: assert not True + where True = Decision(allowed=True, rule='cedar:permit-after-kernel', code=None, path=()).allowed + where Decision(allowed=True, rule='cedar:permit-after-kernel', code=None, path=()) = decide(PolicyRequest(server_id='mail', tool='send', spec=ToolSpec(consequential=T",
+      "earliest_failure": "packages/provgate/tests/test_policy_kernel.py::test_varying_only_readers_changes_a_cached_decision",
+      "id": "11",
+      "name": "cache-key-omits-readers",
+      "seconds": 76,
+      "status": "caught",
+      "tests_run": 142
+    },
+    {
+      "caught": true,
+      "detail": "assert False + where False = i7_changed_tool_not_callable(PinnedCall(tool='read', approved_tool_hash='b75a885b760ed4e559441a5bacf848205a8df59df2044b4b421d8b7bb63435b2', observe...bababababababababababababababababababababab\",\"kind\":\"stdio\",\"tls_fingerprint_sha256\":null,\"url\":null}', forwarded=True)) ",
+      "earliest_failure": "packages/provgate/tests/test_invariants.py::test_pinned_tools_callable_only_when_unchanged",
+      "id": "13",
+      "name": "pin-compare-tool-name-only",
+      "seconds": 75,
+      "status": "caught",
+      "tests_run": 66
+    },
+    {
+      "caught": true,
+      "detail": "AssertionError: assert '52e90d011bbb6a0b856526021c5985843bb78440eb7f2066732f75fb7edf2d60' != '52e90d011bbb6a0b856526021c5985843bb78440eb7f2066732f75fb7edf2d60' + where '52e90d011bbb6a0b856526021c5985843bb78440eb7f2066732f75fb7edf2d60' = chain_hash({'seq': 0, 'ts_ms': 1000, 'kind': 'decision', 'body'",
+      "earliest_failure": "packages/provgate/tests/test_audit_record_clock.py::test_hash_covers_prev_hash",
+      "id": "15",
+      "name": "audit-hash-excludes-prev-hash",
+      "seconds": 21,
+      "status": "caught",
+      "tests_run": 18
+    }
+  ],
+  "suite": "pytest packages -m \"not e2e\" -x, HYPOTHESIS_PROFILE=check"
+}
