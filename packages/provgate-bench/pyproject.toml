@@ -1,0 +1,14 @@
+[project]
+name = "provgate-bench"
+version = "0.1.0"
+description = "AgentDojo through MCP: adapters, pipelines, baselines, quota-aware runner, statistics."
+requires-python = ">=3.13,<3.14"
+license = "Apache-2.0"
+dependencies = ["provgate-agent", "agentdojo==0.1.35", "agent-framework-core==1.26.0"]
+
+[build-system]
+requires = ["hatchling==1.33.0"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/provgate_bench"]

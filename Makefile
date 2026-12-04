@@ -1,0 +1,153 @@
+# Provenance Gate build entry points. CONTRIBUTING.md explains each gate.
+# `make help` lists the targets.
+SHELL := /bin/bash
+.SHELLFLAGS := -eu -o pipefail -c
+.DEFAULT_GOAL := check-fast
+
+UV      ?= uv
+NPM     ?= npm
+RUN     := $(UV) run --frozen
+PYTEST  := $(RUN) pytest
+PKGS    := mcp-relay:mcp_relay provgate:provgate provgate-agent:provgate_agent provgate-bench:provgate_bench
+COV_MIN := 80
+PW_SYSLIBS := $(wildcard $(HOME)/.cache/ms-playwright/syslibs/root/usr/lib/x86_64-linux-gnu)
+PW_ENV  := LD_LIBRARY_PATH="$(PW_SYSLIBS):$${LD_LIBRARY_PATH:-}"
+PERF_RUNS ?= 5
+SOAK_SECS ?= 60
+
+.PHONY: help sync check-fast check full lint-py text-lint fmt typecheck imports hook-test test-fast \
+        test-cov dup web-lint web-typecheck web-test web-build web-size web-smoke doctor \
+        test-full e2e mutants perf lighthouse bench-replay pip-audit npm-audit audit-crash soak \
+        bench-smoke bench-dev bench-project bench-regen keys-check screenshots spike
+
+help: ## list targets
+	@awk 'BEGIN {FS = ":.*## "} /^[a-z][a-z0-9-]*:.*## / {printf "  %-16s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
+
+sync: ## install Python and web dependencies from the lockfiles
+	$(UV) sync --frozen
+	cd web && $(NPM) ci --no-fund --no-audit
+
+# ---- gates -------------------------------------------------------------------
+
+check-fast: lint-py text-lint typecheck imports hook-test web-lint web-typecheck test-fast ## lint, types, imports, unit tests (< 60 s)
+
+check: check-fast test-cov web-test dup web-build web-size web-smoke doctor ## merge gate: coverage, duplication, bundle budgets, Playwright smoke
+
+full: check test-full e2e audit-crash mutants perf lighthouse bench-replay soak pip-audit npm-audit ## main-branch gate
+
+# ---- Python ------------------------------------------------------------------
+
+lint-py: ## ruff lint and format check
+	$(RUN) ruff check .
+	$(RUN) ruff format --check .
+
+fmt: ## apply ruff formatting and safe fixes
+	$(RUN) ruff check --fix .
+	$(RUN) ruff format .
+
+typecheck: ## mypy --strict on every package
+	$(RUN) mypy packages/mcp-relay/src packages/provgate/src packages/provgate-agent/src packages/provgate-bench/src
+
+imports: ## import-linter: dependency direction and kernel isolation
+	$(RUN) lint-imports
+
+text-lint: ## public text: no em dashes, emoji, marketing words or tool mentions
+	$(RUN) python scripts/text_lint.py
+
+hook-test: ## the commit-msg hook rejects what it must
+	$(RUN) python scripts/test_commit_msg_hook.py
+
+test-fast: ## unit tests, no coverage, no subprocess or slow tests
+	HYPOTHESIS_PROFILE=fast $(PYTEST) packages -m "not e2e and not slow"
+
+test-cov: ## all non-e2e tests per package with branch coverage >= 80%, Hypothesis at 200 examples
+	@for spec in $(PKGS); do \
+	  dir=$${spec%%:*}; mod=$${spec##*:}; \
+	  echo "== $$dir"; \
+	  HYPOTHESIS_PROFILE=check $(PYTEST) packages/$$dir/tests -m "not e2e" \
+	    --cov=$$mod --cov-branch --cov-report=term:skip-covered \
+	    --cov-report=json:.coverage-$$mod.json --cov-fail-under=$(COV_MIN); \
+	done
+
+test-full: ## all tests with Hypothesis at 5,000 examples
+	HYPOTHESIS_PROFILE=full $(PYTEST) packages -m "not e2e"
+
+e2e: ## end-to-end tests: real stdio servers through the sandbox, HTTP on localhost
+	HYPOTHESIS_PROFILE=check $(PYTEST) packages -m e2e
+
+audit-crash: ## audit log crash tests (writer killed mid-batch)
+	HYPOTHESIS_PROFILE=full $(PYTEST) packages/provgate/tests -k crash
+
+dup: ## jscpd duplication under 3% across Python and TypeScript
+	web/node_modules/.bin/jscpd --config .jscpd.json
+
+doctor: ## sandbox capability table and config checks
+	$(RUN) provgate doctor
+
+# ---- web ---------------------------------------------------------------------
+
+web-lint: ## ESLint, no warnings
+	cd web && $(NPM) run --silent lint
+
+web-typecheck: ## tsc strict
+	cd web && $(NPM) run --silent typecheck
+
+web-test: ## vitest with branch coverage >= 80%
+	cd web && npx vitest run --coverage
+
+web-build: ## production build
+	cd web && $(NPM) run --silent build
+
+web-size: ## bundle budgets (JS 120 KB gzip, CSS 25 KB gzip)
+	cd web && $(NPM) run --silent size
+
+web-smoke: ## Playwright smoke tests on the static build
+	cd web && $(PW_ENV) npx playwright test --grep-invert @full
+
+lighthouse: web-build ## Lighthouse budgets on vite preview in Playwright Chromium
+	$(PW_ENV) ./scripts/lighthouse.sh
+
+screenshots: web-build ## Playwright screenshots of every view and state into docs/screenshots
+	cd web && $(PW_ENV) SCREENSHOTS=1 npx playwright test e2e/screenshots.spec.ts
+
+# ---- evidence ----------------------------------------------------------------
+
+mutants: ## apply each injected bug to a clean worktree and run the general suite
+	$(RUN) python mutants/run.py
+
+perf: ## latency floor and gateway overhead, median of PERF_RUNS runs
+	$(RUN) python -m provgate_bench.perf --runs $(PERF_RUNS) --out web/public/data/perf.json
+
+spike: ## Phase 0 passthrough floor spike (FastMCP proxy against raw SDK)
+	$(RUN) python bench/perf/spike_passthrough.py
+
+soak: ## gateway soak: mixed workload across 50 contexts, rotation and pruning on
+	$(RUN) python -m provgate_bench.soak --seconds $(SOAK_SECS)
+
+pip-audit: ## known vulnerabilities in the locked Python dependencies (reported, not fatal)
+	$(UV) export --frozen --no-hashes --no-emit-workspace > .pip-audit-reqs.txt
+	-$(RUN) pip-audit --disable-pip -r .pip-audit-reqs.txt --no-deps --progress-spinner off
+	rm -f .pip-audit-reqs.txt
+
+npm-audit: ## known vulnerabilities in the web lockfile (reported, not fatal)
+	-cd web && $(NPM) audit --omit=dev
+
+# ---- benchmark ---------------------------------------------------------------
+
+keys-check: ## which providers are configured (key names only), Ollama reachability, quota left today
+	$(RUN) python -m provgate_bench.keys_check
+
+bench-smoke: ## smoke tier on every row with whatever provider is available
+	$(RUN) python -m provgate_bench.run --tier smoke
+
+bench-dev: ## dev tier, resumable; run daily until complete
+	$(RUN) python -m provgate_bench.run --tier dev
+
+bench-project: ## requests, tokens and paid-provider price per tier from smoke measurements
+	$(RUN) python -m provgate_bench.project
+
+bench-replay: ## replay committed recordings with no network and check results are identical
+	$(RUN) python -m provgate_bench.run --tier smoke --replay-only
+
+bench-regen: ## regenerate replay scenarios and web data from recorded runs
+	$(RUN) python -m provgate_bench.artifacts --out web/public/data

@@ -1,0 +1,37 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+.hypothesis/
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+*.egg-info/
+dist/
+build/
+
+# Node
+node_modules/
+web/dist/
+web/coverage/
+web/test-results/
+web/playwright-report/
+.lighthouseci/
+
+# Benchmark state (large caches are never committed; small replay fixtures live in packages/provgate-bench/fixtures)
+bench/state/*
+!bench/state/.gitkeep
+bench/cache/
+bench/runs/
+
+# Local
+.env
+*.local
+.worktrees/
+/tmp/
+*.log
+.coverage-*.json

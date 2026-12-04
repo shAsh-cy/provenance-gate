@@ -1,0 +1,103 @@
+[project]
+name = "provenance-gate-workspace"
+version = "0.1.0"
+description = "Workspace root for Provenance Gate. Not published."
+requires-python = ">=3.13,<3.14"
+dependencies = [
+    "mcp-relay",
+    "provgate",
+    "provgate-agent",
+    "provgate-bench",
+]
+
+[tool.uv]
+package = false
+
+[tool.uv.workspace]
+members = ["packages/*"]
+
+[tool.uv.sources]
+mcp-relay = { workspace = true }
+provgate = { workspace = true }
+provgate-agent = { workspace = true }
+provgate-bench = { workspace = true }
+
+[dependency-groups]
+dev = [
+    "ruff==0.17.6",
+    "mypy==2.4.1",
+    "pytest==9.2.0",
+    "pytest-cov==7.1.0",
+    "pytest-asyncio==1.5.0",
+    "hypothesis==6.170.28",
+    "import-linter==2.17",
+    "pip-audit==2.10.1",
+    "fastmcp==4.2.7",
+    "types-PyYAML",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py313"
+extend-exclude = ["mutants/work", "packages/provgate-bench/baselines/*/.venv"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF", "N", "S", "PT", "PL", "C4", "PIE", "RET", "TID", "ANN"]
+ignore = [
+    "PLR0913",  # constructor injection legitimately takes several collaborators
+    "PLR2004",  # magic values are fine in tests and bounded constants
+    "S101",     # assert is used in tests and in debug-only invariant checks
+]
+
+[tool.ruff.lint.per-file-ignores]
+"**/tests/**" = ["ANN", "S", "PLR", "N802"]
+"**/conftest.py" = ["ANN"]
+"scripts/**" = ["T20", "S603", "S607"]
+
+[tool.ruff.lint.flake8-tidy-imports]
+ban-relative-imports = "all"
+
+[tool.mypy]
+python_version = "3.13"
+strict = true
+warn_unreachable = true
+mypy_path = "packages/mcp-relay/src:packages/provgate/src:packages/provgate-agent/src:packages/provgate-bench/src"
+explicit_package_bases = true
+exclude = ["mutants/work/", "baselines/"]
+
+[[tool.mypy.overrides]]
+module = ["cedarpy.*", "agentdojo.*", "agent_framework.*", "fastmcp.*"]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = ["*.tests.*", "tests.*", "conftest"]
+disallow_untyped_defs = false
+disallow_incomplete_defs = false
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+addopts = "-q --strict-markers -p no:cacheprovider --import-mode=importlib"
+markers = [
+    "e2e: launches subprocesses or sockets (run in make full and make e2e)",
+    "slow: longer than a second (excluded from check-fast)",
+]
+filterwarnings = ["ignore::DeprecationWarning:fastmcp.*"]
+
+[tool.coverage.run]
+branch = true
+parallel = false
+
+[tool.coverage.report]
+show_missing = false
+skip_covered = true
+exclude_also = ["if TYPE_CHECKING:", "raise NotImplementedError", "\\.\\.\\.$", "if __name__ == .__main__.:"]
+
+[tool.importlinter]
+root_packages = ["mcp_relay", "provgate", "provgate_agent", "provgate_bench"]
+
+[[tool.importlinter.contracts]]
+name = "Dependency direction: relay <- provgate <- agent <- bench"
+type = "layers"
+layers = ["provgate_bench", "provgate_agent", "provgate", "mcp_relay"]
+

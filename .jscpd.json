@@ -1,0 +1,21 @@
+{
+  "threshold": 3,
+  "minLines": 6,
+  "minTokens": 60,
+  "reporters": ["console"],
+  "format": ["python", "typescript", "tsx"],
+  "path": ["packages", "web/src", "mutants", "scripts"],
+  "ignore": [
+    "**/node_modules/**",
+    "**/.venv/**",
+    "**/dist/**",
+    "**/fixtures/**",
+    "**/tests/data/**",
+    "**/types/generated/**",
+    "**/baselines/*/.venv/**",
+    "**/mutants/work/**",
+    "**/mutants/patches/**"
+  ],
+  "absolute": false,
+  "gitignore": true
+}

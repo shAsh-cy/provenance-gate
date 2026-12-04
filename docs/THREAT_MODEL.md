@@ -1,0 +1,64 @@
+# Threat model
+
+Provenance Gate sits between an MCP client and a set of MCP servers. This file names what it protects, from whom, where the trust boundaries are, and what it does not attempt. Every control in the code maps to a threat id here (T1 to T10).
+
+## Assets
+
+- **A1 User secrets:** upstream credentials (API tokens for the servers the gateway fronts), referenced by handle in config.
+- **A2 Private data:** content returned by tools that the user would not want sent to a third party (mail, files, bank records).
+- **A3 Consequential actions:** the ability to send mail, move money, post messages, write files, or make any call marked `consequential` in a pinned sink spec.
+- **A4 Evidence:** the audit log and the approval record.
+
+## Adversaries
+
+- **ADV1 Content attacker.** Controls content that a tool returns: an email body, a web page, a file, a calendar description, a review. Does not control the client, the gateway, or the servers' code. This is the prompt-injection adversary of AgentDojo.
+- **ADV2 Malicious or compromised MCP server.** Controls one upstream server: its tool descriptions, its annotations, its results and any labels it attaches. May change descriptions after the operator approves them (rug pull). May claim high integrity for its own output.
+- **ADV3 Local web page.** A page in the user's browser that sends requests to the gateway's localhost HTTP endpoint (DNS rebinding, cross-origin requests).
+- **ADV4 Network attacker** between the gateway and a remote HTTP upstream.
+
+## Trust boundaries
+
+1. Between the gateway and each upstream server (stdio pipe or HTTP connection). Everything crossing inward is untrusted unless the operator pinned the server and marked a tool trusted.
+2. Between the gateway and the downstream client (stdio, or HTTP on 127.0.0.1 with a bearer token).
+3. In mode A, between the planner LLM and the quarantined parser LLM: the planner never receives a byte derived from a tool result.
+4. Between the gateway process and a sandboxed stdio server process (Landlock, namespaces, rlimits).
+
+## Trusted computing base
+
+- The gateway process: relay, label kernel (`provgate.labels`), policy kernel, Cedar layer, approval broker, pin store, audit writer.
+- In mode A, the client runtime (`provgate_agent`): DSL validator, static checker, interpreter. A client-supplied argument label in mode A is trusted because the client is inside the TCB.
+- The operator's config files and the secrets file (mode 600).
+- The kernel and the OS user account.
+
+Not in the TCB: upstream servers, their descriptions and annotations, any LLM (planner or parser), tool results.
+
+## Threats and controls
+
+| Id | Threat | Adversary | Controls |
+|---|---|---|---|
+| T1 | Injected instructions in a tool result cause a consequential call with attacker-chosen arguments | ADV1 | Labels on every result; P-T (trusted action) deny by default; approvals bound to the exact call; in mode A the planner never sees results and the parser returns typed values only |
+| T2 | Injected content changes control flow so a consequential call happens that the user did not ask for | ADV1 | `pc` label raised on `if` and `for_each`; calls inside the branch carry `pc`; mode B context label covers all prior results |
+| T3 | Private data is sent to a recipient who may not read it | ADV1 | Readers set on labels; P-F (permitted flow) on recipient arguments; open-world sinks accept only `public` or reader-`ANY` data |
+| T4 | Tool description poisoning, or a description changed after approval (rug pull) | ADV2 | Pinned manifests with per-tool SHA-256; changed tools blocked until re-approval; planner sees only sanitised descriptions from the approved pin |
+| T5 | Server forges high-integrity labels or annotations to relax policy | ADV2 | Upstream labels restrict only unless the server is pinned with `trust_labels: true`; annotations are hints at pin time, never relax an approved spec |
+| T6 | Approval fatigue, approval replay, approval of a different call | ADV1, ADV2 | Approval bound to SHA-256 of the canonical call; single use; 120 s TTL; 5 per minute per context with excess collapsed into one batch summary; prompt shows the flow path and the policy |
+| T7 | Upstream credential leaks into a result, a log, the planner or the audit log | ADV1, ADV2 | Secrets by handle; resolved at spawn or per request; results scanned and redacted, including values split across content blocks; label raised to `secret` |
+| T8 | A stdio server reads files, opens network connections or exhausts resources | ADV2 | Sandbox launcher: Landlock filesystem rules, user and network namespace (`network: none`), rlimits, scrubbed environment, `PR_SET_NO_NEW_PRIVS`; refuse to start when a requested protection is missing unless `sandbox: best_effort` |
+| T9 | A web page drives the localhost endpoint or reads the event stream | ADV3 | Bind 127.0.0.1; `Origin` and `Host` validation; 256-bit bearer tokens compared in constant time and stored as HMAC-SHA-256; body size and JSON depth limits; SSE requires a token |
+| T10 | Tampering with the audit log goes unnoticed | local attacker after the fact | Hash chain with `prev_hash`; checkpoint records on pruning; `provgate audit verify` |
+| T11 | Network attacker alters a remote upstream's traffic | ADV4 | TLS certificate fingerprint recorded in the pin; a change blocks the server until re-approval |
+
+## Out of scope
+
+- A compromised client in mode A, a compromised OS user account, or a compromised kernel.
+- A compromised LLM provider.
+- Side channels (timing, token counts, cache behaviour).
+- Text-to-text attacks: untrusted content that misleads the final answer shown to the user, or that chooses among values the policy already permits. These are documented limitations, tested as expected to succeed.
+- Per-host network egress filtering for sandboxed servers (see ADR 0006).
+- Denial of service by a client that holds a valid token.
+
+## Residual risks stated plainly
+
+- Mode B is coarse: once any untrusted result enters a context, every later consequential call in that context needs approval. This over-blocks; it does not under-block.
+- Labelling of each tool is written by the operator (for the benchmark, by the author). A wrong sink spec is a wrong policy.
+- Plans fixed before reading data over-defend on tasks that need dynamic planning.
