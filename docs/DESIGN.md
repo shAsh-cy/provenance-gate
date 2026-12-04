@@ -34,8 +34,12 @@ JSON, validated by `schemas/plan.schema.json`. Node types: `call`, `extract`, `l
 | Map | Bound | Eviction |
 |---|---|---|
 | Mode B contexts | `contexts.max` (config) | LRU plus TTL |
-| Pending approvals | per-context rate limit | TTL (120 s default) |
+| Pending approvals | `max_pending` 1024 | oldest evicted; an expired entry is dropped one TTL (120 s default) after expiry |
+| Approval rate windows | 1024 contexts | LRU |
 | Policy decision cache | `policy.cache_size` (config) | LRU |
+| Compiled sink table | 1024 sinks | LRU |
+| Audit write queue | 65,536 lines | `append` flushes synchronously when full |
+| Event bus subscriber queues | 256 events, 16 subscribers | oldest event dropped and counted; a 17th subscriber gets 503 |
 | Label tables for in-flight results | one per request | dropped when the response is sent |
 | Bench record cache | on disk, explicit | never pruned silently |
 
