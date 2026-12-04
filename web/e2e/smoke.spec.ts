@@ -1,6 +1,184 @@
-import { expect, test } from "@playwright/test";
+// Smoke tests on the static build: every view in its main states, no console
+// errors or CSP violations, keyboard operation, the 1366 by 768 no-scroll rule
+// for Replay, reduced motion and the Live view against a fake gateway.
+import { expect, test, type Page } from "@playwright/test";
+import { connectLive, fixture, serveData, startGateway, type FakeGateway } from "./support.ts";
 
-test("static build loads", async ({ page }) => {
+let gateway: FakeGateway;
+test.beforeAll(async () => {
+  gateway = await startGateway();
+});
+test.afterAll(async () => {
+  await gateway.close();
+});
+
+/** Collect console errors, page errors and CSP violations for the whole test. */
+async function watchErrors(page: Page): Promise<string[]> {
+  const errors: string[] = [];
+  page.on("console", (m) => {
+    if (m.type() === "error") errors.push(m.text());
+  });
+  page.on("pageerror", (e) => errors.push(e.message));
+  await page.exposeFunction("reportViolation", (v: string) => errors.push(`CSP: ${v}`));
+  await page.addInitScript(() => {
+    document.addEventListener("securitypolicyviolation", (e) => {
+      (window as unknown as { reportViolation: (v: string) => void }).reportViolation(`${e.violatedDirective} ${e.blockedURI}`);
+    });
+  });
+  return errors;
+}
+
+test("static build without data files shows quiet no-data states", async ({ page }) => {
   await page.goto("/");
-  await expect(page.getByRole("main")).toBeVisible();
+  await expect(page.getByText("Replay scenarios: no data yet")).toBeVisible();
+  await expect(page.getByText(/Evidence not generated yet/)).toBeVisible();
+  for (const [hash, text] of [
+    ["#flow", "Flow graphs: no data yet"],
+    ["#bench", "Benchmark results: no data yet"],
+    ["#audit", "Audit sample: no data yet"],
+    ["#live", "Watch a local gateway"],
+  ] as const) {
+    await page.goto(`/${hash}`);
+    await expect(page.getByText(text)).toBeVisible();
+  }
+});
+
+test("every view works with data and logs no errors or CSP violations", async ({ page }) => {
+  const errors = await watchErrors(page);
+  await serveData(page, "loaded");
+  await page.goto("/");
+  await expect(page.getByRole("heading", { level: 1, name: /security code/ })).toBeVisible();
+  await expect(page.getByText("Scripted recording")).toBeVisible();
+  await page.getByRole("button", { name: "Step back" }).click();
+  await expect(page.getByText("Step 4 of 5")).toBeVisible();
+
+  await page.getByRole("tab", { name: "Flow" }).click();
+  await expect(page).toHaveURL(/#flow/);
+  await page.getByRole("button", { name: /^Explain/ }).click();
+  await expect(page.getByText("kernel:P-T").nth(0)).toBeVisible();
+
+  await page.getByRole("tab", { name: "Benchmark" }).click();
+  await expect(page.getByRole("img", { name: /Utility against targeted attack success/ })).toBeVisible();
+  await expect(page.getByText("scripted, not a model measurement").nth(0)).toBeVisible();
+  await page.getByRole("button", { name: "Added latency and token overhead" }).click();
+  await expect(page.getByRole("img", { name: "Stage breakdown for stdio" })).toBeVisible();
+
+  await page.getByRole("tab", { name: "Audit" }).click();
+  await expect(page.getByText("All 20 records verified")).toBeVisible();
+  await page.getByRole("button", { name: "Tamper with record 12" }).click();
+  await expect(page.getByText("Verification breaks at record 12")).toBeVisible();
+  await page.getByRole("button", { name: "Reset" }).click();
+  await expect(page.getByText("All 20 records verified")).toBeVisible();
+
+  await page.getByRole("tab", { name: "Live" }).click();
+  await connectLive(page, gateway.port, "approval");
+  await page.getByRole("button", { name: "Approve" }).click();
+  await expect(page.getByText("Resolved: approved")).toBeVisible();
+  expect(gateway.posts).toContain("/approvals/a-17/approve");
+  await page.getByRole("switch", { name: "Dark theme" }).click();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  expect(errors).toEqual([]);
+});
+
+test("Live view shows token rejected and version mismatch screens", async ({ page }) => {
+  await serveData(page, "loaded");
+  await page.goto("/#live");
+  await connectLive(page, gateway.port, "not-a-token");
+  await expect(page.getByText("The gateway rejected the token (HTTP 401)")).toBeVisible();
+  await page.getByRole("button", { name: "Change connection" }).click();
+  await connectLive(page, gateway.port, "v2");
+  await expect(page.getByText("This gateway speaks a different event format")).toBeVisible();
+  const stored = await page.evaluate(() => JSON.stringify(window.localStorage));
+  expect(stored).not.toContain("v2");
+});
+
+test("keyboard reaches and operates every main control", async ({ page }) => {
+  await serveData(page, "loaded");
+  await page.goto("/");
+  await expect(page.getByText("Step 5 of 5")).toBeVisible();
+  const replay = page.getByRole("tab", { name: "Replay" });
+  await replay.focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(page.getByRole("tab", { name: "Flow" })).toBeFocused();
+  await expect(page).toHaveURL(/#flow/);
+  await page.keyboard.press("ArrowLeft");
+  await expect(page).toHaveURL(/#replay/);
+
+  const slider = page.getByRole("slider", { name: "Replay position" });
+  await slider.focus();
+  await page.keyboard.press("Home");
+  await expect(page.getByText("Step 1 of 5")).toBeVisible();
+  await page.keyboard.press("ArrowRight");
+  await expect(page.getByText("Step 2 of 5")).toBeVisible();
+  await page.getByRole("button", { name: "Step forward" }).focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("Step 3 of 5")).toBeVisible();
+  const play = page.getByRole("button", { name: "Play" });
+  await play.focus();
+  const outline = await play.evaluate((el) => getComputedStyle(el).outlineStyle);
+  expect(outline).not.toBe("none");
+  await page.keyboard.press("Space");
+  await expect(page.getByRole("button", { name: "Pause" })).toBeVisible();
+  await page.keyboard.press("Space");
+
+  await page.getByRole("button", { name: "Banking" }).focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("heading", { level: 1, name: /bill file/ })).toBeVisible();
+
+  await page.goto("/#flow");
+  const sink = page.getByRole("button", { name: /Blocked call: press Enter/ });
+  await page.getByRole("button", { name: /^source User request/ }).focus();
+  for (let i = 0; i < 12 && !(await sink.evaluate((el) => el === document.activeElement)); i++) await page.keyboard.press("Tab");
+  await expect(sink).toBeFocused();
+  // The banking scenario is still selected; its payment reads public data.
+  await expect(page.locator(".inspect__text")).toHaveText("bank.send_money");
+  await expect(page.locator(".inspect__readers")).toContainText("any reader");
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("Label join, step by step")).toBeVisible();
+});
+
+test("Replay fits 1366 by 768 without scrolling for every scenario", async ({ page }) => {
+  await page.setViewportSize({ width: 1366, height: 768 });
+  await serveData(page, "loaded");
+  const { scenarios } = fixture("scenarios") as { scenarios: { id: string }[] };
+  for (const { id } of scenarios) {
+    await page.goto(`/#replay/${id}`);
+    await expect(page.getByRole("slider", { name: "Replay position" })).toBeVisible();
+    const box = await page.evaluate(() => ({
+      sh: document.documentElement.scrollHeight,
+      sw: document.documentElement.scrollWidth,
+      h: window.innerHeight,
+      w: window.innerWidth,
+    }));
+    expect(box.sh, id).toBeLessThanOrEqual(box.h);
+    expect(box.sw, id).toBeLessThanOrEqual(box.w);
+    for (const name of ["Without a gateway", "With Provenance Gate"]) {
+      const region = page.getByRole("region", { name, exact: true });
+      const r = await region.boundingBox();
+      expect(r && r.y + r.height, `${id} ${name}`).toBeLessThanOrEqual(768);
+    }
+  }
+});
+
+test("reduced motion removes step transitions and loading causes no layout shift", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await serveData(page, "loaded");
+  await page.addInitScript(() => {
+    (window as unknown as { cls: number }).cls = 0;
+    new PerformanceObserver((list) => {
+      for (const e of list.getEntries() as (PerformanceEntry & { value: number; hadRecentInput: boolean })[]) {
+        if (!e.hadRecentInput) (window as unknown as { cls: number }).cls += e.value;
+      }
+    }).observe({ type: "layout-shift", buffered: true });
+  });
+  await page.goto("/");
+  await expect(page.getByText("Step 5 of 5")).toBeVisible();
+  const duration = await page.locator(".step").nth(0).evaluate((el) => parseFloat(getComputedStyle(el).transitionDuration));
+  expect(duration).toBeLessThan(0.01);
+  for (const tab of ["Flow", "Benchmark", "Audit", "Replay"]) {
+    await page.getByRole("tab", { name: tab }).click();
+    await page.waitForTimeout(150);
+  }
+  const cls = await page.evaluate(() => (window as unknown as { cls: number }).cls);
+  expect(cls).toBeLessThan(0.1);
 });

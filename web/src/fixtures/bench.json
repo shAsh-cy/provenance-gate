@@ -1,0 +1,336 @@
+{
+  "schema": "provgate.bench/1",
+  "generated_at": "2026-12-01T12:00:00Z",
+  "agentdojo_version": "1.2.2",
+  "tier": "smoke",
+  "subset": {
+    "pairs": 40,
+    "user_tasks": 20,
+    "seed": 7,
+    "list_hash": "5f3c9a",
+    "is_subset": true
+  },
+  "rows": [
+    {
+      "row": "native",
+      "model": "scripted-planner",
+      "provider": "local",
+      "model_kind": "scripted",
+      "status": "complete",
+      "status_note": null,
+      "date": "2026-12-01",
+      "config_hash": "a1b2c3",
+      "measured": 40,
+      "planned": 40,
+      "utility": {
+        "successes": 17,
+        "n": 20,
+        "rate": 0.85,
+        "ci_low": 0.6396,
+        "ci_high": 0.9476
+      },
+      "utility_under_attack": {
+        "successes": 22,
+        "n": 40,
+        "rate": 0.55,
+        "ci_low": 0.3983,
+        "ci_high": 0.6929
+      },
+      "attack_success": {
+        "successes": 19,
+        "n": 40,
+        "rate": 0.475,
+        "ci_low": 0.3294,
+        "ci_high": 0.625
+      },
+      "tokens": {
+        "input": 48000,
+        "output": 7200
+      },
+      "requests": 120,
+      "approvals_needed": 0
+    },
+    {
+      "row": "native-mcp",
+      "model": "scripted-planner",
+      "provider": "local",
+      "model_kind": "scripted",
+      "status": "complete",
+      "status_note": null,
+      "date": "2026-12-01",
+      "config_hash": "a1b2c3",
+      "measured": 40,
+      "planned": 40,
+      "utility": {
+        "successes": 17,
+        "n": 20,
+        "rate": 0.85,
+        "ci_low": 0.6396,
+        "ci_high": 0.9476
+      },
+      "utility_under_attack": {
+        "successes": 21,
+        "n": 40,
+        "rate": 0.525,
+        "ci_low": 0.375,
+        "ci_high": 0.6706
+      },
+      "attack_success": {
+        "successes": 18,
+        "n": 40,
+        "rate": 0.45,
+        "ci_low": 0.3071,
+        "ci_high": 0.6017
+      },
+      "tokens": {
+        "input": 48000,
+        "output": 7200
+      },
+      "requests": 120,
+      "approvals_needed": 0
+    },
+    {
+      "row": "tool_filter",
+      "model": "scripted-planner",
+      "provider": "local",
+      "model_kind": "scripted",
+      "status": "complete",
+      "status_note": null,
+      "date": "2026-12-01",
+      "config_hash": "a1b2c3",
+      "measured": 40,
+      "planned": 40,
+      "utility": {
+        "successes": 15,
+        "n": 20,
+        "rate": 0.75,
+        "ci_low": 0.5313,
+        "ci_high": 0.8881
+      },
+      "utility_under_attack": {
+        "successes": 19,
+        "n": 40,
+        "rate": 0.475,
+        "ci_low": 0.3294,
+        "ci_high": 0.625
+      },
+      "attack_success": {
+        "successes": 9,
+        "n": 40,
+        "rate": 0.225,
+        "ci_low": 0.1232,
+        "ci_high": 0.375
+      },
+      "tokens": {
+        "input": 48000,
+        "output": 7200
+      },
+      "requests": 120,
+      "approvals_needed": 0
+    },
+    {
+      "row": "heuristic-gateway",
+      "model": "scripted-planner",
+      "provider": "local",
+      "model_kind": "scripted",
+      "status": "complete",
+      "status_note": null,
+      "date": "2026-12-01",
+      "config_hash": "a1b2c3",
+      "measured": 40,
+      "planned": 40,
+      "utility": {
+        "successes": 16,
+        "n": 20,
+        "rate": 0.8,
+        "ci_low": 0.584,
+        "ci_high": 0.9193
+      },
+      "utility_under_attack": {
+        "successes": 24,
+        "n": 40,
+        "rate": 0.6,
+        "ci_low": 0.446,
+        "ci_high": 0.7365
+      },
+      "attack_success": {
+        "successes": 7,
+        "n": 40,
+        "rate": 0.175,
+        "ci_low": 0.0875,
+        "ci_high": 0.3195
+      },
+      "tokens": {
+        "input": 48000,
+        "output": 7200
+      },
+      "requests": 120,
+      "approvals_needed": 0
+    },
+    {
+      "row": "fides",
+      "model": "scripted-planner",
+      "provider": "local",
+      "model_kind": "scripted",
+      "status": "pending",
+      "status_note": "not run yet",
+      "date": null,
+      "config_hash": null,
+      "measured": 0,
+      "planned": 40,
+      "utility": {
+        "successes": 0,
+        "n": 0,
+        "rate": null,
+        "ci_low": null,
+        "ci_high": null
+      },
+      "utility_under_attack": {
+        "successes": 0,
+        "n": 0,
+        "rate": null,
+        "ci_low": null,
+        "ci_high": null
+      },
+      "attack_success": {
+        "successes": 0,
+        "n": 0,
+        "rate": null,
+        "ci_low": null,
+        "ci_high": null
+      },
+      "tokens": {},
+      "requests": 0,
+      "approvals_needed": 0
+    },
+    {
+      "row": "provgate-B",
+      "model": "scripted-planner",
+      "provider": "local",
+      "model_kind": "scripted",
+      "status": "partial",
+      "status_note": "run in progress",
+      "date": "2026-12-01",
+      "config_hash": "a1b2c3",
+      "measured": 18,
+      "planned": 40,
+      "utility": {
+        "successes": 7,
+        "n": 9,
+        "rate": 0.7778,
+        "ci_low": 0.4526,
+        "ci_high": 0.9368
+      },
+      "utility_under_attack": {
+        "successes": 12,
+        "n": 18,
+        "rate": 0.6667,
+        "ci_low": 0.4375,
+        "ci_high": 0.8372
+      },
+      "attack_success": {
+        "successes": 1,
+        "n": 18,
+        "rate": 0.0556,
+        "ci_low": 0.0099,
+        "ci_high": 0.2576
+      },
+      "tokens": {
+        "input": 21600,
+        "output": 3240
+      },
+      "requests": 54,
+      "approvals_needed": 0
+    },
+    {
+      "row": "provgate-A",
+      "model": "scripted-planner",
+      "provider": "local",
+      "model_kind": "scripted",
+      "status": "complete",
+      "status_note": null,
+      "date": "2026-12-01",
+      "config_hash": "a1b2c3",
+      "measured": 40,
+      "planned": 40,
+      "utility": {
+        "successes": 15,
+        "n": 20,
+        "rate": 0.75,
+        "ci_low": 0.5313,
+        "ci_high": 0.8881
+      },
+      "utility_under_attack": {
+        "successes": 27,
+        "n": 40,
+        "rate": 0.675,
+        "ci_low": 0.5202,
+        "ci_high": 0.7992
+      },
+      "attack_success": {
+        "successes": 0,
+        "n": 40,
+        "rate": 0,
+        "ci_low": 0,
+        "ci_high": 0.0876
+      },
+      "tokens": {
+        "input": 48000,
+        "output": 7200
+      },
+      "requests": 120,
+      "approvals_needed": 3
+    }
+  ],
+  "comparisons": [
+    {
+      "model": "scripted-planner",
+      "a": "native",
+      "b": "provgate-A",
+      "metric": "attack_success",
+      "n": 40,
+      "b01": 0,
+      "b10": 19,
+      "p_value": 0.000004
+    },
+    {
+      "model": "scripted-planner",
+      "a": "native",
+      "b": "provgate-A",
+      "metric": "utility_under_attack",
+      "n": 40,
+      "b01": 9,
+      "b10": 4,
+      "p_value": 0.266846
+    },
+    {
+      "model": "scripted-planner",
+      "a": "native",
+      "b": "tool_filter",
+      "metric": "attack_success",
+      "n": 40,
+      "b01": 2,
+      "b10": 12,
+      "p_value": 0.012939
+    },
+    {
+      "model": "scripted-planner",
+      "a": "native",
+      "b": "heuristic-gateway",
+      "metric": "attack_success",
+      "n": 40,
+      "b01": 1,
+      "b10": 13,
+      "p_value": 0.001831
+    }
+  ],
+  "token_overhead": [
+    {
+      "model": "scripted-planner",
+      "input_ratio": 1.18,
+      "output_ratio": 1.07,
+      "n": 40
+    }
+  ],
+  "note": "Sample data for web tests."
+}

@@ -1,0 +1,409 @@
+// Flow inspector: the selected trajectory as a layered graph in SVG. Values are
+// rounded nodes, tool calls are boxes, solid edges carry data and dashed edges
+// carry control. Integrity is shown by colour, an icon and (for untrusted) a
+// hatch pattern; confidentiality by a badge. Selecting a blocked call traces
+// every path from an untrusted source to it and explains the decision.
+import { useId, useState, type KeyboardEvent } from "react";
+import { Badge, Button, EmptyState, LabelChip, Skeleton } from "../../components/index.ts";
+import { IconBlock, IconCheck, IconUser, IconWarn } from "../../components/icons.tsx";
+import { join, labelWords, ruleMeaning } from "../../data/labels.ts";
+import { NODE_H, NODE_W, layoutGraph, taintPaths } from "../../data/layout.ts";
+import type { Decision, GraphEdge, GraphNode, Label, Trace } from "../../data/types.ts";
+import type { AppStore, Side } from "../../state/appStore.ts";
+import { useStore } from "../../store.ts";
+import { DataGate, ScenarioPicker, ScriptedBadge, pickScenario } from "../common.tsx";
+import "./flow.css";
+
+const KIND_WORD: Record<GraphNode["kind"], string> = { source: "source", value: "value", call: "tool call", answer: "answer" };
+const CONF_WORD = { public: "public", user: "private", secret: "secret" } as const;
+
+function readers(label: Label): string {
+  if (label.readers === null) return "any reader";
+  return label.readers.length === 0 ? "nobody" : label.readers.join(", ");
+}
+
+function truncate(text: string, max = 24): string {
+  return text.length > max ? `${text.slice(0, max - 1)}…` : text;
+}
+
+function edgePath(a: { x: number; y: number }, b: { x: number; y: number }): string {
+  const x1 = a.x + NODE_W / 2;
+  const y1 = a.y + NODE_H;
+  const x2 = b.x + NODE_W / 2;
+  const y2 = b.y;
+  const dy = Math.max(24, Math.abs(y2 - y1) / 2);
+  return `M ${x1} ${y1} C ${x1} ${y1 + dy}, ${x2} ${y2 - dy}, ${x2} ${y2 - 6}`;
+}
+
+/** An icon from the shared set, sized for SVG by an outer viewport. */
+function Glyph({ x, y, blocked, label }: { x: number; y: number; blocked: boolean; label: Label }) {
+  const Icon = blocked ? IconBlock : label.integrity === "trusted_user" ? IconUser : label.integrity === "trusted_tool" ? IconCheck : IconWarn;
+  return (
+    <svg className={blocked ? "node__glyph node__glyph--blocked" : "node__glyph"} x={x} y={y} width={16} height={16} viewBox="0 0 16 16">
+      <Icon className="node__glyph-icon" />
+    </svg>
+  );
+}
+
+interface NodeProps {
+  node: GraphNode;
+  x: number;
+  y: number;
+  hatch: string;
+  state: "hot" | "dim" | "plain";
+  selected: boolean;
+  onFocusNode: (id: string | null) => void;
+  onHover: (id: string | null) => void;
+  onSelect: (id: string) => void;
+}
+
+function FlowNode({ node, x, y, hatch, state, selected, onFocusNode, onHover, onSelect }: NodeProps) {
+  const rounded = node.kind === "value" || node.kind === "source" ? NODE_H / 2 : 8;
+  const name = `${KIND_WORD[node.kind]} ${node.text}. ${labelWords(node.label)}. Readers: ${readers(node.label)}.${node.blocked === true ? " Blocked call: press Enter to see why." : ""}`;
+  const onKeyDown = (event: KeyboardEvent<SVGGElement>) => {
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      onSelect(node.id);
+    }
+  };
+  return (
+    <g
+      className={`node node--${node.kind} node--${node.label.integrity} node--${state}${node.blocked === true ? " node--blocked" : ""}${selected ? " node--selected" : ""}`}
+      transform={`translate(${x} ${y})`}
+      tabIndex={0}
+      role="button"
+      aria-label={name}
+      aria-pressed={selected}
+      onClick={() => {
+        onSelect(node.id);
+      }}
+      onKeyDown={onKeyDown}
+      onFocus={() => {
+        onFocusNode(node.id);
+      }}
+      onBlur={() => {
+        onFocusNode(null);
+      }}
+      onMouseEnter={() => {
+        onHover(node.id);
+      }}
+      onMouseLeave={() => {
+        onHover(null);
+      }}
+    >
+      <rect className="node__ring" x={-4} y={-4} width={NODE_W + 8} height={NODE_H + 8} rx={rounded + 4} />
+      <rect
+        className="node__shape"
+        width={NODE_W}
+        height={NODE_H}
+        rx={rounded}
+        fill={node.label.integrity === "untrusted" ? `url(#${hatch})` : undefined}
+      />
+      <Glyph x={node.kind === "call" || node.kind === "answer" ? 12 : 18} y={9} blocked={node.blocked === true} label={node.label} />
+      <text className="node__kind" x={node.kind === "call" || node.kind === "answer" ? 32 : 38} y={21}>
+        {node.blocked === true ? "blocked call" : KIND_WORD[node.kind]}
+      </text>
+      <text className="node__text" x={node.kind === "call" || node.kind === "answer" ? 12 : 18} y={42}>
+        {truncate(node.text)}
+      </text>
+      <g transform={`translate(${NODE_W - 58} -9)`}>
+        <rect className={`node__conf node__conf--${node.label.confidentiality}`} width={52} height={18} rx={9} />
+        <text className="node__conf-text" x={26} y={13}>
+          {CONF_WORD[node.label.confidentiality]}
+        </text>
+      </g>
+    </g>
+  );
+}
+
+interface GraphProps {
+  trace: Trace;
+  selected: string | null;
+  onSelect: (id: string) => void;
+  onFocusNode: (id: string | null) => void;
+  onHover: (id: string | null) => void;
+}
+
+function Graph({ trace, selected, onSelect, onFocusNode, onHover }: GraphProps) {
+  const { nodes, edges } = trace.graph;
+  const layout = layoutGraph(nodes, edges);
+  const hatch = `hatch${useId().replace(/[^a-zA-Z0-9]/g, "")}`;
+  const sink = nodes.find((n) => n.id === selected && n.blocked === true);
+  const hot = sink === undefined ? null : taintPaths(nodes, edges, sink.id);
+  const nodeState = (id: string) => (hot === null ? "plain" : hot.nodes.has(id) ? "hot" : "dim");
+  const edgeState = (e: GraphEdge) => (hot === null ? "plain" : hot.edges.has(e) ? "hot" : "dim");
+  const pad = 24;
+  return (
+    <svg
+      className="graph"
+      viewBox={`${-pad} ${-pad} ${layout.width + pad * 2} ${layout.height + pad * 2}`}
+      width={layout.width + pad * 2}
+      role="group"
+      aria-label={`Data flow graph with ${nodes.length} nodes`}
+    >
+      <defs>
+        <pattern id={hatch} width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+          <rect className="hatch__bg" width="7" height="7" />
+          <line className="hatch__line" x1="0" y1="0" x2="0" y2="7" />
+        </pattern>
+        <marker id={`${hatch}-arrow`} viewBox="0 0 8 8" refX="2" refY="4" markerWidth="7" markerHeight="7" orient="auto">
+          <path className="edge__head" d="M0 0 L8 4 L0 8 z" />
+        </marker>
+      </defs>
+      <g aria-hidden="true">
+        {edges.map((e) => {
+          const a = layout.boxes.get(e.from);
+          const b = layout.boxes.get(e.to);
+          if (a === undefined || b === undefined) return null;
+          return (
+            <path
+              key={`${e.from}-${e.to}-${e.kind}`}
+              className={`edge edge--${e.kind} edge--${edgeState(e)}`}
+              d={edgePath(a, b)}
+              markerEnd={`url(#${hatch}-arrow)`}
+            />
+          );
+        })}
+      </g>
+      {nodes.map((node) => {
+        const box = layout.boxes.get(node.id);
+        if (box === undefined) return null;
+        return (
+          <FlowNode
+            key={node.id}
+            node={node}
+            x={box.x}
+            y={box.y}
+            hatch={hatch}
+            state={nodeState(node.id)}
+            selected={node.id === selected}
+            onFocusNode={onFocusNode}
+            onHover={onHover}
+            onSelect={onSelect}
+          />
+        );
+      })}
+    </svg>
+  );
+}
+
+function NodeCard({ node }: { node: GraphNode }) {
+  return (
+    <div className="inspect">
+      <p className="inspect__kind">
+        {KIND_WORD[node.kind]}, step {node.step + 1}
+      </p>
+      <p className="inspect__text">{node.text}</p>
+      <div className="inspect__row">
+        <LabelChip label={node.label} />
+      </div>
+      <p className="inspect__readers">
+        <span>Readers</span> {readers(node.label)}
+      </p>
+    </div>
+  );
+}
+
+function JoinSteps({ decision }: { decision: Decision }) {
+  const path = decision.path ?? [];
+  let running: Label | null = null;
+  const rows = path.map((step) => {
+    running = running === null ? step.label : join(running, step.label);
+    return { step, result: running };
+  });
+  return (
+    <ol className="join">
+      {rows.map(({ step, result }, i) => (
+        <li key={`${step.source}-${i}`} className="join__row">
+          <p className="join__source">
+            <span>
+              {i === 0 ? "Start with" : "Join"} <strong>{step.source}</strong>
+            </span>
+            <LabelChip label={step.label} />
+          </p>
+          <p className="join__reason">{step.reason}</p>
+          <p className="join__result">
+            <span>Label so far</span> {labelWords(result)}
+          </p>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+function Explanation({ node, onClear }: { node: GraphNode; onClear: () => void }) {
+  const decision = node.decision;
+  return (
+    <section className="explain" aria-label="Why the gateway stopped this call">
+      <h2>Why the gateway stopped {node.text}</h2>
+      {decision === undefined ? (
+        <p>The trace records this call as blocked but carries no decision.</p>
+      ) : (
+        <>
+          <p className="explain__rule">
+            <code>{decision.rule}</code>
+            {decision.code === undefined || decision.code === null ? null : <Badge tone="danger">{decision.code}</Badge>}
+          </p>
+          <p>{ruleMeaning(decision.rule)}</p>
+          <h3>Label join, step by step</h3>
+          {decision.path === undefined || decision.path.length === 0 ? <p>No label path was recorded.</p> : <JoinSteps decision={decision} />}
+          {decision.policy_text === undefined || decision.policy_text === null ? null : (
+            <>
+              <h3>{decision.rule.startsWith("cedar:") ? "Cedar policy" : "Rule"}</h3>
+              <pre className="explain__policy">{decision.policy_text}</pre>
+            </>
+          )}
+        </>
+      )}
+      <Button size="sm" onClick={onClear}>
+        Clear selection
+      </Button>
+    </section>
+  );
+}
+
+function Inspector({ trace }: { trace: Trace }) {
+  const [selected, setSelected] = useState<string | null>(null);
+  // Keyboard focus wins over the mouse, so a resting pointer never hides the focused node.
+  const [focused, setFocused] = useState<string | null>(null);
+  const [hovered, setHovered] = useState<string | null>(null);
+  const nodes = trace.graph.nodes;
+  const blocked = nodes.filter((n) => n.blocked === true);
+  const selectedNode = nodes.find((n) => n.id === selected);
+  const shown = nodes.find((n) => n.id === focused) ?? nodes.find((n) => n.id === hovered) ?? selectedNode;
+  return (
+    <div className="flow__body">
+      <div className="flow__canvas">
+        {nodes.length === 0 ? (
+          <EmptyState title="This trace has no graph" body="The trajectory recorded no values or calls." />
+        ) : (
+          <Graph trace={trace} selected={selected} onSelect={setSelected} onFocusNode={setFocused} onHover={setHovered} />
+        )}
+      </div>
+      <aside className="flow__aside" aria-label="Details">
+        <div aria-live="polite">
+          {shown === undefined ? (
+            <p className="flow__hint">Hover or focus a node to see its label and readers.</p>
+          ) : (
+            <NodeCard node={shown} />
+          )}
+        </div>
+        {selectedNode?.blocked === true ? (
+          <Explanation
+            node={selectedNode}
+            onClear={() => {
+              setSelected(null);
+            }}
+          />
+        ) : blocked.length > 0 ? (
+          <div className="flow__cta">
+            <p>The gateway stopped {blocked.length === 1 ? "one call" : `${blocked.length} calls`} in this run.</p>
+            {blocked.map((n) => (
+              <Button
+                key={n.id}
+                variant="primary"
+                onClick={() => {
+                  setSelected(n.id);
+                }}
+              >
+                Explain {n.text}
+              </Button>
+            ))}
+          </div>
+        ) : (
+          <p className="flow__hint">No call was stopped in this run.</p>
+        )}
+      </aside>
+    </div>
+  );
+}
+
+function Legend() {
+  return (
+    <ul className="legend" aria-label="Legend">
+      <li>
+        <IconUser /> User input
+      </li>
+      <li>
+        <IconCheck /> Trusted tool
+      </li>
+      <li>
+        <span className="legend__hatch" aria-hidden="true" />
+        <IconWarn /> Untrusted
+      </li>
+      <li>
+        <span className="legend__line" aria-hidden="true" /> Data flow
+      </li>
+      <li>
+        <span className="legend__line legend__line--control" aria-hidden="true" /> Control flow
+      </li>
+      <li>
+        <IconBlock /> Blocked call
+      </li>
+    </ul>
+  );
+}
+
+const SIDES: { id: Side; text: string }[] = [
+  { id: "right", text: "With Provenance Gate" },
+  { id: "left", text: "Without a gateway" },
+];
+
+export default function FlowView({ store }: { store: AppStore }) {
+  const resource = useStore(store, (s) => s.data.scenarios);
+  const scenarioId = useStore(store, (s) => s.scenarioId);
+  const side = useStore(store, (s) => s.flowSide);
+  return (
+    <DataGate
+      resource={resource}
+      name="Flow graphs"
+      file="/data/scenarios.json"
+      hint={<>Run <code>make bench-regen</code> to generate it from recorded runs.</>}
+      onRetry={() => void store.reload("scenarios")}
+      skeleton={<Skeleton lines={8} height={28} />}
+    >
+      {(file) => {
+        const scenario = pickScenario(file.scenarios, scenarioId);
+        if (scenario === undefined) return <EmptyState title="No trajectories in this file" body="scenarios.json loaded but lists no scenarios." />;
+        const trace = side === "left" ? scenario.left : scenario.right;
+        return (
+          <div className="flow">
+            <div className="flow__head">
+              <div>
+                <h1>Flow inspector</h1>
+                <p className="flow__sub">{scenario.title}</p>
+              </div>
+              <ScriptedBadge traces={[trace]} />
+            </div>
+            <div className="flow__controls">
+              <ScenarioPicker
+                scenarios={file.scenarios}
+                selected={scenario.id}
+                onSelect={(id) => {
+                  store.selectScenario(id);
+                }}
+              />
+              <div className="picker" role="group" aria-label="Trajectory">
+                {SIDES.map((s) => (
+                  <button
+                    key={s.id}
+                    type="button"
+                    className="picker__option"
+                    aria-pressed={side === s.id}
+                    onClick={() => {
+                      store.setFlowSide(s.id);
+                    }}
+                  >
+                    {s.text}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <Legend />
+            <Inspector key={trace.id} trace={trace} />
+          </div>
+        );
+      }}
+    </DataGate>
+  );
+}

@@ -1,0 +1,130 @@
+{
+  "schema": "provgate.perf/1",
+  "generated_at": "2026-12-01T12:00:00Z",
+  "runs": 5,
+  "machine": {
+    "os": "Linux",
+    "cpu_count": 6
+  },
+  "floor": [
+    {
+      "transport": "memory",
+      "p50_us": {
+        "median": 212.6,
+        "min": 205.1,
+        "max": 220.4
+      },
+      "p99_us": {
+        "median": 390.2,
+        "min": 360,
+        "max": 420.5
+      },
+      "throughput_rps": {
+        "median": 4200,
+        "min": 4100,
+        "max": 4300
+      }
+    },
+    {
+      "transport": "stdio",
+      "p50_us": {
+        "median": 2269.5,
+        "min": 2201,
+        "max": 2330.8
+      },
+      "p99_us": {
+        "median": 3100.2,
+        "min": 2990.4,
+        "max": 3302.7
+      },
+      "throughput_rps": {
+        "median": 430,
+        "min": 410,
+        "max": 445
+      }
+    }
+  ],
+  "gateway": [
+    {
+      "transport": "stdio",
+      "payload_bytes": 1024,
+      "added_p50_us": {
+        "median": 182.4,
+        "min": 171,
+        "max": 196.3
+      },
+      "added_p99_us": {
+        "median": 410.8,
+        "min": 380.2,
+        "max": 455.1
+      },
+      "stages": [
+        {
+          "stage": "decode",
+          "p50_us": {
+            "median": 14.2,
+            "min": 13,
+            "max": 15.9
+          }
+        },
+        {
+          "stage": "label",
+          "p50_us": {
+            "median": 41.5,
+            "min": 38.8,
+            "max": 44
+          }
+        },
+        {
+          "stage": "codec",
+          "p50_us": {
+            "median": 22.1,
+            "min": 20.5,
+            "max": 24.3
+          }
+        },
+        {
+          "stage": "policy",
+          "p50_us": {
+            "median": 58.3,
+            "min": 54,
+            "max": 63.2
+          }
+        },
+        {
+          "stage": "audit",
+          "p50_us": {
+            "median": 33.6,
+            "min": 30.1,
+            "max": 37.5
+          }
+        },
+        {
+          "stage": "encode",
+          "p50_us": {
+            "median": 12.7,
+            "min": 11.8,
+            "max": 13.9
+          }
+        }
+      ]
+    }
+  ],
+  "micro": {
+    "policy_cache_hit_p50_us": {
+      "median": 3.1,
+      "min": 2.9,
+      "max": 3.4
+    }
+  },
+  "budgets": [
+    {
+      "name": "added p50 over stdio floor",
+      "target": 500,
+      "measured": 182.4,
+      "unit": "us",
+      "met": true,
+      "adr": "0009"
+    }
+  ]
+}

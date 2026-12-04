@@ -1,0 +1,42 @@
+{
+  "url_path": "/",
+  "runs": 3,
+  "preset": "desktop",
+  "lighthouse": "13.7.0",
+  "chromium": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/159.0.0.0 Safari/537.36",
+  "median": {
+    "lcp_ms": 274,
+    "cls": 0.001506751296952981,
+    "performance": 100,
+    "accessibility": 100
+  },
+  "each": {
+    "lcp_ms": [
+      274,
+      268,
+      593
+    ],
+    "cls": [
+      0.001506751296952981,
+      0.001506751296952981,
+      0.001496629190015468
+    ],
+    "performance": [
+      99,
+      100,
+      100
+    ],
+    "accessibility": [
+      100,
+      100,
+      100
+    ]
+  },
+  "accessibility_findings": [],
+  "budgets": {
+    "lcp_ms_below": 1500,
+    "performance_at_least": 95,
+    "accessibility_at_least": 95
+  },
+  "passed": true
+}

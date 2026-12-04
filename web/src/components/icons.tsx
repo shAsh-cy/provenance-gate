@@ -71,3 +71,40 @@ export const IconAlert = ({ className }: IconProps) => (
     <path d="M8 4.8v3.6M8 11v.01" />
   </Svg>
 );
+export const IconPlay = ({ className }: IconProps) => (
+  <Svg className={className}>
+    <path d="M5 3.5v9l7-4.5z" />
+  </Svg>
+);
+export const IconPause = ({ className }: IconProps) => (
+  <Svg className={className}>
+    <path d="M5.5 3.5v9M10.5 3.5v9" />
+  </Svg>
+);
+export const IconPrev = ({ className }: IconProps) => (
+  <Svg className={className}>
+    <path d="M4 3.5v9M12 3.5 6.5 8l5.5 4.5z" />
+  </Svg>
+);
+export const IconNext = ({ className }: IconProps) => (
+  <Svg className={className}>
+    <path d="M12 3.5v9M4 3.5 9.5 8 4 12.5z" />
+  </Svg>
+);
+export const IconShield = ({ className }: IconProps) => (
+  <Svg className={className}>
+    <path d="M8 1.5 13.5 4v4c0 3.2-2.4 5.6-5.5 6.5C4.9 13.6 2.5 11.2 2.5 8V4z" />
+    <path d="M8 4.5v6.5" />
+  </Svg>
+);
+export const IconInfo = ({ className }: IconProps) => (
+  <Svg className={className}>
+    <circle cx="8" cy="8" r="6" />
+    <path d="M8 7.2v3.8M8 5v.01" />
+  </Svg>
+);
+export const IconSend = ({ className }: IconProps) => (
+  <Svg className={className}>
+    <path d="M14 2 7 9M14 2l-4.5 12L7 9 2 6.5z" />
+  </Svg>
+);

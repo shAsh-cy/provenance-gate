@@ -1,0 +1,56 @@
+{
+  "schema": "provgate.evidence/1",
+  "generated_at": "2026-12-01T12:00:00Z",
+  "property_tests": {
+    "properties": 24,
+    "examples_per_property": 200,
+    "tests": 310
+  },
+  "mutants": {
+    "caught": 17,
+    "total": 17
+  },
+  "bench": {
+    "n": 40,
+    "date": "2026-12-01",
+    "kind": "scripted",
+    "note": null
+  },
+  "latency": {
+    "added_p50_us": 182.4,
+    "floor_transport": "stdio",
+    "floor_p50_us": 2269.5
+  },
+  "sandbox": [
+    {
+      "protection": "Landlock filesystem rules",
+      "available": true,
+      "detail": "ABI 3"
+    },
+    {
+      "protection": "Landlock network rules",
+      "available": false,
+      "detail": "needs ABI 4"
+    },
+    {
+      "protection": "User namespace",
+      "available": true,
+      "detail": null
+    },
+    {
+      "protection": "Network namespace",
+      "available": true,
+      "detail": null
+    },
+    {
+      "protection": "No new privileges",
+      "available": true,
+      "detail": null
+    },
+    {
+      "protection": "Resource limits",
+      "available": true,
+      "detail": null
+    }
+  ]
+}

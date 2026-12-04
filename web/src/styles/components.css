@@ -201,8 +201,9 @@
   bottom: calc(100% + 6px);
   left: 50%;
   transform: translateX(-50%);
-  min-width: max-content;
-  max-width: 280px;
+  display: none;
+  width: max-content;
+  max-width: min(280px, calc(100vw - 32px));
   padding: var(--s-2) var(--s-3);
   border-radius: var(--radius-md);
   background: var(--text);
@@ -210,17 +211,24 @@
   font-size: var(--text-xs);
   font-weight: 400;
   line-height: 1.4;
+  text-align: left;
   white-space: normal;
   box-shadow: var(--elev-2);
   pointer-events: none;
-  opacity: 0;
-  visibility: hidden;
-  transition: opacity var(--duration-fast);
 }
+/* Hidden bubbles use display: none so they never widen the page. */
 .tooltip:hover .tooltip__bubble,
 .tooltip:focus-within .tooltip__bubble {
-  opacity: 1;
-  visibility: visible;
+  display: block;
+}
+.tooltip--start .tooltip__bubble {
+  left: 0;
+  transform: none;
+}
+.tooltip--end .tooltip__bubble {
+  left: auto;
+  right: 0;
+  transform: none;
 }
 
 .panel {
