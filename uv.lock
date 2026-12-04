@@ -1249,17 +1249,28 @@ source = { editable = "packages/mcp-relay" }
 dependencies = [
     { name = "anyio" },
     { name = "httpx" },
+    { name = "httpx2" },
     { name = "mcp" },
     { name = "pydantic" },
+    { name = "starlette" },
+]
+
+[package.optional-dependencies]
+testservers = [
+    { name = "fastmcp" },
 ]
 
 [package.metadata]
 requires-dist = [
     { name = "anyio", specifier = ">=4.16" },
+    { name = "fastmcp", marker = "extra == 'testservers'", specifier = "==4.2.7" },
     { name = "httpx", specifier = ">=0.29" },
+    { name = "httpx2", specifier = ">=2.18,<3" },
     { name = "mcp", specifier = "==2.3.0" },
     { name = "pydantic", specifier = ">=2.14,<3" },
+    { name = "starlette", specifier = ">=1.10,<2" },
 ]
+provides-extras = ["testservers"]
 
 [[package]]
 name = "mcp-types"
@@ -1558,6 +1569,7 @@ dependencies = [
 
 [package.dev-dependencies]
 dev = [
+    { name = "cryptography" },
     { name = "fastmcp" },
     { name = "hypothesis" },
     { name = "import-linter" },
@@ -1568,6 +1580,7 @@ dev = [
     { name = "pytest-cov" },
     { name = "ruff" },
     { name = "types-pyyaml" },
+    { name = "uvicorn" },
 ]
 
 [package.metadata]
@@ -1580,6 +1593,7 @@ requires-dist = [
 
 [package.metadata.requires-dev]
 dev = [
+    { name = "cryptography", specifier = ">=51,<52" },
     { name = "fastmcp", specifier = "==4.2.7" },
     { name = "hypothesis", specifier = "==6.170.28" },
     { name = "import-linter", specifier = "==2.17" },
@@ -1590,6 +1604,7 @@ dev = [
     { name = "pytest-cov", specifier = "==7.1.0" },
     { name = "ruff", specifier = "==0.17.6" },
     { name = "types-pyyaml" },
+    { name = "uvicorn", specifier = ">=0.55,<1" },
 ]
 
 [[package]]

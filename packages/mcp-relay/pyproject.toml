@@ -4,7 +4,11 @@ version = "0.1.0"
 description = "Reusable MCP proxy core: transports, upstream registry, interceptor chain, stdio sandbox launcher, traffic tap."
 requires-python = ">=3.13,<3.14"
 license = "Apache-2.0"
-dependencies = ["mcp==2.3.0", "anyio>=4.16", "pydantic>=2.14,<3", "httpx>=0.29"]
+dependencies = ["mcp==2.3.0", "anyio>=4.16", "pydantic>=2.14,<3", "httpx>=0.29", "httpx2>=2.18,<3", "starlette>=1.10,<2"]
+
+[project.optional-dependencies]
+# The in-repo test servers (mcp_relay.testservers) are built with FastMCP.
+testservers = ["fastmcp==4.2.7"]
 
 [build-system]
 requires = ["hatchling==1.33.0"]

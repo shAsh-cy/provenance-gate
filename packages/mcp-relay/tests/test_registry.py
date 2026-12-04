@@ -1,0 +1,162 @@
+"""Registry: bounds, deterministic exposed names, collisions and routing."""
+
+import pytest
+from hypothesis import given
+from hypothesis import strategies as st
+from mcp_relay import registry as reg
+from mcp_relay.errors import RegistryError, UpstreamError
+from mcp_relay.types import ToolDef
+
+
+def td(name):
+    return ToolDef(name=name, description="", input_schema={"type": "object"})
+
+
+def keep(server_id, tools):
+    return list(tools)
+
+
+def test_unique_names_are_kept_and_sorted():
+    out = reg.expose({"b": [td("zeta"), td("alpha")], "a": [td("mid")]})
+    assert [(e.name, e.server_id, e.tool.name) for e in out] == [
+        ("alpha", "b", "alpha"),
+        ("mid", "a", "mid"),
+        ("zeta", "b", "zeta"),
+    ]
+
+
+def test_every_colliding_tool_is_prefixed():
+    out = reg.expose({"mail": [td("read"), td("send")], "fs": [td("read")], "web": [td("read")]})
+    assert [e.name for e in out] == ["fs.read", "mail.read", "send", "web.read"]
+
+
+def test_prefixed_name_that_still_collides_is_withheld():
+    out = reg.expose({"a": [td("x"), td("b.x")], "b": [td("x")]})
+    names = [e.name for e in out]
+    assert "a.x" in names
+    assert "b.x" not in names
+
+
+@given(
+    st.dictionaries(
+        st.sampled_from(["a", "b", "c"]),
+        st.lists(st.sampled_from(["r", "w", "a.r", "q"]), unique=True),
+    )
+)
+def test_exposed_names_are_unique_sorted_and_deterministic(lists):
+    tools = {sid: [td(n) for n in names] for sid, names in lists.items()}
+    out = reg.expose(tools)
+    names = [e.name for e in out]
+    assert names == sorted(names)
+    assert len(set(names)) == len(names)
+    assert reg.expose(dict(reversed(list(tools.items())))) == out
+    for entry in out:
+        assert entry.name in (entry.tool.name, f"{entry.server_id}.{entry.tool.name}")
+
+
+def test_constructor_validates_ids(fake):
+    with pytest.raises(RegistryError):
+        reg.UpstreamRegistry([fake("bad id")])
+    with pytest.raises(RegistryError):
+        reg.UpstreamRegistry([fake("a"), fake("a")])
+    with pytest.raises(RegistryError):
+        reg.UpstreamRegistry([fake(f"s{i}") for i in range(reg.MAX_SERVERS + 1)])
+
+
+def test_get_and_server_ids(fake):
+    a, b = fake("b"), fake("a")
+    r = reg.UpstreamRegistry([a, b])
+    assert r.server_ids == ("a", "b")
+    assert r.get("b") is a
+    with pytest.raises(RegistryError):
+        r.get("nope")
+
+
+async def test_refresh_routes_and_transforms(fake, text):
+    r = reg.UpstreamRegistry(
+        [fake("mail", read=text("m"), send=text("s")), fake("fs", read=text("f"), hidden=text("h"))]
+    )
+    assert not r.listed
+    assert r.route("read") is None
+
+    def drop_hidden(server_id, tools):
+        return [t for t in tools if t.name != "hidden"]
+
+    out = await r.refresh(drop_hidden)
+    assert [e.name for e in out] == ["fs.read", "mail.read", "send"]
+    assert r.listed
+    assert r.route("fs.read") == reg.Route("fs", "read")
+    assert r.route("send") == reg.Route("mail", "send")
+    assert r.route("hidden") is None
+    assert r.tool("send").name == "send"
+    assert r.tool("hidden") is None
+    assert [e.name for e in r.exposed] == ["fs.read", "mail.read", "send"]
+
+
+async def test_failed_listing_leaves_that_server_out(fake, text):
+    broken = fake("broken", x=text("x"))
+    broken.list_error = UpstreamError("broken", "Boom")
+    r = reg.UpstreamRegistry([broken, fake("ok", y=text("y"))])
+    assert [e.name for e in await r.refresh(keep)] == ["y"]
+
+
+async def test_duplicate_and_excess_tools_per_server_are_dropped(fake, text, monkeypatch):
+    monkeypatch.setattr(reg, "MAX_TOOLS_PER_SERVER", 2)
+    up = fake("s", a=text("a"), b=text("b"), c=text("c"))
+    original = up.list_tools
+
+    async def doubled():
+        return [*(await original()), td("a")]
+
+    up.list_tools = doubled
+    r = reg.UpstreamRegistry([up])
+    assert [e.name for e in await r.refresh(keep)] == ["a", "b"]
+
+
+class Connecting:
+    def __init__(self, server_id, log, fail=False):
+        self.server_id, self.log, self.fail = server_id, log, fail
+
+    def identity(self):
+        raise NotImplementedError
+
+    async def list_tools(self):
+        return []
+
+    async def call_tool(self, name, arguments, meta):
+        raise NotImplementedError
+
+    async def connect(self):
+        if self.fail:
+            raise UpstreamError(self.server_id, "Boom")
+        self.log.append(("connect", self.server_id))
+
+    async def aclose(self):
+        self.log.append(("close", self.server_id))
+        if self.server_id == "a":
+            raise RuntimeError("close failed")
+
+
+async def test_enter_connects_in_order_and_exit_closes_in_reverse():
+    log = []
+    r = reg.UpstreamRegistry([Connecting("b", log), Connecting("a", log)])
+    async with r as entered:
+        assert entered is r
+    assert log == [("connect", "a"), ("connect", "b"), ("close", "b"), ("close", "a")]
+
+
+async def test_failed_connect_closes_everything():
+    log = []
+    r = reg.UpstreamRegistry([Connecting("a", log), Connecting("b", log, fail=True)])
+    with pytest.raises(UpstreamError):
+        async with r:
+            pass
+    assert ("close", "a") in log
+    assert ("close", "b") in log
+
+
+async def test_plain_upstreams_need_no_connect(fake):
+    up = fake("a")
+    async with reg.UpstreamRegistry([up]):
+        pass
+    assert up.closed

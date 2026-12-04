@@ -27,7 +27,7 @@ FastMCP's proxy adds 3.1 to 5.3 ms at p50 over FastMCP direct, and its direct pa
 ## Consequences
 
 - The gateway's latency budget is stated against the SDK proxy floor, which is what the gateway is.
-- We write list and call forwarding ourselves (about a hundred lines) instead of getting it from `create_proxy`. Resources and prompts are forwarded unchanged; only tools are intercepted.
+- We write list and call forwarding ourselves (about a hundred lines) instead of getting it from `create_proxy`. Only the tools capability is relayed and intercepted. Resources and prompts are not relayed in this version (amended during integration: forwarding them unlabelled would open a channel around the label checks, and no benchmark task needs them).
 - The stdio floor is dominated by the Python client's per-message cost (about 2.3 ms for a round trip), not by the proxy hop; this is recorded with the floor in `docs/STATUS.md`.
 
 ## Overrides the build prompt?
