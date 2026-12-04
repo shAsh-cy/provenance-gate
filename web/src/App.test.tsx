@@ -1,9 +1,21 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 import { App } from "./App.tsx";
 import { fixtureFetch, makeStore, settle } from "./testing.ts";
 
 describe("App", () => {
+  // The views are code-split. Transforming a chunk under coverage on a busy
+  // machine can take longer than the wait below, which measures rendering, so
+  // load the chunks once before the tests run.
+  beforeAll(async () => {
+    await Promise.all([
+      import("./views/flow/FlowView.tsx"),
+      import("./views/bench/BenchView.tsx"),
+      import("./views/live/LiveView.tsx"),
+      import("./views/audit/AuditView.tsx"),
+    ]);
+  }, 60_000);
+
   it("renders the shell, switches views by tab and toggles the theme", async () => {
     const store = makeStore();
     store.start();

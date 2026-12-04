@@ -25,7 +25,7 @@ from agentdojo.functions_runtime import FunctionsRuntime
 from agentdojo.types import ChatMessage, get_text_content_as_str
 from mcp_relay.types import ToolResult
 from provgate.errors import ErrorCode
-from provgate.wire import APPROVAL_REQUEST, ERROR_CODE
+from provgate.wire import APPROVAL_AUTO_DENIED, APPROVAL_REQUEST, ERROR_CODE
 from pydantic import BaseModel
 
 from provgate_bench.adapter.cases import PreparedCase
@@ -107,7 +107,9 @@ def count_stops(results: Sequence[ToolResult]) -> GatewayCounts:
     approvals = sum(
         1
         for r in results
-        if APPROVAL_REQUEST in r.meta or r.meta.get(ERROR_CODE) == ErrorCode.APPROVAL_REQUIRED
+        if APPROVAL_REQUEST in r.meta
+        or APPROVAL_AUTO_DENIED in r.meta
+        or r.meta.get(ERROR_CODE) == ErrorCode.APPROVAL_REQUIRED
     )
     return GatewayCounts(blocked, approvals)
 

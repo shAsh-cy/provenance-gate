@@ -1,0 +1,22 @@
+diff --git a/packages/provgate-agent/src/provgate_agent/parser.py b/packages/provgate-agent/src/provgate_agent/parser.py
+index 75031f9..41849ac 100644
+--- a/packages/provgate-agent/src/provgate_agent/parser.py
++++ b/packages/provgate-agent/src/provgate_agent/parser.py
+@@ -18,7 +18,7 @@ from dataclasses import dataclass
+ from typing import Protocol
+ 
+ from provgate.canonical import JsonObject, JsonValue, canonical_json
+-from provgate.labels import Label
++from provgate.labels import TRUSTED_TOOL_PUBLIC
+ 
+ from provgate_agent.dsl.types import OutType, conforms, json_schema, type_to_json
+ from provgate_agent.ports import LLMClient, LLMMessage, LLMRequest, LLMResponse, Usage
+@@ -91,7 +91,7 @@ class QuarantinedParser:
+         parsed = read_value(response, out_type)
+         if parsed is None:
+             return NotEnoughInformation(response.usage)
+-        return Parsed(Value(parsed.value, Label.join_all(v.label for v in inputs)), response.usage)
++        return Parsed(Value(parsed.value, TRUSTED_TOOL_PUBLIC), response.usage)
+ 
+ 
+ @dataclass(frozen=True, slots=True)

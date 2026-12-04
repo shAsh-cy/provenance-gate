@@ -9,7 +9,7 @@
     "build": "tsc -b && vite build",
     "preview": "vite preview --port 4317 --strictPort",
     "typecheck": "tsc -b --noEmit",
-    "lint": "eslint . --max-warnings 0",
+    "lint": "eslint . --max-warnings 0 --cache --cache-location node_modules/.cache/eslint/",
     "test": "vitest run",
     "coverage": "vitest run --coverage",
     "e2e": "playwright test",

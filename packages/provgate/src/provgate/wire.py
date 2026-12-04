@@ -28,3 +28,8 @@ ERROR_CODE = f"{NS}/error"
 """Set on a denied result: one of provgate.errors.ErrorCode."""
 APPROVAL_REQUEST = f"{NS}/approval-request"
 """Set on a denied result when an approval was requested: the approval id to wait for."""
+APPROVAL_AUTO_DENIED = f"{NS}/approval-auto-denied"
+"""On a denial: the id of an approval request that ``approvals.auto_deny`` refused at once.
+
+It cannot be approved. The benchmark counts it as a call that would have needed
+approval (user burden)."""

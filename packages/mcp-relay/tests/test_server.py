@@ -224,3 +224,27 @@ async def test_call_api_without_sdk(fake, text):
 def test_input_schema_lookup(fake):
     server = relay([fake("mail")])
     assert server._input_schema("missing") is None
+
+
+def _echo_server() -> Server[object]:
+    async def list_tools(ctx: object, params: object) -> mcp_types.ListToolsResult:
+        tool = mcp_types.Tool(name="echo", input_schema={"type": "object"})
+        return mcp_types.ListToolsResult(tools=[tool])
+
+    async def call_tool(
+        ctx: object, params: mcp_types.CallToolRequestParams
+    ) -> mcp_types.CallToolResult:
+        return mcp_types.CallToolResult(content=[mcp_types.TextContent(type="text", text="ok")])
+
+    return Server("echo", on_list_tools=list_tools, on_call_tool=call_tool)  # type: ignore[arg-type]
+
+
+async def test_sequential_sessions_in_one_task_each_connect_and_close_cleanly(caplog):
+    for _ in range(3):
+        registry = UpstreamRegistry([InMemoryUpstream("s", _echo_server())])
+        relay = RelayServer(registry, [PassthroughInterceptor()], ProcessContextResolver())
+        async with relay.running(), Client(relay.lowlevel) as client:
+            assert [t.name for t in (await client.list_tools()).tools] == ["echo"]
+            result = await client.call_tool("echo", {})
+            assert not result.is_error
+    assert not [r for r in caplog.records if "closing" in r.getMessage()]

@@ -28,7 +28,9 @@ async function watchErrors(page: Page): Promise<string[]> {
   return errors;
 }
 
-test("static build without data files shows quiet no-data states", async ({ page }) => {
+test("without data files every view shows a quiet no-data state", async ({ page }) => {
+  // The build may ship generated data; this test removes all of it.
+  await serveData(page, "nodata");
   await page.goto("/");
   await expect(page.getByText("Replay scenarios: no data yet")).toBeVisible();
   await expect(page.getByText(/Evidence not generated yet/)).toBeVisible();

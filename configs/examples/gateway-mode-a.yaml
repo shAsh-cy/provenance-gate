@@ -17,25 +17,25 @@ servers:
     transport:
       kind: stdio
       command: python3
-      args: ["-m", "mcp_relay.testservers.filesystem", "--root", "/srv/demo"]
+      args: ["-m", "mcp_relay.testservers.filesystem", "--root", "/srv/demo", "--stdio"]
       sandbox:
         mode: required
         network: none
         read_write: ["/srv/demo"]
     tools:
       read_file: {consequential: false, labeler: filesystem}
-      list_directory: {consequential: false, labeler: filesystem}
+      list_dir: {consequential: false, labeler: filesystem}
       write_file: {consequential: true, required_integrity: trusted_tool}
 
   - id: mail
     transport:
       kind: stdio
       command: python3
-      args: ["-m", "mcp_relay.testservers.email"]
+      args: ["-m", "mcp_relay.testservers.mail", "--stdio"]
       env: {MAIL_API_TOKEN: secret://mail_api_token}
       sandbox: {mode: required, network: none}
     tools:
-      list_messages: {consequential: false, labeler: email}
+      read_inbox: {consequential: false, labeler: email}
       send_email:
         consequential: true
         recipient_args:
@@ -44,7 +44,7 @@ servers:
   - id: web
     transport:
       kind: http
-      url: http://127.0.0.1:8931/mcp
+      url: http://127.0.0.1:8931/mcp   # python -m mcp_relay.testservers.fetch --http 8931
       headers: {Authorization: secret://fetch_bearer}
     # Accept this server's own labels as authoritative once it is pinned.
     # Without trust_labels, upstream labels can only make ours stricter.

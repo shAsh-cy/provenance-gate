@@ -17,11 +17,9 @@ from collections.abc import Sequence
 
 from mcp_relay.types import JsonValue, ToolCall, ToolResult
 
-from provgate.config import ToolSpec
+from provgate.config import DEFAULT_PATH_ARGS, ToolSpec
 from provgate.labelmap import LabelMap
 from provgate.labels import Confidentiality, Integrity, Label, Readers
-
-DEFAULT_PATH_ARGS = ("path", "paths", "source", "destination")
 
 
 class FilesystemLabeler:

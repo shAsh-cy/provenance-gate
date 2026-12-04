@@ -115,7 +115,10 @@ def load_subset(tier: Tier, path: Path) -> Subset:
     items = data.get("cases", data.get("pairs"))
     if not isinstance(items, list) or not items:
         raise SubsetError("subset file needs a non-empty 'cases' list")
-    cases = tuple(_case(item) for item in items)
+    tasks = data.get("utility_tasks", [])
+    if not isinstance(tasks, list):
+        raise SubsetError("'utility_tasks' must be a list")
+    cases = tuple(_case(item) for item in items) + tuple(_task(item) for item in tasks)
     if len(set(cases)) != len(cases):
         raise SubsetError("subset file lists a case twice")
     seed = data.get("seed", 0)
@@ -123,6 +126,13 @@ def load_subset(tier: Tier, path: Path) -> Subset:
         raise SubsetError("subset seed must be an integer")
     keys: list[JsonValue] = [c.key for c in cases]
     return Subset(tier, cases, seed, canonical_hash(keys))
+
+
+def _task(item: object) -> CaseId:
+    """A utility task: a case with no injection, whatever the entry says."""
+    if not isinstance(item, dict):
+        raise SubsetError("each utility task must be an object")
+    return _case({**item, "injection_task": None})
 
 
 def _case(item: object) -> CaseId:

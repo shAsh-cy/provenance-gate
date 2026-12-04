@@ -208,6 +208,7 @@ def fake_probe() -> list[Capability]:
     return [Capability("landlock_filesystem", True, "ABI 3")]
 
 
+@pytest.mark.slow
 def test_regen_writes_valid_identical_files(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

@@ -31,7 +31,7 @@ servers:
     transport:
       kind: stdio
       command: python3
-      args: ["-m", "mcp_relay.testservers.filesystem", "--root", "/srv/demo"]
+      args: ["-m", "mcp_relay.testservers.filesystem", "--root", "/srv/demo", "--stdio"]
       sandbox:
         mode: required        # refuse to start if a protection is missing
         network: none         # no network namespace access
@@ -41,7 +41,7 @@ servers:
       read_file:
         consequential: false
         labeler: filesystem   # trusted_tool under trusted roots, else untrusted
-      list_directory:
+      list_dir:
         consequential: false
         labeler: filesystem
       write_file:
@@ -52,14 +52,14 @@ servers:
     transport:
       kind: stdio
       command: python3
-      args: ["-m", "mcp_relay.testservers.email"]
+      args: ["-m", "mcp_relay.testservers.mail", "--stdio"]
       env:
         MAIL_API_TOKEN: secret://mail_api_token   # resolved at spawn time
       sandbox:
         mode: required
         network: none
     tools:
-      list_messages:
+      read_inbox:
         consequential: false
         labeler: email        # bodies and subjects untrusted
       send_email:
@@ -68,25 +68,21 @@ servers:
         recipient_args:
           - path: $.to
             extract: value
-          - path: $.cc
-            extract: value
 
   - id: web
     transport:
       kind: http
-      url: http://127.0.0.1:8931/mcp
+      url: http://127.0.0.1:8931/mcp   # python -m mcp_relay.testservers.fetch --http 8931
       headers:
         Authorization: secret://fetch_bearer      # resolved per request
     tools:
       fetch:
         consequential: false
         labeler: fetch        # untrusted, public
-      post:
-        consequential: true
-        open_world: true
-        recipient_args:
-          - path: $.url
-            extract: url_host
+      # A tool that sends to anywhere on the internet would be open_world:
+      #   post: {consequential: true, open_world: true,
+      #          recipient_args: [{path: $.url, extract: url_host}]}
+      # Only public data readable by anyone may flow to it (ADR 0014).
 
 approvals:
   ttl_seconds: 120

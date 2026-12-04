@@ -1,6 +1,6 @@
 # 0023: Labeler parameters live outside the gateway config for now
 
-- Status: proposed
+- Status: accepted (integrated: `labelers:` in GatewayConfig)
 - Date: 2026-12-04
 
 ## Context

@@ -8,7 +8,7 @@ It must not format the invalid value into any message.
 
 from __future__ import annotations
 
-from jsonschema import Draft202012Validator  # type: ignore[import-untyped]
+from jsonschema import Draft202012Validator
 from provgate.canonical import JsonObject, JsonValue
 
 type ErrorPath = tuple[str | int, ...]

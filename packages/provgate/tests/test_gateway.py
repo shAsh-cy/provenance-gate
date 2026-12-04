@@ -255,6 +255,7 @@ async def test_auto_deny_keeps_original_code() -> None:
     result = await h.call("mail", "send_email", {"to": "bob"})
     assert result.meta[wire.ERROR_CODE] == ErrorCode.DENIED_TRUSTED_ACTION.value
     assert wire.APPROVAL_REQUEST not in result.meta
+    assert isinstance(result.meta[wire.APPROVAL_AUTO_DENIED], str)
 
 
 class _FixedPolicy:

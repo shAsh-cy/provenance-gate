@@ -158,8 +158,7 @@ class UpstreamRegistry:
         try:
             await self.connect()
         except BaseException:
-            with anyio.CancelScope(shield=True):
-                await self.aclose()
+            await self.aclose()
             raise
         return self
 
@@ -169,8 +168,11 @@ class UpstreamRegistry:
         exc: BaseException | None,
         tb: TracebackType | None,
     ) -> None:
-        with anyio.CancelScope(shield=True):
-            await self.aclose()
+        # No cancel scope may wrap aclose: each SDK client exits its own task
+        # group, which must be the innermost scope of this task when it does.
+        # A wrapping scope breaks that order and leaves the task's cancel state
+        # damaged, so the next connect in the same task is cancelled.
+        await self.aclose()
 
     async def refresh(self, transform: ListTransform) -> list[ExposedTool]:
         """Fetch every list concurrently, transform each, and rebuild the routes."""

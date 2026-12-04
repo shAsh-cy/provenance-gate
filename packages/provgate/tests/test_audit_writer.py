@@ -84,6 +84,7 @@ def crash(log: AuditLog, directory: Path, fraction: float) -> None:
         handle.truncate(int(size * fraction))
 
 
+@pytest.mark.slow
 @given(st.integers(200, 1500), st.integers(2, 4), operations)
 def test_random_interleavings_with_crashes_verify(
     tmp_path_factory, segment_bytes, keep, ops

@@ -145,6 +145,7 @@ class PolicyStage:
             return denial(exc.code, decision_id, call.context_id)
         self._recorder.approval_requested(request)
         if request.status != "pending":
-            return denial(code, decision_id, call.context_id)
+            refused = denial(code, decision_id, call.context_id)
+            return refused.with_meta({wire.APPROVAL_AUTO_DENIED: request.approval_id})
         result = denial(ErrorCode.APPROVAL_REQUIRED, decision_id, call.context_id)
         return result.with_meta({wire.APPROVAL_REQUEST: request.approval_id})

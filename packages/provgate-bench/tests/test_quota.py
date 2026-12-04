@@ -2,6 +2,7 @@
 
 from pathlib import Path
 
+import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 from provgate.clock import ManualClock
@@ -106,6 +107,7 @@ def test_unknown_provider_has_no_limits(tmp_path: Path) -> None:
     margin=st.sampled_from([0.5, 0.9, 0.95, 1.0]),
     tokens=st.lists(st.integers(0, 50), min_size=1, max_size=60),
 )
+@pytest.mark.slow
 def test_spend_never_exceeds_the_enforced_limit(
     tmp_path_factory, rpd: int, margin: float, tokens: list[int]
 ) -> None:

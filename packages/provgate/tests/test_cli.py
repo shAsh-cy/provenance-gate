@@ -5,6 +5,7 @@ import pytest
 from mcp_relay.types import ToolCall
 from provgate.audit.record import GENESIS, AuditKind, seal
 from provgate.cli import main
+from provgate.cli import services as services_module
 from provgate.cli.services import (
     AuditVerifyResult,
     ServicesUnavailableError,
@@ -205,9 +206,18 @@ def test_provgate_error_prints_code_only(capsys: pytest.CaptureFixture[str]) -> 
     assert err.strip() == "error: PG_SANDBOX_UNAVAILABLE"
 
 
-def test_default_factory_without_wiring(tmp_path: Path) -> None:
+def test_default_factory_without_wiring(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(services_module, "WIRING_MODULE", "provgate.gateway.no_such_wiring")
     with pytest.raises(ServicesUnavailableError):
         default_factory(tmp_path / "gw.yaml")
+
+
+def test_default_factory_builds_services_from_a_config(tmp_path: Path) -> None:
+    config = tmp_path / "gw.yaml"
+    config.write_text("state_dir: state\n", encoding="utf-8")
+    services = default_factory(config)
+    assert services.pins.statuses() == []
+    assert (tmp_path / "state").is_dir()
 
 
 # ---- doctor config checks -----------------------------------------------------

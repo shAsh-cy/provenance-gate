@@ -158,6 +158,25 @@ class HttpConfig(_Frozen):
     upstream_timeout_seconds: float = 30.0
 
 
+DEFAULT_PATH_ARGS = ("path", "paths", "source", "destination")
+"""Argument names the filesystem labeler reads a path from."""
+
+DEFAULT_METADATA_FIELDS = ("sha", "hash", "oid", "parents", "tree")
+"""Result fields the git labeler treats as repository metadata."""
+
+
+class LabelerSettings(_Frozen):
+    """Parameters of the standard labelers (ADR 0023)."""
+
+    filesystem_trusted_roots: tuple[str, ...] = ()
+    filesystem_path_args: tuple[str, ...] = DEFAULT_PATH_ARGS
+    git_metadata_fields: tuple[str, ...] = DEFAULT_METADATA_FIELDS
+    git_metadata_tools: tuple[str, ...] = ()
+    email_owner: str | None = None
+    """Mailbox owner; defaults to the gateway principal."""
+    email_sender_allow_list: tuple[str, ...] = ()
+
+
 class GatewayConfig(_Frozen):
     version: Literal[1] = 1
     mode: Literal["A", "B"] = "B"
@@ -170,6 +189,7 @@ class GatewayConfig(_Frozen):
     contexts: ContextConfig = ContextConfig()
     policy: PolicyConfig = PolicyConfig()
     http: HttpConfig = HttpConfig()
+    labelers: LabelerSettings = LabelerSettings()
 
     def server(self, server_id: str) -> ServerConfig:
         for server in self.servers:

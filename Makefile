@@ -29,9 +29,14 @@ sync: ## install Python and web dependencies from the lockfiles
 
 # ---- gates -------------------------------------------------------------------
 
-check-fast: lint-py text-lint typecheck imports hook-test web-lint web-typecheck test-fast ## lint, types, imports, unit tests (< 60 s)
+FAST := lint-py text-lint typecheck imports hook-test web-lint web-typecheck test-fast
 
-check: check-fast test-cov web-test dup web-build web-size web-smoke doctor ## merge gate: coverage, duplication, bundle budgets, Playwright smoke
+check-fast: ## lint, types, imports, unit tests (< 60 s); the steps run in parallel
+	$(MAKE) --no-print-directory -j4 --output-sync=target $(FAST)
+
+check-fast-serial: $(FAST)
+
+check: check-fast-serial test-cov web-test dup web-build web-size web-smoke doctor ## merge gate: coverage, duplication, bundle budgets, Playwright smoke
 
 full: check test-full e2e audit-crash mutants perf lighthouse bench-replay soak pip-audit npm-audit ## main-branch gate
 
@@ -58,7 +63,7 @@ hook-test: ## the commit-msg hook rejects what it must
 	$(RUN) python scripts/test_commit_msg_hook.py
 
 test-fast: ## unit tests, no coverage, no subprocess or slow tests
-	HYPOTHESIS_PROFILE=fast $(PYTEST) packages -m "not e2e and not slow"
+	HYPOTHESIS_PROFILE=fast $(PYTEST) packages -m "not e2e and not slow" -n 3
 
 test-cov: ## all non-e2e tests per package with branch coverage >= 80%, Hypothesis at 200 examples
 	@for spec in $(PKGS); do \

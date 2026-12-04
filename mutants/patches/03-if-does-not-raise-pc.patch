@@ -1,0 +1,13 @@
+diff --git a/packages/provgate-agent/src/provgate_agent/interpreter.py b/packages/provgate-agent/src/provgate_agent/interpreter.py
+index ce28d3b..8066038 100644
+--- a/packages/provgate-agent/src/provgate_agent/interpreter.py
++++ b/packages/provgate-agent/src/provgate_agent/interpreter.py
+@@ -293,7 +293,7 @@ class Interpreter:
+         where = (*node.where, "cond")
+         cond, edge = self._eval(scope, node.cond, ctx, where)
+         holds = _condition(cond.data, node.equals, where)
+-        inner = Ctx(ctx.pc.join(cond.label), (*ctx.controls, Edge(edge.source, cond.label)))
++        inner = Ctx(ctx.pc, (*ctx.controls, Edge(edge.source, cond.label)))
+         await self._block(state, node.then if holds else node.orelse, scope, inner)
+ 
+     async def _for_each(self, state: RunState, node: ForEachNode, scope: Scope, ctx: Ctx) -> None:

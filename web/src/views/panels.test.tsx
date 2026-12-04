@@ -87,26 +87,23 @@ describe("BenchView", () => {
 describe("AuditView", () => {
   it("verifies, tampers with record 12 and resets", async () => {
     const store = await mount("audit");
-    expect(screen.getByText("All 20 records verified")).toBeDefined();
+    expect(await screen.findByText("All 20 records verified", {}, { timeout: 10_000 })).toBeDefined();
     fireEvent.click(screen.getByRole("button", { name: "Tamper with record 12" }));
     expect(screen.getByText("Verifying 20 records")).toBeDefined();
-    await act(() => settle(60));
-    expect(screen.getByText("Verification breaks at record 12")).toBeDefined();
+    expect(await screen.findByText("Verification breaks at record 12", {}, { timeout: 10_000 })).toBeDefined();
     expect(screen.getByText(/status: "denied" to "approved"/)).toBeDefined();
     expect(screen.getByText("prev_hash still points to the original record 12")).toBeDefined();
     expect(screen.getAllByText("follows a record that failed")).toHaveLength(6);
     fireEvent.click(screen.getByRole("button", { name: "Reset" }));
-    await act(() => settle(60));
+    expect(await screen.findByText("All 20 records verified", {}, { timeout: 10_000 })).toBeDefined();
     expect(store.getSnapshot().audit.tampered).toBe(false);
-    expect(screen.getByText("All 20 records verified")).toBeDefined();
   });
 
   it("handles short and empty samples, and a break at the last record", async () => {
     const short: AuditSampleFile = { ...AUDIT, records: AUDIT.records.slice(0, 13) };
     const store = await mount("audit", { "/data/audit-sample.json": { json: short } });
     store.setTampered(true);
-    await act(() => settle(60));
-    expect(screen.getByText(/It is the last record/)).toBeDefined();
+    expect(await screen.findByText(/It is the last record/, {}, { timeout: 10_000 })).toBeDefined();
     await mount("audit", { "/data/audit-sample.json": { json: { ...AUDIT, records: AUDIT.records.slice(0, 3) } } });
     expect(screen.getByText(/fewer than 13 records/)).toBeDefined();
     await mount("audit", { "/data/audit-sample.json": { json: { ...AUDIT, records: [] } } });

@@ -235,6 +235,7 @@ def test_set_rlimits_rejects_impossible_values_as_oserror():
         launch.set_rlimits(RLimitSpec(open_files=-5))
 
 
+@pytest.mark.slow
 def test_set_rlimits_in_a_child_process():
     pid = os.fork()
     if pid == 0:  # pragma: no cover - child

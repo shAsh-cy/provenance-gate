@@ -18,32 +18,27 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 
-from pydantic import BaseModel, ConfigDict
-
-from provgate.config import GatewayConfig, ServerConfig, ToolSpec
+from provgate.config import GatewayConfig, LabelerSettings, ServerConfig, ToolSpec
 from provgate.labelers.base import PinView
 from provgate.labelers.default import DefaultLabeler
 from provgate.labelers.email import EmailLabeler
 from provgate.labelers.fetch import FetchLabeler
-from provgate.labelers.filesystem import DEFAULT_PATH_ARGS, FilesystemLabeler
-from provgate.labelers.git import DEFAULT_METADATA_FIELDS, GitLabeler
+from provgate.labelers.filesystem import FilesystemLabeler
+from provgate.labelers.git import GitLabeler
 from provgate.ports import Labeler
+
+__all__ = [
+    "Compiled",
+    "LabelerRegistry",
+    "LabelerSettings",
+    "UnknownLabelerError",
+    "standard_labelers",
+    "unknown_labelers",
+]
 
 
 class UnknownLabelerError(ValueError):
     """A tool spec names a labeler that is not registered."""
-
-
-class LabelerSettings(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    filesystem_trusted_roots: tuple[str, ...] = ()
-    filesystem_path_args: tuple[str, ...] = DEFAULT_PATH_ARGS
-    git_metadata_fields: tuple[str, ...] = DEFAULT_METADATA_FIELDS
-    git_metadata_tools: tuple[str, ...] = ()
-    email_owner: str | None = None
-    """Mailbox owner; defaults to the gateway principal."""
-    email_sender_allow_list: tuple[str, ...] = ()
 
 
 def standard_labelers(settings: LabelerSettings, principal: str) -> dict[str, Labeler]:

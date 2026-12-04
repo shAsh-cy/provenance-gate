@@ -33,6 +33,7 @@ def read_ok(path) -> bool:
 
 
 @pytest.mark.skipif(landlock_abi() < 1, reason="kernel without Landlock")
+@pytest.mark.slow
 def test_landlock_at_the_reported_abi_denies_reads_outside_the_rules(tmp_path):
     allowed, outside = tmp_path / "allowed", tmp_path / "outside"
     allowed.mkdir()
@@ -57,6 +58,7 @@ def test_landlock_at_the_reported_abi_denies_reads_outside_the_rules(tmp_path):
 
 
 @pytest.mark.skipif(landlock_abi() < 1, reason="kernel without Landlock")
+@pytest.mark.slow
 def test_landlock_read_only_rule_denies_writes(tmp_path):
     landlock = p.landlock_plan(SandboxSpec(read_only=(str(tmp_path),)), landlock_abi())
 
@@ -72,6 +74,7 @@ def test_landlock_read_only_rule_denies_writes(tmp_path):
     assert in_child(body) == 0
 
 
+@pytest.mark.slow
 def test_landlock_failure_raises_oserror():
     bad = p.LandlockPlan(abi=1, handled_access=0, rules=())
 
@@ -85,6 +88,7 @@ def test_landlock_failure_raises_oserror():
     assert in_child(body) == 0
 
 
+@pytest.mark.slow
 def test_namespaces_map_the_current_ids():
     uid, gid = os.getuid(), os.getgid()
 

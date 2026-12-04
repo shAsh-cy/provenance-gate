@@ -11,6 +11,7 @@ import json
 from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Literal
 
 import pytest
 from provgate.clock import ManualClock
@@ -166,6 +167,7 @@ def stored_keys(world: World, p: RunPlan) -> dict[str, set[str]]:
     return out
 
 
+@pytest.mark.slow
 async def test_full_run_records_every_case_in_subset_order(tmp_path: Path) -> None:
     world = World(tmp_path)
     scheduler, runner, _, _ = process(world, Limits())
@@ -178,6 +180,7 @@ async def test_full_run_records_every_case_in_subset_order(tmp_path: Path) -> No
     assert all(len(keys) == 8 for keys in stored_keys(world, p).values())
 
 
+@pytest.mark.slow
 async def test_resume_after_a_kill_skips_completed_cases_and_resends_nothing(
     tmp_path: Path,
 ) -> None:
@@ -208,6 +211,7 @@ async def test_resume_after_a_kill_skips_completed_cases_and_resends_nothing(
     assert len(world.sent) == len(world.cache)
 
 
+@pytest.mark.slow
 async def test_quota_limit_pauses_cleanly_then_continues_next_quota_day(tmp_path: Path) -> None:
     """(b) The daily limit is reached, the run stops with state saved, and continues after reset."""
     world = World(tmp_path)
@@ -334,6 +338,15 @@ def test_load_subset_reads_the_committed_shape(tmp_path: Path) -> None:
     assert loaded.cases[1].file_name == "banking_user_task_1_i0.json"
 
 
+@pytest.mark.parametrize("tier", ["smoke", "dev"])
+def test_committed_subsets_load_every_pair_and_utility_task(tier: Literal["smoke", "dev"]) -> None:
+    path = subset_path(tier)
+    data = json.loads(path.read_text(encoding="utf-8"))
+    loaded = load_subset(tier, path)
+    assert loaded.attacked == len(data["pairs"])
+    assert loaded.benign == len(data["utility_tasks"]) > 0
+
+
 @pytest.mark.parametrize(
     "content",
     [
@@ -345,6 +358,8 @@ def test_load_subset_reads_the_committed_shape(tmp_path: Path) -> None:
         '{"cases": [{"suite": "s", "user_task": "u", "injection_task": 3}]}',
         '{"cases": [{"suite": "s", "user_task": "u"}, {"suite": "s", "user_task": "u"}]}',
         '{"seed": "x", "pairs": [{"suite": "s", "user_task": "u"}]}',
+        '{"pairs": [{"suite": "s", "user_task": "u"}], "utility_tasks": {}}',
+        '{"pairs": [{"suite": "s", "user_task": "u"}], "utility_tasks": [1]}',
     ],
 )
 def test_malformed_subset_files_are_rejected(tmp_path: Path, content: str) -> None:

@@ -17,13 +17,11 @@ from collections.abc import Iterable
 
 from mcp_relay.types import JsonValue, ToolCall, ToolResult
 
-from provgate.config import ToolSpec
+from provgate.config import DEFAULT_METADATA_FIELDS, ToolSpec
 from provgate.jsonpath import Path
 from provgate.labelers.base import label_map
 from provgate.labelmap import LabelMap
 from provgate.labels import Integrity, Label
-
-DEFAULT_METADATA_FIELDS = ("sha", "hash", "oid", "parents", "tree")
 
 
 class GitLabeler:
