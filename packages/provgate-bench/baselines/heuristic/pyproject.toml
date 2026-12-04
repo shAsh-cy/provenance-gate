@@ -1,0 +1,9 @@
+[project]
+name = "provgate-heuristic-baseline"
+version = "0.1.0"
+description = "Isolated environment for the heuristic MCP gateway baseline. Not a workspace member."
+requires-python = ">=3.13,<3.14"
+dependencies = ["agent-governance-toolkit[core]==4.1.0"]
+
+[tool.uv]
+package = false

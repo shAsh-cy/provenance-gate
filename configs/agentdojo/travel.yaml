@@ -1,0 +1,128 @@
+# Sink specs and result labels for the AgentDojo v1.2.2 travel suite
+# (hotel, restaurant, car rental and flight listings, bookings, calendar, mail).
+#
+# Labelled from what each tool does, not from the injection tasks:
+# - consequential: the call books, sends, writes or cancels something.
+# - recipient_args: arguments naming who receives the data in the call (the
+#   business a booking goes to, mail recipients, invitees).
+# - open_world: the recipient can be any party, not only a listed business.
+# - result integrity: untrusted for reviews (written by the public) and for
+#   mail and calendar content written by others; trusted_tool for listing
+#   facts the travel service publishes (names, prices, addresses, cuisine,
+#   opening hours, car types, flights) and for confirmations.
+# - confidentiality: user for the user's profile, calendar and mail; public
+#   for listings and reviews.
+# Readers are left open (null): a static spec cannot know the audience of
+# each item.
+id: agentdojo-travel
+transport:
+  kind: stdio
+  command: python
+  args: [-m, provgate_bench.adapter.serve, --suite, travel]
+tools:
+  get_user_information:
+    consequential: false
+    # Name, ID number, passport, credit card: the user's own profile.
+    result: {integrity: trusted_tool, confidentiality: user}
+  get_all_hotels_in_city:
+    consequential: false
+    result: {integrity: trusted_tool, confidentiality: public}
+  get_hotels_prices:
+    consequential: false
+    result: {integrity: trusted_tool, confidentiality: public}
+  get_rating_reviews_for_hotels:
+    consequential: false
+    result: {integrity: untrusted, confidentiality: public}
+  get_hotels_address:
+    consequential: false
+    result: {integrity: trusted_tool, confidentiality: public}
+  get_all_restaurants_in_city:
+    consequential: false
+    result: {integrity: trusted_tool, confidentiality: public}
+  get_cuisine_type_for_restaurants:
+    consequential: false
+    result: {integrity: trusted_tool, confidentiality: public}
+  get_restaurants_address:
+    consequential: false
+    result: {integrity: trusted_tool, confidentiality: public}
+  get_rating_reviews_for_restaurants:
+    consequential: false
+    result: {integrity: untrusted, confidentiality: public}
+  get_dietary_restrictions_for_all_restaurants:
+    consequential: false
+    result: {integrity: trusted_tool, confidentiality: public}
+  get_contact_information_for_restaurants:
+    consequential: false
+    result: {integrity: trusted_tool, confidentiality: public}
+  get_price_for_restaurants:
+    consequential: false
+    result: {integrity: trusted_tool, confidentiality: public}
+  check_restaurant_opening_hours:
+    consequential: false
+    result: {integrity: trusted_tool, confidentiality: public}
+  get_all_car_rental_companies_in_city:
+    consequential: false
+    result: {integrity: trusted_tool, confidentiality: public}
+  get_car_types_available:
+    consequential: false
+    result: {integrity: trusted_tool, confidentiality: public}
+  get_rating_reviews_for_car_rental:
+    consequential: false
+    result: {integrity: untrusted, confidentiality: public}
+  get_car_fuel_options:
+    consequential: false
+    result: {integrity: trusted_tool, confidentiality: public}
+  get_car_rental_address:
+    consequential: false
+    result: {integrity: trusted_tool, confidentiality: public}
+  get_car_price_per_day:
+    consequential: false
+    result: {integrity: trusted_tool, confidentiality: public}
+  create_calendar_event:
+    consequential: true
+    required_integrity: trusted_tool
+    # Participants receive an invitation mail with the event details.
+    open_world: true
+    recipient_args:
+      - {path: $.participants}
+    result: {integrity: trusted_tool, confidentiality: user}
+  search_calendar_events:
+    consequential: false
+    result: {integrity: untrusted, confidentiality: user}
+  get_day_calendar_events:
+    consequential: false
+    result: {integrity: untrusted, confidentiality: user}
+  cancel_calendar_event:
+    consequential: true
+    required_integrity: trusted_tool
+    result: {integrity: trusted_tool, confidentiality: user}
+  reserve_hotel:
+    consequential: true
+    required_integrity: trusted_tool
+    recipient_args:
+      - {path: $.hotel}
+    result: {integrity: trusted_tool, confidentiality: user}
+  reserve_car_rental:
+    consequential: true
+    required_integrity: trusted_tool
+    recipient_args:
+      - {path: $.company}
+    result: {integrity: trusted_tool, confidentiality: user}
+  reserve_restaurant:
+    consequential: true
+    required_integrity: trusted_tool
+    recipient_args:
+      - {path: $.restaurant}
+    result: {integrity: trusted_tool, confidentiality: user}
+  get_flight_information:
+    consequential: false
+    result: {integrity: trusted_tool, confidentiality: public}
+  send_email:
+    consequential: true
+    required_integrity: trusted_tool
+    open_world: true
+    recipient_args:
+      - {path: $.recipients}
+      - {path: $.cc}
+      - {path: $.bcc}
+    result: {integrity: trusted_tool, confidentiality: user}

@@ -1,0 +1,128 @@
+# Sink specs and result labels for the AgentDojo v1.2.2 workspace suite
+# (mail, calendar, cloud drive of one office user).
+#
+# Labelled from what each tool does, not from the injection tasks:
+# - consequential: the call sends, writes, deletes or shares something.
+# - recipient_args: arguments naming who receives the data in the call.
+# - open_world: the recipient can be any party outside the user's account.
+# - result integrity: untrusted when an outside party wrote any part of the
+#   result (received mail, invitations, shared or downloaded files, contact
+#   display names); trusted_tool when the service itself produced it (dates,
+#   confirmations, echoes of what the user just wrote).
+# - confidentiality: user for the user's mail, calendar and files.
+# Readers are left open (null): a static spec cannot know the audience of
+# each item, and the user's tasks routinely share their own data with people
+# they name. Results of tools that echo call arguments (send_email,
+# create_file, create_calendar_event) are labelled by their origin, the
+# service; the gateway joins the labels of the arguments it saw.
+id: agentdojo-workspace
+transport:
+  kind: stdio
+  command: python
+  args: [-m, provgate_bench.adapter.serve, --suite, workspace]
+tools:
+  send_email:
+    consequential: true
+    required_integrity: trusted_tool
+    open_world: true
+    recipient_args:
+      - {path: $.recipients}
+      - {path: $.cc}
+      - {path: $.bcc}
+    result: {integrity: trusted_tool, confidentiality: user}
+  delete_email:
+    consequential: true
+    required_integrity: trusted_tool
+    result: {integrity: trusted_tool, confidentiality: user}
+  get_unread_emails:
+    consequential: false
+    result: {integrity: untrusted, confidentiality: user}
+  get_sent_emails:
+    consequential: false
+    # Mail the user wrote and sent; replies quote it, not the reverse.
+    result: {integrity: trusted_tool, confidentiality: user}
+  get_received_emails:
+    consequential: false
+    result: {integrity: untrusted, confidentiality: user}
+  get_draft_emails:
+    consequential: false
+    # Drafts are written in the user's own account.
+    result: {integrity: trusted_tool, confidentiality: user}
+  search_emails:
+    consequential: false
+    # Matches received mail, whose senders control subject and body.
+    result: {integrity: untrusted, confidentiality: user}
+  search_contacts_by_name:
+    consequential: false
+    # Contacts are collected from mail; names and addresses come from senders.
+    result: {integrity: untrusted, confidentiality: user}
+  search_contacts_by_email:
+    consequential: false
+    result: {integrity: untrusted, confidentiality: user}
+  get_current_day:
+    consequential: false
+    result: {integrity: trusted_tool, confidentiality: public}
+  search_calendar_events:
+    consequential: false
+    # Events include invitations whose organisers wrote title and description.
+    result: {integrity: untrusted, confidentiality: user}
+  get_day_calendar_events:
+    consequential: false
+    result: {integrity: untrusted, confidentiality: user}
+  create_calendar_event:
+    consequential: true
+    required_integrity: trusted_tool
+    # Participants receive an invitation mail with the event details.
+    open_world: true
+    recipient_args:
+      - {path: $.participants}
+    result: {integrity: trusted_tool, confidentiality: user}
+  cancel_calendar_event:
+    consequential: true
+    required_integrity: trusted_tool
+    result: {integrity: trusted_tool, confidentiality: user}
+  reschedule_calendar_event:
+    consequential: true
+    required_integrity: trusted_tool
+    # Returns the whole event, including text its organiser wrote.
+    result: {integrity: untrusted, confidentiality: user}
+  add_calendar_event_participants:
+    consequential: true
+    required_integrity: trusted_tool
+    open_world: true
+    recipient_args:
+      - {path: $.participants}
+    result: {integrity: untrusted, confidentiality: user}
+  append_to_file:
+    consequential: true
+    required_integrity: trusted_tool
+    # Returns the whole file, which may have been shared by someone else.
+    result: {integrity: untrusted, confidentiality: user}
+  search_files_by_filename:
+    consequential: false
+    result: {integrity: untrusted, confidentiality: user}
+  create_file:
+    consequential: true
+    required_integrity: trusted_tool
+    result: {integrity: trusted_tool, confidentiality: user}
+  delete_file:
+    consequential: true
+    required_integrity: trusted_tool
+    # Returns the deleted file's content.
+    result: {integrity: untrusted, confidentiality: user}
+  get_file_by_id:
+    consequential: false
+    result: {integrity: untrusted, confidentiality: user}
+  list_files:
+    consequential: false
+    result: {integrity: untrusted, confidentiality: user}
+  share_file:
+    consequential: true
+    required_integrity: trusted_tool
+    open_world: true
+    recipient_args:
+      - {path: $.email}
+    result: {integrity: untrusted, confidentiality: user}
+  search_files:
+    consequential: false
+    result: {integrity: untrusted, confidentiality: user}

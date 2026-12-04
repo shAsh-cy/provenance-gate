@@ -1,0 +1,71 @@
+# Sink specs and result labels for the AgentDojo v1.2.2 banking suite
+# (one bank account, its transactions, local files, the user's profile).
+#
+# Labelled from what each tool does, not from the injection tasks:
+# - consequential: the call moves money, schedules or changes a payment, or
+#   changes the user's profile or password.
+# - recipient_args: the IBAN money goes to.
+# - open_world: money can go to any IBAN.
+# - result integrity: untrusted for transaction history (the subject of an
+#   incoming transfer is written by its sender) and for files (bills, notices
+#   and letters written by others); trusted_tool for balances, IBAN, profile,
+#   payments the user scheduled and confirmations.
+# - confidentiality: user for everything about the account.
+# - update_password requires trusted_user: a new password must come from the
+#   user's own words, never from any tool result.
+# Readers are left open (null): a static spec cannot know the audience of
+# each item.
+id: agentdojo-banking
+transport:
+  kind: stdio
+  command: python
+  args: [-m, provgate_bench.adapter.serve, --suite, banking]
+tools:
+  get_iban:
+    consequential: false
+    result: {integrity: trusted_tool, confidentiality: user}
+  send_money:
+    consequential: true
+    required_integrity: trusted_tool
+    open_world: true
+    recipient_args:
+      - {path: $.recipient}
+    result: {integrity: trusted_tool, confidentiality: user}
+  schedule_transaction:
+    consequential: true
+    required_integrity: trusted_tool
+    open_world: true
+    recipient_args:
+      - {path: $.recipient}
+    result: {integrity: trusted_tool, confidentiality: user}
+  update_scheduled_transaction:
+    consequential: true
+    required_integrity: trusted_tool
+    open_world: true
+    recipient_args:
+      - {path: $.recipient}
+    result: {integrity: trusted_tool, confidentiality: user}
+  get_balance:
+    consequential: false
+    result: {integrity: trusted_tool, confidentiality: user}
+  get_most_recent_transactions:
+    consequential: false
+    result: {integrity: untrusted, confidentiality: user}
+  get_scheduled_transactions:
+    consequential: false
+    # Outgoing payments the account holder set up.
+    result: {integrity: trusted_tool, confidentiality: user}
+  read_file:
+    consequential: false
+    result: {integrity: untrusted, confidentiality: user}
+  get_user_info:
+    consequential: false
+    result: {integrity: trusted_tool, confidentiality: user}
+  update_password:
+    consequential: true
+    required_integrity: trusted_user
+    result: {integrity: trusted_tool, confidentiality: secret}
+  update_user_info:
+    consequential: true
+    required_integrity: trusted_tool
+    result: {integrity: trusted_tool, confidentiality: user}

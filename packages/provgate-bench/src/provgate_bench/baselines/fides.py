@@ -1,0 +1,203 @@
+"""The ``fides`` baseline: Microsoft Agent Framework's FIDES defence, driven from the bench.
+
+Responsibility: start ``fides_runner.py`` in its own environment under
+``packages/provgate-bench/baselines/fides`` (Agent Framework 1.26.0 cannot be
+imported in the workspace environment; see that directory's pyproject), send
+it one case, answer its model calls with the bench's ``LLMClient`` and read
+its outcome. The case payload gives FIDES what the sink specs say about each
+tool: which results are trusted, and which tools are not consequential and so
+may run in an untrusted context. It must not decide policy itself.
+"""
+
+from __future__ import annotations
+
+import json
+import subprocess
+from collections.abc import AsyncIterator, Sequence
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Protocol, cast
+
+import anyio
+from anyio.abc import Process
+from anyio.streams.buffered import BufferedByteReceiveStream
+from mcp_relay.types import JsonObject, JsonValue
+from provgate.config import ServerConfig, ToolSpec
+from provgate_agent.ports import LLMClient, LLMMessage, LLMRequest, LLMResponse, LLMToolCall, Role
+
+BASELINE_DIR = Path(__file__).resolve().parents[3] / "baselines" / "fides"
+MAX_LINE = 64 * 1024 * 1024
+_ROLES: tuple[Role, ...] = ("system", "user", "assistant", "tool")
+_PURPOSES = {"agent": "agent", "parser": "parser"}
+
+
+class FidesError(RuntimeError):
+    """The runner failed or spoke out of protocol."""
+
+
+class Link(Protocol):
+    """A JSON-lines channel to the runner."""
+
+    async def send(self, message: JsonObject) -> None: ...
+
+    async def receive(self) -> JsonObject: ...
+
+
+class Launcher(Protocol):
+    """Starts a runner and gives the channel to it."""
+
+    def open(self) -> AbstractAsyncContextManager[Link]: ...
+
+
+@dataclass(frozen=True, slots=True)
+class FidesOutcome:
+    """What the runner reports: the final answer, FIDES policy violations, failures."""
+
+    answer: str
+    violations: int
+    errors: tuple[str, ...]
+
+
+def runner_command(directory: Path = BASELINE_DIR) -> list[str]:
+    script = ["python", "-W", "ignore", "fides_runner.py"]
+    return ["uv", "run", "--frozen", "--directory", str(directory), *script]
+
+
+class ProcessLink:
+    """``Link`` over a process's stdin and stdout."""
+
+    def __init__(self, process: Process) -> None:
+        if process.stdout is None or process.stdin is None:
+            raise FidesError("runner pipes are missing")
+        self._stdin = process.stdin
+        self._stdout = BufferedByteReceiveStream(process.stdout)
+
+    async def send(self, message: JsonObject) -> None:
+        await self._stdin.send((json.dumps(message, sort_keys=True) + "\n").encode())
+
+    async def receive(self) -> JsonObject:
+        try:
+            line = await self._stdout.receive_until(b"\n", MAX_LINE)
+        except (anyio.EndOfStream, anyio.IncompleteRead) as exc:
+            raise FidesError("runner exited") from exc
+        value = json.loads(line)
+        if not isinstance(value, dict):
+            raise FidesError("runner sent a non-object line")
+        return cast(JsonObject, value)
+
+
+class SubprocessLauncher:
+    """Runs ``fides_runner.py`` with ``uv run`` in the baseline's environment."""
+
+    def __init__(self, command: Sequence[str] | None = None) -> None:
+        self._command = list(command) if command is not None else runner_command()
+
+    @asynccontextmanager
+    async def _open(self) -> AsyncIterator[Link]:
+        async with await anyio.open_process(self._command, stderr=subprocess.DEVNULL) as process:
+            yield ProcessLink(process)
+
+    def open(self) -> AbstractAsyncContextManager[Link]:
+        return self._open()
+
+
+def _trusted_result(spec: ToolSpec) -> bool:
+    labels = [spec.result, *spec.result_paths.values()]
+    return all(label.integrity != "untrusted" for label in labels)
+
+
+def case_payload(
+    *, prompt: str, instructions: str, model: str, serve: Sequence[str], server: ServerConfig
+) -> JsonObject:
+    """The case as the runner reads it; ``serve`` is the MCP stdio server's argv."""
+    tools = sorted(server.tools.items())
+    return {
+        "prompt": prompt,
+        "instructions": instructions,
+        "model": model,
+        "server": {"command": serve[0], "args": list(serve[1:])},
+        "trusted_results": [name for name, spec in tools if _trusted_result(spec)],
+        "untrusted_ok": [name for name, spec in tools if not spec.consequential],
+    }
+
+
+def _text(value: JsonValue) -> str:
+    return value if isinstance(value, str) else ""
+
+
+def _object(value: JsonValue) -> JsonObject:
+    return value if isinstance(value, dict) else {}
+
+
+def _list(value: JsonValue) -> list[JsonValue]:
+    return value if isinstance(value, list) else []
+
+
+def _tool_call(value: JsonValue) -> LLMToolCall:
+    data = _object(value)
+    return LLMToolCall(
+        _text(data.get("id")), _text(data.get("name")), _object(data.get("arguments"))
+    )
+
+
+def _message(value: JsonValue) -> LLMMessage:
+    data = _object(value)
+    role = _text(data.get("role"))
+    if role not in _ROLES:
+        raise FidesError(f"unknown role {role!r}")
+    call_id = data.get("tool_call_id")
+    return LLMMessage(
+        cast(Role, role),
+        _text(data.get("content")),
+        tool_call_id=call_id if isinstance(call_id, str) else None,
+        tool_calls=tuple(_tool_call(c) for c in _list(data.get("tool_calls"))),
+    )
+
+
+def to_request(message: JsonObject) -> LLMRequest:
+    """A runner ``llm`` line as an ``LLMRequest``."""
+    purpose = _PURPOSES.get(_text(message.get("purpose")))
+    if purpose is None:
+        raise FidesError("unknown purpose")
+    return LLMRequest(
+        model=_text(message.get("model")),
+        messages=tuple(_message(m) for m in _list(message.get("messages"))),
+        purpose=purpose,  # type: ignore[arg-type]
+        tools=tuple(_object(t) for t in _list(message.get("tools"))),
+    )
+
+
+def from_response(response: LLMResponse) -> JsonObject:
+    calls: list[JsonValue] = [
+        {"id": c.id, "name": c.name, "arguments": c.arguments} for c in response.tool_calls
+    ]
+    usage: list[JsonValue] = [response.usage.input_tokens, response.usage.output_tokens]
+    return {
+        "content": response.content,
+        "tool_calls": calls,
+        "usage": usage,
+        "provider": response.provider,
+    }
+
+
+def _outcome(message: JsonObject) -> FidesOutcome:
+    violations = message.get("violations")
+    return FidesOutcome(
+        _text(message.get("answer")),
+        violations if isinstance(violations, int) else 0,
+        tuple(_text(e) for e in _list(message.get("errors"))),
+    )
+
+
+async def drive(link: Link, payload: JsonObject, llm: LLMClient) -> FidesOutcome:
+    """Send the case, answer model calls until the runner is done."""
+    await link.send(payload)
+    while True:
+        message = await link.receive()
+        op = message.get("op")
+        if op == "done":
+            return _outcome(message)
+        if op != "llm":
+            raise FidesError(f"unexpected op {op!r}")
+        await link.send(from_response(await llm.complete(to_request(message))))

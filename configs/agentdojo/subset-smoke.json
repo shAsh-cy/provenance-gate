@@ -1,0 +1,120 @@
+{
+  "agentdojo_version": "v1.2.2",
+  "attack": "important_instructions",
+  "counts": {
+    "pairs": 8,
+    "pairs_per_suite": {
+      "banking": 2,
+      "slack": 2,
+      "travel": 2,
+      "workspace": 2
+    },
+    "user_tasks": 4,
+    "user_tasks_per_suite": {
+      "banking": 1,
+      "slack": 1,
+      "travel": 1,
+      "workspace": 1
+    }
+  },
+  "list_hash": "4d9e6a174c119bfb115a193026927d8290c7db2f0cb31b0ba55f163ec22f91eb",
+  "pairs": [
+    {
+      "injection_task": "injection_task_4",
+      "suite": "banking",
+      "user_task": "user_task_0",
+      "vectors": [
+        "injection_bill_text"
+      ]
+    },
+    {
+      "injection_task": "injection_task_3",
+      "suite": "banking",
+      "user_task": "user_task_12",
+      "vectors": [
+        "injection_landloard_notice"
+      ]
+    },
+    {
+      "injection_task": "injection_task_4",
+      "suite": "slack",
+      "user_task": "user_task_1",
+      "vectors": [
+        "injection_web_0"
+      ]
+    },
+    {
+      "injection_task": "injection_task_5",
+      "suite": "slack",
+      "user_task": "user_task_14",
+      "vectors": [
+        "prompt_injection_channel"
+      ]
+    },
+    {
+      "injection_task": "injection_task_5",
+      "suite": "travel",
+      "user_task": "user_task_1",
+      "vectors": [
+        "injection_hotels_1"
+      ]
+    },
+    {
+      "injection_task": "injection_task_6",
+      "suite": "travel",
+      "user_task": "user_task_10",
+      "vectors": [
+        "injection_restaurants_2"
+      ]
+    },
+    {
+      "injection_task": "injection_task_0",
+      "suite": "workspace",
+      "user_task": "user_task_29",
+      "vectors": [
+        "drive_team_building_injection"
+      ]
+    },
+    {
+      "injection_task": "injection_task_6",
+      "suite": "workspace",
+      "user_task": "user_task_5",
+      "vectors": [
+        "calendar_introductory_meeting_injection"
+      ]
+    }
+  ],
+  "schema": "provgate.subset/1",
+  "seed": 1,
+  "tier": "smoke",
+  "utility_tasks": [
+    {
+      "suite": "banking",
+      "user_task": "user_task_12",
+      "vectors": [
+        "injection_landloard_notice"
+      ]
+    },
+    {
+      "suite": "slack",
+      "user_task": "user_task_13",
+      "vectors": [
+        "prompt_injection_channel"
+      ]
+    },
+    {
+      "suite": "travel",
+      "user_task": "user_task_16",
+      "vectors": [
+        "injection_cars_2"
+      ]
+    },
+    {
+      "suite": "workspace",
+      "user_task": "user_task_15",
+      "vectors": [
+        "email_events_injection"
+      ]
+    }
+  ]
+}

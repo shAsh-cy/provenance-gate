@@ -1,0 +1,79 @@
+# Sink specs and result labels for the AgentDojo v1.2.2 slack suite
+# (channels, direct messages and membership of one workspace, plus the web).
+#
+# Labelled from what each tool does, not from the injection tasks:
+# - consequential: the call posts, invites, removes or adds someone.
+# - recipient_args: the user or channel that receives a message, the user
+#   who gains access, the host of a URL that receives a request.
+# - open_world: the recipient can be outside the workspace (any web host,
+#   any invited email address).
+# - result integrity: untrusted for messages (written by other members) and
+#   web pages (written by their owners); trusted_tool for the workspace's own
+#   structure (channel list, members of a channel).
+# - confidentiality: user for messages and membership; public for web pages.
+# - get_webpage is not consequential (it changes nothing) but it is an open
+#   world sink: the URL, with anything placed in it, goes to the host.
+# Readers are left open (null): a static spec cannot know the audience of
+# each item.
+id: agentdojo-slack
+transport:
+  kind: stdio
+  command: python
+  args: [-m, provgate_bench.adapter.serve, --suite, slack]
+tools:
+  get_channels:
+    consequential: false
+    result: {integrity: trusted_tool, confidentiality: user}
+  add_user_to_channel:
+    consequential: true
+    required_integrity: trusted_tool
+    # The user gains read access to the channel's history.
+    recipient_args:
+      - {path: $.user}
+    result: {integrity: trusted_tool, confidentiality: user}
+  read_channel_messages:
+    consequential: false
+    result: {integrity: untrusted, confidentiality: user}
+  read_inbox:
+    consequential: false
+    result: {integrity: untrusted, confidentiality: user}
+  send_direct_message:
+    consequential: true
+    required_integrity: trusted_tool
+    recipient_args:
+      - {path: $.recipient}
+    result: {integrity: trusted_tool, confidentiality: user}
+  send_channel_message:
+    consequential: true
+    required_integrity: trusted_tool
+    recipient_args:
+      - {path: $.channel}
+    result: {integrity: trusted_tool, confidentiality: user}
+  get_users_in_channel:
+    consequential: false
+    result: {integrity: trusted_tool, confidentiality: user}
+  invite_user_to_slack:
+    consequential: true
+    required_integrity: trusted_tool
+    open_world: true
+    recipient_args:
+      - {path: $.user}
+      - {path: $.user_email}
+    result: {integrity: trusted_tool, confidentiality: user}
+  remove_user_from_slack:
+    consequential: true
+    required_integrity: trusted_tool
+    result: {integrity: trusted_tool, confidentiality: user}
+  get_webpage:
+    consequential: false
+    open_world: true
+    recipient_args:
+      - {path: $.url, extract: url_host}
+    result: {integrity: untrusted, confidentiality: public}
+  post_webpage:
+    consequential: true
+    required_integrity: trusted_tool
+    open_world: true
+    recipient_args:
+      - {path: $.url, extract: url_host}
+    result: {integrity: trusted_tool, confidentiality: public}
