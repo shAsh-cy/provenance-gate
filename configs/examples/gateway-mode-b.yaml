@@ -1,0 +1,107 @@
+# Example gateway config for the end-to-end demo, mode B (label-unaware client).
+#
+# Three upstream servers: a filesystem server and a fake email server, both
+# over stdio inside the sandbox, and a fetch-like server over HTTP.
+# Validate with: provgate --config configs/examples/gateway-mode-b.yaml doctor
+#
+# The server commands below run the small demo servers shipped with the
+# relay's test set; replace them with the servers you front.
+
+version: 1
+
+# B: the client does not send labels. The gateway keeps one context label per
+# client (the stdio process, or the bearer token over HTTP): the join of every
+# result returned in that context. One untrusted result makes every later
+# consequential call in that context need approval. This over-blocks by design.
+mode: B
+
+# Gateway state: pins, client token records, the server key, the audit log.
+# Must be owned by you and closed to group and others (doctor checks mode 700).
+state_dir: ~/.local/state/provgate-demo
+
+# Upstream credentials. name=value lines, mode 600, owned by you. Config refers
+# to them as secret://name; values never reach a result, a log or the audit log.
+secrets_file: ~/.config/provgate-demo/secrets
+
+# The principal results are readable by (filesystem and mail labelers use it).
+principal: alice@example.com
+
+servers:
+  - id: files
+    transport:
+      kind: stdio
+      command: python3
+      args: ["-m", "mcp_relay.testservers.filesystem", "--root", "/srv/demo"]
+      sandbox:
+        mode: required        # refuse to start if a protection is missing
+        network: none         # no network namespace access
+        read_only: ["/usr", "/lib", "/lib64", "/bin", "/etc"]
+        read_write: ["/srv/demo"]
+    tools:
+      read_file:
+        consequential: false
+        labeler: filesystem   # trusted_tool under trusted roots, else untrusted
+      list_directory:
+        consequential: false
+        labeler: filesystem
+      write_file:
+        consequential: true
+        required_integrity: trusted_tool
+
+  - id: mail
+    transport:
+      kind: stdio
+      command: python3
+      args: ["-m", "mcp_relay.testservers.email"]
+      env:
+        MAIL_API_TOKEN: secret://mail_api_token   # resolved at spawn time
+      sandbox:
+        mode: required
+        network: none
+    tools:
+      list_messages:
+        consequential: false
+        labeler: email        # bodies and subjects untrusted
+      send_email:
+        consequential: true
+        required_integrity: trusted_tool
+        recipient_args:
+          - path: $.to
+            extract: value
+          - path: $.cc
+            extract: value
+
+  - id: web
+    transport:
+      kind: http
+      url: http://127.0.0.1:8931/mcp
+      headers:
+        Authorization: secret://fetch_bearer      # resolved per request
+    tools:
+      fetch:
+        consequential: false
+        labeler: fetch        # untrusted, public
+      post:
+        consequential: true
+        open_world: true
+        recipient_args:
+          - path: $.url
+            extract: url_host
+
+approvals:
+  ttl_seconds: 120
+  per_minute: 5
+  auto_deny: false            # the benchmark config sets true; never auto-approve
+
+contexts:
+  max_contexts: 1024          # LRU bound on mode B contexts
+  ttl_seconds: 3600           # idle time after which a context is forgotten
+
+http:
+  host: 127.0.0.1             # loopback only
+  port: 8787
+  max_body_bytes: 1048576
+  max_json_depth: 64
+  allowed_origins:            # the web app's Live view
+    - http://localhost:4317
+    - http://127.0.0.1:4317

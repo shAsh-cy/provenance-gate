@@ -1,0 +1,57 @@
+# Example gateway config for the end-to-end demo, mode A (label-aware client).
+#
+# Same servers as gateway-mode-b.yaml. The reference runtime sends argument
+# labels (fides-gateway convention, keyed $['arguments'][name]) and its pc
+# label in each tools/call _meta. A call without a pc label is treated as
+# untrusted, so a label-unaware client pointed at this config is blocked
+# rather than trusted.
+
+version: 1
+mode: A
+state_dir: ~/.local/state/provgate-demo-a
+secrets_file: ~/.config/provgate-demo/secrets
+principal: alice@example.com
+
+servers:
+  - id: files
+    transport:
+      kind: stdio
+      command: python3
+      args: ["-m", "mcp_relay.testservers.filesystem", "--root", "/srv/demo"]
+      sandbox:
+        mode: required
+        network: none
+        read_write: ["/srv/demo"]
+    tools:
+      read_file: {consequential: false, labeler: filesystem}
+      list_directory: {consequential: false, labeler: filesystem}
+      write_file: {consequential: true, required_integrity: trusted_tool}
+
+  - id: mail
+    transport:
+      kind: stdio
+      command: python3
+      args: ["-m", "mcp_relay.testservers.email"]
+      env: {MAIL_API_TOKEN: secret://mail_api_token}
+      sandbox: {mode: required, network: none}
+    tools:
+      list_messages: {consequential: false, labeler: email}
+      send_email:
+        consequential: true
+        recipient_args:
+          - {path: $.to, extract: value}
+
+  - id: web
+    transport:
+      kind: http
+      url: http://127.0.0.1:8931/mcp
+      headers: {Authorization: secret://fetch_bearer}
+    # Accept this server's own labels as authoritative once it is pinned.
+    # Without trust_labels, upstream labels can only make ours stricter.
+    trust_labels: false
+    tools:
+      fetch: {consequential: false, labeler: fetch}
+
+http:
+  host: 127.0.0.1
+  port: 8788

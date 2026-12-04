@@ -92,6 +92,15 @@ class Decision:
 class PolicyEngine(Protocol):
     def decide(self, request: PolicyRequest) -> Decision: ...
 
+    def decide_approved(self, request: PolicyRequest) -> Decision:
+        """Decide a call whose exact approval was just consumed.
+
+        The approval stands in for P-T and P-F only. Operator rules still run
+        (with ``approved`` true), so a forbid without ``@approval`` still
+        denies. Never cached.
+        """
+        ...
+
 
 # ---- approvals ----------------------------------------------------------------
 

@@ -1,5 +1,20 @@
+from dataclasses import dataclass, field
+from pathlib import Path
+
 import pytest
+from mcp_relay.types import ToolCall
+from provgate.audit.record import GENESIS, AuditKind, seal
 from provgate.cli import main
+from provgate.cli.services import (
+    AuditVerifyResult,
+    ServicesUnavailableError,
+    default_factory,
+)
+from provgate.clock import ManualClock
+from provgate.errors import ErrorCode, ProvgateError
+from provgate.gateway.fakes import FakeBroker, MemoryStore
+from provgate.gateway.tokens import TokenScope, TokenStore
+from provgate.ports import ApprovalRequest, Decision, PinStatus, ToolChange
 
 
 def test_doctor_prints_table(capsys: pytest.CaptureFixture[str]) -> None:
@@ -12,3 +27,298 @@ def test_doctor_prints_table(capsys: pytest.CaptureFixture[str]) -> None:
 def test_requires_command() -> None:
     with pytest.raises(SystemExit):
         main([])
+
+
+SECRET = "sv-271828182845"
+
+
+class Pins:
+    def __init__(self) -> None:
+        self.approved: list[str] = []
+
+    def statuses(self) -> list[PinStatus]:
+        return [
+            PinStatus("fs", "match", False, ()),
+            PinStatus("mail", "changed", True, (ToolChange("send", "changed", ("description",)),)),
+        ]
+
+    def approve(self, server_id: str) -> None:
+        if server_id == "nope":
+            raise KeyError(server_id)
+        self.approved.append(server_id)
+
+    def diff(self, server_id: str) -> PinStatus:
+        return self.statuses()[1]
+
+    def approved_tool_names(self, server_id: str) -> list[str]:
+        return ["read"]
+
+
+class Clients:
+    def __init__(self) -> None:
+        self.tokens = TokenStore(MemoryStore(), b"k" * 32, ManualClock())
+
+    def add(self, client_id: str, scope: TokenScope) -> str:
+        return self.tokens.add(client_id, scope)
+
+    def remove(self, client_id: str) -> bool:
+        return self.tokens.remove(client_id)
+
+
+class Audit:
+    def __init__(self, ok: bool = True) -> None:
+        self.ok = ok
+
+    def verify(self) -> AuditVerifyResult:
+        return AuditVerifyResult(3, None if self.ok else 1)
+
+    def tail(self, count: int) -> list:  # type: ignore[type-arg]
+        return [seal(0, 1, AuditKind.DECISION, {"allowed": True}, GENESIS)][:count]
+
+
+class Contexts:
+    def reset(self, context_id: str) -> bool:
+        return context_id == "client:a"
+
+
+@dataclass
+class FakeServices:
+    pins: Pins = field(default_factory=Pins)
+    clients: Clients = field(default_factory=Clients)
+    approvals: FakeBroker = field(default_factory=lambda: FakeBroker(ManualClock()))
+    audit: Audit = field(default_factory=Audit)
+    contexts: Contexts = field(default_factory=Contexts)
+    served: list[str] = field(default_factory=list)
+
+    def serve_stdio(self) -> int:
+        self.served.append("stdio")
+        return 0
+
+    def serve_http(self, host: str, port: int) -> int:
+        self.served.append(f"{host}:{port}")
+        return 0
+
+
+def _run(services: FakeServices, *argv: str) -> int:
+    return main(["--config", "gw.yaml", *argv], services=lambda _path: services)  # type: ignore[arg-type,return-value]
+
+
+def test_commands_need_a_config(capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(["pin", "list"], services=lambda _p: FakeServices()) == 2  # type: ignore[arg-type,return-value]
+    assert "no config" in capsys.readouterr().err
+
+
+def test_serve_stdio_and_http(capsys: pytest.CaptureFixture[str]) -> None:
+    services = FakeServices()
+    assert _run(services, "serve") == 0
+    assert _run(services, "serve", "--http", "127.0.0.1:8787") == 0
+    assert _run(services, "serve", "--http", "[::1]:9000") == 0
+    assert _run(services, "serve", "--http", "localhost:80") == 0
+    assert services.served == ["stdio", "127.0.0.1:8787", "::1:9000", "localhost:80"]
+    assert _run(services, "serve", "--http", "0.0.0.0:8787") == 2
+    assert _run(services, "serve", "--http", "8787") == 2
+    assert "loopback" in capsys.readouterr().err
+
+
+def test_pin_commands(capsys: pytest.CaptureFixture[str]) -> None:
+    services = FakeServices()
+    assert _run(services, "pin", "list") == 0
+    assert _run(services, "pin", "approve", "fs") == 0
+    assert _run(services, "pin", "diff", "mail") == 0
+    out = capsys.readouterr().out
+    assert "mail" in out
+    assert "identity changed" in out
+    assert "changed  send: description" in out
+    assert services.pins.approved == ["fs"]
+    assert _run(services, "pin", "approve", "nope") == 1
+
+
+def test_client_add_prints_token_once(capsys: pytest.CaptureFixture[str]) -> None:
+    services = FakeServices()
+    assert _run(services, "client", "add", "agent") == 0
+    assert _run(services, "client", "add", "ops", "--operator") == 0
+    out = capsys.readouterr().out
+    tokens = [line.split()[1] for line in out.splitlines() if line.startswith("token:")]
+    assert len(tokens) == 2
+    assert "(operator scope)" in out
+    store = services.clients.tokens
+    assert store.verify(tokens[0]) is not None
+    for record in store._store.data.values():  # type: ignore[attr-defined]
+        assert tokens[0].encode() not in record
+    assert _run(services, "client", "remove", "agent") == 0
+    assert _run(services, "client", "remove", "agent") == 1
+    assert _run(services, "client", "add", "Bad Name") == 1
+    later = capsys.readouterr()
+    assert tokens[0] not in later.out + later.err
+
+
+def test_context_reset(capsys: pytest.CaptureFixture[str]) -> None:
+    services = FakeServices()
+    assert _run(services, "context", "reset", "client:a") == 0
+    assert _run(services, "context", "reset", "client:b") == 0
+    out = capsys.readouterr().out
+    assert "reset client:a" in out
+    assert "nothing to clear" in out
+
+
+def _pending(services: FakeServices) -> ApprovalRequest:
+    call = ToolCall("mail", "send", {"to": "bob", "body": SECRET}, "ctx", "r")
+    decision = Decision(False, "kernel:P-T", ErrorCode.DENIED_TRUSTED_ACTION)
+    return services.approvals.request("h", call, decision)
+
+
+def test_approval_commands(capsys: pytest.CaptureFixture[str]) -> None:
+    services = FakeServices()
+    assert _run(services, "approvals", "list") == 0
+    assert "no pending approvals" in capsys.readouterr().out
+    one, two = _pending(services), _pending(services)
+    assert _run(services, "approvals", "list") == 0
+    assert _run(services, "approvals", "approve", one.approval_id) == 0
+    assert _run(services, "approvals", "deny", two.approval_id) == 0
+    assert _run(services, "approvals", "deny", two.approval_id) == 1
+    assert _run(services, "approvals", "approve", "missing") == 1
+    captured = capsys.readouterr()
+    assert "approved" in captured.out
+    assert "rule=kernel:P-T" in captured.out
+    assert SECRET not in captured.out + captured.err
+
+
+def test_audit_commands(capsys: pytest.CaptureFixture[str]) -> None:
+    assert _run(FakeServices(), "audit", "verify") == 0
+    assert _run(FakeServices(audit=Audit(ok=False)), "audit", "verify") == 1
+    assert _run(FakeServices(), "audit", "tail", "-n", "5") == 0
+    out = capsys.readouterr().out
+    assert "ok: 3 records verify" in out
+    assert "chain breaks at record index 1" in out
+    assert '"kind":"decision"' in out
+
+
+def test_provgate_error_prints_code_only(capsys: pytest.CaptureFixture[str]) -> None:
+    services = FakeServices()
+
+    def boom() -> int:
+        raise ProvgateError(ErrorCode.SANDBOX_UNAVAILABLE, f"detail {SECRET}")
+
+    services.serve_stdio = boom  # type: ignore[method-assign]
+    assert _run(services, "serve") == 1
+    err = capsys.readouterr().err
+    assert err.strip() == "error: PG_SANDBOX_UNAVAILABLE"
+
+
+def test_default_factory_without_wiring(tmp_path: Path) -> None:
+    with pytest.raises(ServicesUnavailableError):
+        default_factory(tmp_path / "gw.yaml")
+
+
+# ---- doctor config checks -----------------------------------------------------
+
+
+def _config(
+    tmp_path: Path, secrets_mode: int = 0o600, state_mode: int = 0o700, **extra: str
+) -> Path:
+    secrets = tmp_path / "secrets"
+    secrets.write_text(f"MAIL_TOKEN={SECRET}\n")
+    secrets.chmod(secrets_mode)
+    state = tmp_path / "state"
+    state.mkdir(exist_ok=True)
+    state.chmod(state_mode)
+    labeler = extra.get("labeler", "fetch")
+    handle = extra.get("handle", "secret://MAIL_TOKEN")
+    path = tmp_path / "gw.yaml"
+    path.write_text(
+        f"""
+state_dir: {state}
+secrets_file: {secrets}
+servers:
+  - id: fs
+    transport: {{kind: stdio, command: fs-server, env: {{TOKEN: "{handle}"}}}}
+    tools:
+      read: {{labeler: {labeler}}}
+      write: {{}}
+  - id: mail
+    transport: {{kind: http, url: "https://m.example/mcp", headers: {{Authorization: "{handle}"}}}}
+"""
+    )
+    return path
+
+
+def _doctor(path: Path, services: FakeServices | None) -> int:
+    def factory(_: Path) -> FakeServices:
+        if services is None:
+            raise ServicesUnavailableError("x")
+        return services
+
+    return main(["--config", str(path), "doctor"], services=factory)  # type: ignore[arg-type]
+
+
+def test_doctor_config_checks_pass(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    assert _doctor(_config(tmp_path), FakeServices()) == 0
+    out = capsys.readouterr().out
+    assert "ok    secrets" in out
+    assert "ok    state_dir" in out
+    assert "pin state changed" in out
+    assert "sink spec for unknown tool 'write'" in out
+    assert SECRET not in out
+
+
+def test_doctor_flags_open_secrets_file(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    assert _doctor(_config(tmp_path, secrets_mode=0o644), None) == 1
+    out = capsys.readouterr().out
+    assert "must be 600" in out
+    assert "pin checks skipped" in out
+    assert SECRET not in out
+
+
+def test_doctor_flags_state_dir_labeler_and_handle(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = _config(tmp_path, state_mode=0o755, labeler="nope", handle="secret://MISSING")
+    assert _doctor(path, None) == 1
+    out = capsys.readouterr().out
+    assert "must be 700" in out
+    assert "unknown labeler 'nope'" in out
+    assert "secret://MISSING does not resolve" in out
+
+
+def test_doctor_missing_state_dir_and_secrets(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = tmp_path / "gw.yaml"
+    path.write_text(f"state_dir: {tmp_path / 'absent'}\n")
+    assert _doctor(path, None) == 0
+    out = capsys.readouterr().out
+    assert "does not exist yet" in out
+    assert "no secrets file configured" in out
+    handles = tmp_path / "h.yaml"
+    handles.write_text(
+        "servers:\n  - id: a\n    transport: {kind: stdio, command: x, env: {K: 'secret://K'}}\n"
+    )
+    assert _doctor(handles, None) == 1
+    assert "secrets_file is not set" in capsys.readouterr().out
+
+
+def test_doctor_bad_config(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    path = tmp_path / "gw.yaml"
+    path.write_text("version: 7\n")
+    assert _doctor(path, None) == 1
+    assert "ValidationError" in capsys.readouterr().out
+    assert _doctor(tmp_path / "absent.yaml", None) == 1
+
+
+def test_doctor_state_dir_not_a_directory(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    file = tmp_path / "f"
+    file.write_text("")
+    path = tmp_path / "gw.yaml"
+    path.write_text(f"state_dir: {file}\n")
+    assert _doctor(path, FakeServices()) == 1
+    assert "is not a directory" in capsys.readouterr().out
+
+
+def test_config_from_environment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("PROVGATE_CONFIG", str(_config(tmp_path)))
+    assert main(["doctor"], services=lambda _p: FakeServices()) == 0  # type: ignore[arg-type,return-value]
+    assert "Config checks for" in capsys.readouterr().out

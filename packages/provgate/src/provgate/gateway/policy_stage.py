@@ -1,0 +1,150 @@
+"""The policy and approval stage of the interceptor chain.
+
+Responsibility: for each call, build a ``PolicyRequest`` (argument labels and
+control label from the mode strategy, recipients from the compiled table),
+ask the ``PolicyEngine``, record the decision, and either forward the call
+or answer with a fixed denial. An approvable denial asks the
+``ApprovalBroker`` for an approval and names it in
+``_meta[wire.APPROVAL_REQUEST]``. A call that carries
+``_meta[wire.APPROVAL_ID]`` is forwarded without a policy check only when
+``ApprovalBroker.consume`` accepts that id for this exact call hash and
+context; otherwise it is decided as usual. Gateway keys are removed from the
+request ``_meta`` before it goes upstream, and the decision and context ids
+are added to the result. It must never approve anything itself.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from dataclasses import replace
+
+from mcp_relay.interceptor import CallNext
+from mcp_relay.types import JsonObject, ToolCall, ToolDef, ToolResult
+
+from provgate import wire
+from provgate.errors import ErrorCode, ProvgateError
+from provgate.gateway.denials import APPROVABLE, denial
+from provgate.gateway.modes import CallLabels, ControlLabels
+from provgate.gateway.recipients import RecipientTable
+from provgate.gateway.recorder import DecisionRecord, Recorder
+from provgate.gateway.seams import CallHasher, IdSource
+from provgate.labelers.registry import LabelerRegistry
+from provgate.ports import ApprovalBroker, Decision, PolicyEngine, PolicyRequest
+
+APPROVED_RULE = "approval"
+_GATEWAY_KEYS = (wire.FIDES_LABELS, wire.PROVGATE_CONFIDENTIALITY)
+
+
+def upstream_meta(meta: JsonObject) -> JsonObject:
+    """The request ``_meta`` without the gateway's own keys."""
+    return {k: v for k, v in meta.items() if k not in _GATEWAY_KEYS and not k.startswith(wire.NS)}
+
+
+class PolicyStage:
+    __slots__ = (
+        "_approvals",
+        "_control",
+        "_hasher",
+        "_ids",
+        "_policy",
+        "_principal",
+        "_recipients",
+        "_recorder",
+        "_registry",
+    )
+
+    def __init__(
+        self,
+        *,
+        registry: LabelerRegistry,
+        recipients: RecipientTable,
+        control: ControlLabels,
+        policy: PolicyEngine,
+        approvals: ApprovalBroker,
+        hasher: CallHasher,
+        recorder: Recorder,
+        ids: IdSource,
+        principal: str,
+    ) -> None:
+        self._registry = registry
+        self._recipients = recipients
+        self._control = control
+        self._policy = policy
+        self._approvals = approvals
+        self._hasher = hasher
+        self._recorder = recorder
+        self._ids = ids
+        self._principal = principal
+
+    def on_list_tools(self, server_id: str, tools: Sequence[ToolDef]) -> list[ToolDef]:
+        return list(tools)
+
+    async def on_call(self, call: ToolCall, call_next: CallNext) -> ToolResult:
+        labels = self._control.labels_for(call)
+        call_hash = self._hasher(call, labels.args)
+        decision_id = self._ids.new_id()
+        approval_id = call.meta.get(wire.APPROVAL_ID)
+        request = self._request(call, labels)
+        if isinstance(approval_id, str) and self._approvals.consume(
+            approval_id, call_hash, call.context_id
+        ):
+            self._recorder.approval_resolved(approval_id, "used", call_hash)
+            decision = self._policy.decide_approved(request)
+        else:
+            decision = self._policy.decide(request)
+        self._record(call, labels, decision, decision_id, call_hash)
+        if decision.allowed:
+            return await self._forward(call, call_next, decision_id)
+        return self._deny(call, decision, decision_id, call_hash)
+
+    def _request(self, call: ToolCall, labels: CallLabels) -> PolicyRequest:
+        return PolicyRequest(
+            server_id=call.server_id,
+            tool=call.tool,
+            spec=self._registry.lookup(call.server_id, call.tool).spec,
+            arg_labels=labels.args,
+            control_label=labels.control,
+            recipients=self._recipients.recipients(call),
+            principal=self._principal,
+        )
+
+    def _record(
+        self,
+        call: ToolCall,
+        labels: CallLabels,
+        decision: Decision,
+        decision_id: str,
+        call_hash: str,
+    ) -> None:
+        self._recorder.decision(
+            DecisionRecord(
+                decision_id=decision_id,
+                context_id=call.context_id,
+                server=call.server_id,
+                tool=call.tool,
+                decision=decision,
+                control_label=labels.control,
+                arg_labels=labels.args,
+                call_hash=call_hash,
+            )
+        )
+
+    async def _forward(self, call: ToolCall, call_next: CallNext, decision_id: str) -> ToolResult:
+        result = await call_next(replace(call, meta=upstream_meta(call.meta)))
+        return result.with_meta({wire.DECISION_ID: decision_id, wire.CONTEXT_ID: call.context_id})
+
+    def _deny(
+        self, call: ToolCall, decision: Decision, decision_id: str, call_hash: str
+    ) -> ToolResult:
+        code = decision.code or ErrorCode.DENIED_POLICY
+        if code not in APPROVABLE:
+            return denial(code, decision_id, call.context_id)
+        try:
+            request = self._approvals.request(call_hash, call, decision)
+        except ProvgateError as exc:
+            return denial(exc.code, decision_id, call.context_id)
+        self._recorder.approval_requested(request)
+        if request.status != "pending":
+            return denial(code, decision_id, call.context_id)
+        result = denial(ErrorCode.APPROVAL_REQUIRED, decision_id, call.context_id)
+        return result.with_meta({wire.APPROVAL_REQUEST: request.approval_id})

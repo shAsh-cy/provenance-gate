@@ -29,7 +29,7 @@ from urllib.parse import urlsplit
 from provgate.canonical import JsonValue, canonical_hash
 from provgate.config import RecipientArg, ToolSpec
 from provgate.errors import ErrorCode
-from provgate.jsonpath import Path, get, parse
+from provgate.jsonpath import Path, parse
 from provgate.labels import Confidentiality, Integrity, Label
 from provgate.ports import ArgLabel, Decision, FlowStep, PolicyRequest
 
@@ -146,10 +146,27 @@ def _extract_one(value: JsonValue, extract: Extract) -> str:
 
 
 def _values_at(arguments: JsonValue, path: Path) -> list[JsonValue]:
-    try:
-        node = get(arguments, path)
-    except (KeyError, IndexError):
-        return []
+    """Values a recipient selector names.
+
+    An absent key or an index past the end means the call names no recipient
+    there. A node of the wrong shape (a string where the selector expects a
+    list or an object) is not ignored: it yields one unparsed recipient, so a
+    caller cannot hide a recipient from P-F by changing an argument's type.
+    """
+    node = arguments
+    for seg in path:
+        if isinstance(seg, int):
+            if not isinstance(node, list):
+                return [None]
+            if seg >= len(node) or seg < -len(node):
+                return []
+            node = node[seg]
+        else:
+            if not isinstance(node, dict):
+                return [None]
+            if seg not in node:
+                return []
+            node = node[seg]
     return list(node) if isinstance(node, list) else [node]
 
 

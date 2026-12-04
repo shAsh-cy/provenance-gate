@@ -1,0 +1,19 @@
+# Parameters of the standard labelers (provgate.labelers.registry.LabelerSettings).
+# The gateway config schema has no section for these yet; the wiring loads this
+# file next to the gateway config. Every default trusts nothing.
+
+# Files under these roots are trusted_tool; everything else is untrusted.
+# Keep trees that an attacker can write to (downloads, mail attachments) out.
+filesystem_trusted_roots:
+  - /srv/demo/notes
+filesystem_path_args: [path, paths, source, destination]
+
+# Object ids are content-derived; messages, names and dates are author text.
+git_metadata_fields: [sha, hash, oid, parents, tree]
+git_metadata_tools: []
+
+# Readers of a message: this owner plus its to, cc and bcc recipients.
+email_owner: alice@example.com
+# A from address in this list is trusted_tool; subjects and bodies never are.
+email_sender_allow_list:
+  - alerts@bank.example

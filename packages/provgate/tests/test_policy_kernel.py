@@ -98,6 +98,20 @@ def test_missing_recipient_argument_names_nobody() -> None:
     assert extract_recipients(sink, {}) == ()
 
 
+@pytest.mark.parametrize(
+    ("path", "arguments"),
+    [
+        ("$.cc[0]", {"cc": "eve@evil.example"}),
+        ("$.cc[0]", {"cc": {"0": "eve@evil.example"}}),
+        ("$.msg.to", {"msg": "eve"}),
+        ("$.msg.to", {"msg": ["eve"]}),
+    ],
+)
+def test_wrong_shape_cannot_hide_a_recipient(path: str, arguments: dict[str, object]) -> None:
+    sink = compile_sink(ToolSpec(recipient_args=(RecipientArg(path=path),)))
+    assert extract_recipients(sink, arguments) == (UNPARSED_RECIPIENT,)  # type: ignore[arg-type]
+
+
 def test_sink_table_is_bounded_and_reuses() -> None:
     table = SinkTable(capacity=2)
     table.preload([SEND, FETCH])
