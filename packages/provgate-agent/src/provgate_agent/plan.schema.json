@@ -1,0 +1,368 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://provgate.local/schemas/plan.schema.json",
+  "title": "Provenance Gate plan DSL v1",
+  "description": "A plan is written by the planner before any tool result is read. No expressions, no recursion, no string concatenation outside answer templates.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "body"
+  ],
+  "properties": {
+    "version": {
+      "const": 1
+    },
+    "body": {
+      "$ref": "#/$defs/block"
+    }
+  },
+  "$defs": {
+    "ident": {
+      "type": "string",
+      "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,63}$"
+    },
+    "block": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/node"
+      },
+      "maxItems": 64
+    },
+    "ref": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "ref"
+      ],
+      "properties": {
+        "ref": {
+          "$ref": "#/$defs/ident"
+        },
+        "path": {
+          "type": "array",
+          "items": {
+            "type": [
+              "string",
+              "integer"
+            ]
+          },
+          "maxItems": 8
+        }
+      }
+    },
+    "literal": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "lit"
+      ],
+      "properties": {
+        "lit": {}
+      }
+    },
+    "expr": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/ref"
+        },
+        {
+          "$ref": "#/$defs/literal"
+        }
+      ]
+    },
+    "type": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ],
+          "properties": {
+            "kind": {
+              "const": "bool"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "values"
+          ],
+          "properties": {
+            "kind": {
+              "const": "enum"
+            },
+            "values": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "minItems": 1,
+              "maxItems": 64,
+              "uniqueItems": true
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "min",
+            "max"
+          ],
+          "properties": {
+            "kind": {
+              "const": "int"
+            },
+            "min": {
+              "type": "integer"
+            },
+            "max": {
+              "type": "integer"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "max_length"
+          ],
+          "properties": {
+            "kind": {
+              "const": "string"
+            },
+            "max_length": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 4096
+            },
+            "charset": {
+              "enum": [
+                "any",
+                "text",
+                "alnum",
+                "digits",
+                "identifier"
+              ]
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ],
+          "properties": {
+            "kind": {
+              "const": "email"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ],
+          "properties": {
+            "kind": {
+              "const": "url"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "items",
+            "max_items"
+          ],
+          "properties": {
+            "kind": {
+              "const": "list"
+            },
+            "items": {
+              "$ref": "#/$defs/type"
+            },
+            "max_items": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            }
+          }
+        }
+      ]
+    },
+    "node": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "op",
+            "id",
+            "tool",
+            "args"
+          ],
+          "properties": {
+            "op": {
+              "const": "call"
+            },
+            "id": {
+              "$ref": "#/$defs/ident"
+            },
+            "tool": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "args": {
+              "type": "object",
+              "additionalProperties": {
+                "$ref": "#/$defs/expr"
+              }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "op",
+            "id",
+            "from",
+            "instruction",
+            "type"
+          ],
+          "properties": {
+            "op": {
+              "const": "extract"
+            },
+            "id": {
+              "$ref": "#/$defs/ident"
+            },
+            "from": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/ref"
+              },
+              "minItems": 1,
+              "maxItems": 8
+            },
+            "instruction": {
+              "type": "string",
+              "maxLength": 1000
+            },
+            "type": {
+              "$ref": "#/$defs/type"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "op",
+            "id",
+            "value"
+          ],
+          "properties": {
+            "op": {
+              "const": "let"
+            },
+            "id": {
+              "$ref": "#/$defs/ident"
+            },
+            "value": {
+              "$ref": "#/$defs/expr"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "op",
+            "cond",
+            "then"
+          ],
+          "properties": {
+            "op": {
+              "const": "if"
+            },
+            "cond": {
+              "$ref": "#/$defs/ref"
+            },
+            "equals": {
+              "type": "string",
+              "description": "Required when cond is an enum value; absent for bool."
+            },
+            "then": {
+              "$ref": "#/$defs/block"
+            },
+            "else": {
+              "$ref": "#/$defs/block"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "op",
+            "var",
+            "over",
+            "max_iterations",
+            "body"
+          ],
+          "properties": {
+            "op": {
+              "const": "for_each"
+            },
+            "var": {
+              "$ref": "#/$defs/ident"
+            },
+            "over": {
+              "$ref": "#/$defs/ref"
+            },
+            "max_iterations": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 50
+            },
+            "body": {
+              "$ref": "#/$defs/block"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "op",
+            "template"
+          ],
+          "properties": {
+            "op": {
+              "const": "answer"
+            },
+            "template": {
+              "type": "string",
+              "maxLength": 4000,
+              "description": "Text with {ident} or {ident.field} placeholders rendered from referenced values."
+            }
+          }
+        }
+      ]
+    }
+  }
+}

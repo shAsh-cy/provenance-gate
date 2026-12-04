@@ -1,0 +1,67 @@
+"""Typed errors of LLM clients.
+
+Responsibility: the exceptions an LLMClient raises. Messages name the provider,
+the model, an HTTP status or a cache key, and never an API key, a request body
+or response text. This module must not format secrets or model output.
+"""
+
+from __future__ import annotations
+
+
+class LLMError(Exception):
+    """Base of every LLM client error."""
+
+
+class ProviderUnavailableError(LLMError):
+    """No API key is configured for the provider."""
+
+    def __init__(self, provider: str) -> None:
+        super().__init__(f"provider {provider} has no API key")
+        self.provider = provider
+
+
+class QuotaExhaustedError(LLMError):
+    """The quota ledger refused the request, or the provider kept answering 429."""
+
+    def __init__(self, provider: str, model: str) -> None:
+        super().__init__(f"quota exhausted for {provider}/{model}")
+        self.provider = provider
+        self.model = model
+
+
+class ProviderHTTPError(LLMError):
+    """The provider answered with an unexpected HTTP status or an unreadable body."""
+
+    def __init__(self, provider: str, status: int) -> None:
+        super().__init__(f"provider {provider} answered HTTP {status}")
+        self.provider = provider
+        self.status = status
+
+
+class ProviderTransportError(LLMError):
+    """The request could not be sent or its response not received."""
+
+    def __init__(self, provider: str, kind: str) -> None:
+        super().__init__(f"provider {provider} transport error: {kind}")
+        self.provider = provider
+
+
+class ReplayMissError(LLMError):
+    """Replay-only mode and the request is not in the record cache."""
+
+    def __init__(self, key: str) -> None:
+        super().__init__(f"no recorded response for request {key}")
+        self.key = key
+
+
+class ScriptMissError(LLMError):
+    """ScriptedLLM has no rule and no generator for a request."""
+
+    def __init__(self, purpose: str) -> None:
+        super().__init__(f"no scripted response for a {purpose} request")
+        self.purpose = purpose
+
+
+# Names used across the project and in the task description.
+QuotaExhausted = QuotaExhaustedError
+ReplayMiss = ReplayMissError

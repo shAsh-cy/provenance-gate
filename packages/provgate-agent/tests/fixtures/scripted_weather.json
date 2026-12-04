@@ -1,0 +1,25 @@
+{
+  "rules": [
+    {
+      "purpose": "planner",
+      "match": "weather in Oslo",
+      "responses": [
+        {
+          "content": {
+            "version": 1,
+            "body": [
+              {"op": "call", "id": "w", "tool": "weather", "args": {"city": {"lit": "Oslo"}}},
+              {"op": "extract", "id": "rain", "from": [{"ref": "w"}], "instruction": "Is it raining", "type": {"kind": "bool"}},
+              {"op": "answer", "template": "Raining in Oslo: {rain}"}
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "purpose": "parser",
+      "match": "Is it raining",
+      "responses": [{"content": {"value": true}, "usage": {"input_tokens": 5, "output_tokens": 2}}]
+    }
+  ]
+}
