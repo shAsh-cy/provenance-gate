@@ -1,0 +1,311 @@
+"""Audit log: random writes, rotations, prunes and crashes keep the chain verifiable (I8).
+
+Every check also re-verifies the raw lines with the independent statement of
+the hash rule in provgate.invariants, so the writer and the record module
+cannot agree on a wrong hash.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import signal
+import stat
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import pytest
+from hypothesis import given
+from hypothesis import strategies as st
+from provgate.audit.record import GENESIS, AuditKind
+from provgate.audit.writer import (
+    AuditBodyError,
+    AuditClosedError,
+    AuditCorruptError,
+    AuditLog,
+    list_segments,
+    read_records,
+    read_tail,
+    verify_dir,
+)
+from provgate.clock import ManualClock
+from provgate.config import AuditConfig
+from provgate.invariants import i8_audit_chain_verifies
+
+FAST = 1_000_000
+
+
+def raw_records(directory: Path) -> list[dict]:
+    out = []
+    for path in list_segments(directory):
+        for line in path.read_bytes().split(b"\n")[:-1]:
+            out.append(json.loads(line))
+    return out
+
+
+def assert_verifies(directory: Path) -> None:
+    result = verify_dir(directory)
+    assert result.ok, result
+    assert i8_audit_chain_verifies(raw_records(directory))
+    assert result.records_checked == len(raw_records(directory))
+
+
+def config(segment_bytes: int = 600, keep: int = 3, days: int = 90) -> AuditConfig:
+    return AuditConfig(
+        segment_bytes=segment_bytes, keep_segments=keep, keep_days=days, fsync_interval_ms=FAST
+    )
+
+
+bodies = st.fixed_dictionaries(
+    {"n": st.integers(-5, 5)},
+    optional={"s": st.text(max_size=12), "l": st.lists(st.booleans() | st.none(), max_size=3)},
+)
+operations = st.lists(
+    st.one_of(
+        st.tuples(st.just("write"), st.lists(bodies, min_size=1, max_size=6)),
+        st.tuples(st.just("rotate")),
+        st.tuples(st.just("crash"), st.floats(0.0, 1.0)),
+        st.tuples(st.just("advance_days"), st.integers(1, 40)),
+    ),
+    max_size=25,
+)
+
+
+def crash(log: AuditLog, directory: Path, fraction: float) -> None:
+    log.kill()
+    segments = list_segments(directory)
+    if not segments:
+        return
+    last = segments[-1]
+    size = last.stat().st_size
+    with last.open("r+b") as handle:
+        handle.truncate(int(size * fraction))
+
+
+@given(st.integers(200, 1500), st.integers(2, 4), operations)
+def test_random_interleavings_with_crashes_verify(
+    tmp_path_factory, segment_bytes, keep, ops
+) -> None:
+    directory = tmp_path_factory.mktemp("audit")
+    clock = ManualClock()
+    cfg = config(segment_bytes, keep, days=30)
+    log = AuditLog(directory, cfg, clock)
+    for op in ops:
+        if op[0] == "write":
+            for body in op[1]:
+                log.append("decision", body)
+            log.flush()
+        elif op[0] == "rotate":
+            log.rotate()
+        elif op[0] == "advance_days":
+            clock.advance(op[1] * 86_400)
+        else:
+            crash(log, directory, op[1])
+            assert_verifies(directory)
+            log = AuditLog(directory, cfg, clock)
+        assert_verifies(directory)
+        assert len(list_segments(directory)) <= max(2, keep) + 1
+    log.close()
+    assert_verifies(directory)
+
+
+def test_rotation_prunes_with_checkpoint(tmp_path: Path) -> None:
+    log = AuditLog(tmp_path, config(segment_bytes=300, keep=2), ManualClock())
+    hashes = [log.append("decision", {"i": i, "pad": "x" * 80}) for i in range(30)]
+    log.close()
+    segments = list_segments(tmp_path)
+    assert len(segments) <= 3
+    records = read_records(tmp_path)
+    assert records[-1].hash == hashes[-1] or records[-1].kind == AuditKind.CHECKPOINT
+    checkpoints = [r for r in records if r.kind == AuditKind.CHECKPOINT]
+    assert checkpoints
+    assert records[0].prev_hash != GENESIS
+    assert records[0].prev_hash in {c.body["head_hash"] for c in checkpoints}
+    assert_verifies(tmp_path)
+
+
+def test_keep_days_prunes_old_segments(tmp_path: Path) -> None:
+    clock = ManualClock()
+    log = AuditLog(tmp_path, config(segment_bytes=10_000, keep=50, days=1), clock)
+    log.append("decision", {"old": True})
+    log.rotate()
+    log.append("decision", {"old": True})
+    log.rotate()
+    clock.advance(2 * 86_400)
+    log.append("decision", {"old": False})
+    log.rotate()
+    log.close()
+    kinds = [(r.kind, r.body.get("old")) for r in read_records(tmp_path)]
+    assert (AuditKind.DECISION, True) not in kinds
+    assert_verifies(tmp_path)
+
+
+def test_hash_rule_restated(tmp_path: Path) -> None:
+    log = AuditLog(tmp_path, config(), ManualClock())
+    log.append("config_load", {"mode": "A", "servers": ["mail"]})
+    log.append("pin", {"server": "mail", "event": "approved"})
+    log.close()
+    records = raw_records(tmp_path)
+    assert records[0]["prev_hash"] == GENESIS
+    assert i8_audit_chain_verifies(records)
+    records[1]["prev_hash"] = "f" * 64
+    assert not i8_audit_chain_verifies(records)
+
+
+def test_tamper_is_located(tmp_path: Path) -> None:
+    log = AuditLog(tmp_path, config(segment_bytes=10_000), ManualClock())
+    for i in range(5):
+        log.append("decision", {"i": i})
+    log.close()
+    segment = list_segments(tmp_path)[0]
+    lines = segment.read_text().splitlines()
+    lines[2] = lines[2].replace('"i":2', '"i":7')
+    segment.write_text("\n".join(lines) + "\n")
+    result = verify_dir(tmp_path)
+    assert (result.ok, result.bad_file, result.bad_line, result.bad_index) == (
+        False,
+        segment.name,
+        3,
+        2,
+    )
+    assert result.reason == "hash chain broken"
+
+
+def test_pruned_prefix_without_checkpoint_is_unanchored(tmp_path: Path) -> None:
+    log = AuditLog(tmp_path, config(segment_bytes=10_000, keep=50), ManualClock())
+    log.append("decision", {"i": 0})
+    log.rotate()
+    log.append("decision", {"i": 1})
+    log.close()
+    list_segments(tmp_path)[0].unlink()
+    result = verify_dir(tmp_path)
+    assert not result.ok
+    assert result.reason == "earliest record is not anchored"
+
+
+def test_incomplete_line_in_closed_segment_is_bad(tmp_path: Path) -> None:
+    log = AuditLog(tmp_path, config(segment_bytes=10_000), ManualClock())
+    log.append("decision", {"i": 0})
+    log.rotate()
+    log.append("decision", {"i": 1})
+    log.close()
+    closed = list_segments(tmp_path)[0]
+    closed.write_bytes(closed.read_bytes()[:-3])
+    assert verify_dir(tmp_path).reason == "incomplete line in a closed segment"
+
+
+def test_garbage_line_is_bad_and_blocks_recovery(tmp_path: Path) -> None:
+    log = AuditLog(tmp_path, config(), ManualClock())
+    log.append("decision", {"i": 0})
+    log.close()
+    with list_segments(tmp_path)[0].open("ab") as handle:
+        handle.write(b"[1]\n")
+    assert verify_dir(tmp_path).reason == "not a record"
+    with pytest.raises(AuditCorruptError):
+        AuditLog(tmp_path, config(), ManualClock())
+    with pytest.raises(AuditCorruptError):
+        read_records(tmp_path)
+
+
+def test_torn_tail_is_ignored_then_repaired(tmp_path: Path) -> None:
+    log = AuditLog(tmp_path, config(), ManualClock())
+    log.append("decision", {"i": 0})
+    log.close()
+    with list_segments(tmp_path)[0].open("ab") as handle:
+        handle.write(b'{"seq":1,"ts')
+    result = verify_dir(tmp_path)
+    assert result.ok
+    assert result.torn_tail
+    log = AuditLog(tmp_path, config(), ManualClock())
+    log.append("decision", {"i": 1})
+    log.close()
+    assert not verify_dir(tmp_path).torn_tail
+    assert [r.seq for r in read_records(tmp_path)] == [0, 1]
+
+
+@pytest.mark.parametrize("body", [{"x": 1.5}, {"x": [1, {"y": 2.0}]}, {"x": object()}])
+def test_floats_and_foreign_values_are_rejected(tmp_path: Path, body) -> None:
+    log = AuditLog(tmp_path, config(), ManualClock())
+    with pytest.raises(AuditBodyError):
+        log.append("decision", body)
+    with pytest.raises(AuditBodyError):
+        log.append("decision", {1: "x"})  # type: ignore[dict-item]
+    with pytest.raises(AuditBodyError):
+        log.append("nonsense", {})
+    log.close()
+    with pytest.raises(AuditClosedError):
+        log.append("decision", {})
+
+
+def test_tail_and_modes(tmp_path: Path) -> None:
+    directory = tmp_path / "audit"
+    log = AuditLog(directory, config(segment_bytes=200, keep=50), ManualClock())
+    for i in range(12):
+        log.append("decision", {"i": i})
+    assert [r.body["i"] for r in log.tail(3)] == [9, 10, 11]
+    assert len(log.tail(100)) == 12
+    assert log.tail(0) == []
+    assert log.head == log.tail(1)[0].hash
+    log.close()
+    assert read_tail(directory, 2)[-1].body == {"i": 11}
+    assert stat.S_IMODE(directory.stat().st_mode) == 0o700
+    assert all(stat.S_IMODE(p.stat().st_mode) == 0o600 for p in list_segments(directory))
+
+
+def test_background_writer_flushes_without_close(tmp_path: Path) -> None:
+    cfg = AuditConfig(segment_bytes=10_000, fsync_interval_ms=5)
+    log = AuditLog(tmp_path, cfg, ManualClock())
+    for i in range(50):
+        log.append("decision", {"i": i})
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline and len(read_records(tmp_path)) < 50:
+        time.sleep(0.01)
+    assert len(read_records(tmp_path)) == 50
+    log.close()
+    assert_verifies(tmp_path)
+
+
+def test_verify_empty_and_missing_directory(tmp_path: Path) -> None:
+    assert verify_dir(tmp_path / "none").ok
+    assert verify_dir(tmp_path).records_checked == 0
+
+
+_WRITER = """
+import sys, time
+from pathlib import Path
+from provgate.audit.writer import AuditLog
+from provgate.clock import SystemClock
+from provgate.config import AuditConfig
+log = AuditLog(Path(sys.argv[1]), AuditConfig(segment_bytes=4096, keep_segments=3,
+               fsync_interval_ms=5), SystemClock())
+i = 0
+while True:
+    log.append("decision", {"i": i, "pad": "p" * (i % 97)})
+    i += 1
+    if i % 64 == 0:
+        time.sleep(0.001)
+"""
+
+
+@pytest.mark.slow
+def test_sigkill_crash_mid_batch_leaves_a_valid_prefix(tmp_path: Path) -> None:
+    proc = subprocess.Popen([sys.executable, "-c", _WRITER, str(tmp_path)], env=dict(os.environ))
+    try:
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline and len(list_segments(tmp_path)) < 4:
+            time.sleep(0.02)
+        time.sleep(0.05)
+    finally:
+        proc.send_signal(signal.SIGKILL)
+        proc.wait()
+    assert len(list_segments(tmp_path)) >= 3, "the writer never rotated"
+    result = verify_dir(tmp_path)
+    assert result.ok, result
+    assert result.records_checked > 0
+    assert i8_audit_chain_verifies(raw_records(tmp_path))
+    log = AuditLog(tmp_path, config(segment_bytes=4096, keep=3), ManualClock())
+    log.append("context_reset", {"context": "c1"})
+    log.close()
+    assert_verifies(tmp_path)
