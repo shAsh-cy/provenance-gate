@@ -171,7 +171,8 @@ def key_reader(provider: Provider, env: Mapping[str, str]) -> Callable[[], str |
     return read
 
 
-def _cache_dir(root: Path, model: ModelRef) -> Path:
+def cache_dir(root: Path, model: ModelRef) -> Path:
+    """The record cache directory of one model under ``root``."""
     return root / model.provider / model.model.replace("/", "_").replace(":", "_")
 
 
@@ -191,13 +192,13 @@ def live_llm_for(
         api_key=key_reader(provider, env),
     )
     client = OpenAICompatClient(config, gate, httpx.AsyncClient(), anyio.sleep)
-    cached = RecordReplayLLM(client, _cache_dir(cache_root, model))
+    cached = RecordReplayLLM(client, cache_dir(cache_root, model))
     return lambda case: cached
 
 
 def replay_llm_for(model: ModelRef, recordings: Path) -> LLMFor:
     """Recordings only: a request that was never recorded raises ``ReplayMiss``."""
-    cached = RecordReplayLLM(None, _cache_dir(recordings, model))
+    cached = RecordReplayLLM(None, cache_dir(recordings, model))
     return lambda case: cached
 
 

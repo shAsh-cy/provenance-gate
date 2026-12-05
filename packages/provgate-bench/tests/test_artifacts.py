@@ -270,7 +270,7 @@ def test_bench_summary_prefers_model_rows() -> None:
 
 
 class Scenarios:
-    def build(self, generated_at: str) -> dict:
+    def build(self, generated_at: str, runs: ResultStore) -> dict:
         return {"schema": "provgate.scenarios/1", "generated_at": generated_at, "scenarios": []}
 
 

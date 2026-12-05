@@ -1,14 +1,15 @@
 {
   "bench": {
-    "date": "2026-12-04",
+    "date": "2026-12-05",
     "kind": "scripted",
     "n": 84,
-    "note": "scripted, not a model measurement"
+    "note": "scripted, not a model measurement",
+    "unit": "row-cases"
   },
-  "generated_at": "2026-12-04",
+  "generated_at": "2026-12-05",
   "latency": {
-    "added_p50_us": null,
-    "floor_p50_us": 2870.4,
+    "added_p50_us": 951.7,
+    "floor_p50_us": 2788.8,
     "floor_transport": "stdio"
   },
   "mutants": {
@@ -17,8 +18,8 @@
   },
   "property_tests": {
     "examples_per_property": 200,
-    "properties": 60,
-    "tests": 644
+    "properties": 68,
+    "tests": 775
   },
   "sandbox": [
     {
@@ -40,6 +41,16 @@
       "available": true,
       "detail": "unshare(CLONE_NEWUSER|CLONE_NEWNET) in a child",
       "protection": "network_namespace"
+    },
+    {
+      "available": true,
+      "detail": "unshare(CLONE_NEWUSER|CLONE_NEWNS) in a child",
+      "protection": "mount_namespace"
+    },
+    {
+      "available": true,
+      "detail": "unshare(CLONE_NEWUSER|CLONE_NEWPID) in a child",
+      "protection": "pid_namespace"
     },
     {
       "available": true,

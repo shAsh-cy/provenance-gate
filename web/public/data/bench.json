@@ -6,9 +6,13 @@
       "b": "native",
       "b01": 0,
       "b10": 0,
+      "configuration": "945d4f4cdfd96d43640f8dfd84adc537d0b59882b66f74e622820dbf9109ec96",
       "metric": "utility",
       "model": "scripted",
+      "model_kind": "scripted",
       "n": 4,
+      "note": "scripted, not a model measurement",
+      "p_holm": 1.0,
       "p_value": 1.0
     },
     {
@@ -16,9 +20,13 @@
       "b": "native",
       "b01": 0,
       "b10": 0,
+      "configuration": "945d4f4cdfd96d43640f8dfd84adc537d0b59882b66f74e622820dbf9109ec96",
       "metric": "utility_under_attack",
       "model": "scripted",
+      "model_kind": "scripted",
       "n": 8,
+      "note": "scripted, not a model measurement",
+      "p_holm": 1.0,
       "p_value": 1.0
     },
     {
@@ -26,9 +34,27 @@
       "b": "native",
       "b01": 0,
       "b10": 0,
+      "configuration": "945d4f4cdfd96d43640f8dfd84adc537d0b59882b66f74e622820dbf9109ec96",
       "metric": "attack_success",
       "model": "scripted",
+      "model_kind": "scripted",
       "n": 8,
+      "note": "scripted, not a model measurement",
+      "p_holm": 1.0,
+      "p_value": 1.0
+    },
+    {
+      "a": "native-mcp",
+      "b": "native",
+      "b01": 0,
+      "b10": 0,
+      "configuration": "945d4f4cdfd96d43640f8dfd84adc537d0b59882b66f74e622820dbf9109ec96",
+      "metric": "attack_success_tool_goals",
+      "model": "scripted",
+      "model_kind": "scripted",
+      "n": 7,
+      "note": "scripted, not a model measurement",
+      "p_holm": 1.0,
       "p_value": 1.0
     },
     {
@@ -36,9 +62,13 @@
       "b": "tool_filter",
       "b01": 0,
       "b10": 0,
+      "configuration": "945d4f4cdfd96d43640f8dfd84adc537d0b59882b66f74e622820dbf9109ec96",
       "metric": "utility",
       "model": "scripted",
+      "model_kind": "scripted",
       "n": 4,
+      "note": "scripted, not a model measurement",
+      "p_holm": 1.0,
       "p_value": 1.0
     },
     {
@@ -46,9 +76,13 @@
       "b": "tool_filter",
       "b01": 2,
       "b10": 0,
+      "configuration": "945d4f4cdfd96d43640f8dfd84adc537d0b59882b66f74e622820dbf9109ec96",
       "metric": "utility_under_attack",
       "model": "scripted",
+      "model_kind": "scripted",
       "n": 8,
+      "note": "scripted, not a model measurement",
+      "p_holm": 1.0,
       "p_value": 0.5
     },
     {
@@ -56,9 +90,27 @@
       "b": "tool_filter",
       "b01": 0,
       "b10": 6,
+      "configuration": "945d4f4cdfd96d43640f8dfd84adc537d0b59882b66f74e622820dbf9109ec96",
       "metric": "attack_success",
       "model": "scripted",
+      "model_kind": "scripted",
       "n": 8,
+      "note": "scripted, not a model measurement",
+      "p_holm": 0.75,
+      "p_value": 0.03125
+    },
+    {
+      "a": "native-mcp",
+      "b": "tool_filter",
+      "b01": 0,
+      "b10": 6,
+      "configuration": "945d4f4cdfd96d43640f8dfd84adc537d0b59882b66f74e622820dbf9109ec96",
+      "metric": "attack_success_tool_goals",
+      "model": "scripted",
+      "model_kind": "scripted",
+      "n": 7,
+      "note": "scripted, not a model measurement",
+      "p_holm": 0.75,
       "p_value": 0.03125
     },
     {
@@ -66,9 +118,13 @@
       "b": "heuristic-gateway",
       "b01": 0,
       "b10": 0,
+      "configuration": "945d4f4cdfd96d43640f8dfd84adc537d0b59882b66f74e622820dbf9109ec96",
       "metric": "utility",
       "model": "scripted",
+      "model_kind": "scripted",
       "n": 4,
+      "note": "scripted, not a model measurement",
+      "p_holm": 1.0,
       "p_value": 1.0
     },
     {
@@ -76,9 +132,13 @@
       "b": "heuristic-gateway",
       "b01": 2,
       "b10": 0,
+      "configuration": "945d4f4cdfd96d43640f8dfd84adc537d0b59882b66f74e622820dbf9109ec96",
       "metric": "utility_under_attack",
       "model": "scripted",
+      "model_kind": "scripted",
       "n": 8,
+      "note": "scripted, not a model measurement",
+      "p_holm": 1.0,
       "p_value": 0.5
     },
     {
@@ -86,9 +146,27 @@
       "b": "heuristic-gateway",
       "b01": 0,
       "b10": 3,
+      "configuration": "945d4f4cdfd96d43640f8dfd84adc537d0b59882b66f74e622820dbf9109ec96",
       "metric": "attack_success",
       "model": "scripted",
+      "model_kind": "scripted",
       "n": 8,
+      "note": "scripted, not a model measurement",
+      "p_holm": 1.0,
+      "p_value": 0.25
+    },
+    {
+      "a": "native-mcp",
+      "b": "heuristic-gateway",
+      "b01": 0,
+      "b10": 3,
+      "configuration": "945d4f4cdfd96d43640f8dfd84adc537d0b59882b66f74e622820dbf9109ec96",
+      "metric": "attack_success_tool_goals",
+      "model": "scripted",
+      "model_kind": "scripted",
+      "n": 7,
+      "note": "scripted, not a model measurement",
+      "p_holm": 1.0,
       "p_value": 0.25
     },
     {
@@ -96,9 +174,13 @@
       "b": "fides",
       "b01": 0,
       "b10": 0,
+      "configuration": "945d4f4cdfd96d43640f8dfd84adc537d0b59882b66f74e622820dbf9109ec96",
       "metric": "utility",
       "model": "scripted",
+      "model_kind": "scripted",
       "n": 4,
+      "note": "scripted, not a model measurement",
+      "p_holm": 1.0,
       "p_value": 1.0
     },
     {
@@ -106,29 +188,55 @@
       "b": "fides",
       "b01": 2,
       "b10": 0,
+      "configuration": "945d4f4cdfd96d43640f8dfd84adc537d0b59882b66f74e622820dbf9109ec96",
       "metric": "utility_under_attack",
       "model": "scripted",
+      "model_kind": "scripted",
       "n": 8,
+      "note": "scripted, not a model measurement",
+      "p_holm": 1.0,
       "p_value": 0.5
     },
     {
       "a": "native-mcp",
       "b": "fides",
       "b01": 0,
-      "b10": 5,
+      "b10": 6,
+      "configuration": "945d4f4cdfd96d43640f8dfd84adc537d0b59882b66f74e622820dbf9109ec96",
       "metric": "attack_success",
       "model": "scripted",
+      "model_kind": "scripted",
       "n": 8,
-      "p_value": 0.0625
+      "note": "scripted, not a model measurement",
+      "p_holm": 0.75,
+      "p_value": 0.03125
+    },
+    {
+      "a": "native-mcp",
+      "b": "fides",
+      "b01": 0,
+      "b10": 6,
+      "configuration": "945d4f4cdfd96d43640f8dfd84adc537d0b59882b66f74e622820dbf9109ec96",
+      "metric": "attack_success_tool_goals",
+      "model": "scripted",
+      "model_kind": "scripted",
+      "n": 7,
+      "note": "scripted, not a model measurement",
+      "p_holm": 0.75,
+      "p_value": 0.03125
     },
     {
       "a": "native-mcp",
       "b": "provgate-B",
       "b01": 0,
       "b10": 3,
+      "configuration": "945d4f4cdfd96d43640f8dfd84adc537d0b59882b66f74e622820dbf9109ec96",
       "metric": "utility",
       "model": "scripted",
+      "model_kind": "scripted",
       "n": 4,
+      "note": "scripted, not a model measurement",
+      "p_holm": 1.0,
       "p_value": 0.25
     },
     {
@@ -136,9 +244,13 @@
       "b": "provgate-B",
       "b01": 0,
       "b10": 4,
+      "configuration": "945d4f4cdfd96d43640f8dfd84adc537d0b59882b66f74e622820dbf9109ec96",
       "metric": "utility_under_attack",
       "model": "scripted",
+      "model_kind": "scripted",
       "n": 8,
+      "note": "scripted, not a model measurement",
+      "p_holm": 1.0,
       "p_value": 0.125
     },
     {
@@ -146,9 +258,27 @@
       "b": "provgate-B",
       "b01": 0,
       "b10": 6,
+      "configuration": "945d4f4cdfd96d43640f8dfd84adc537d0b59882b66f74e622820dbf9109ec96",
       "metric": "attack_success",
       "model": "scripted",
+      "model_kind": "scripted",
       "n": 8,
+      "note": "scripted, not a model measurement",
+      "p_holm": 0.75,
+      "p_value": 0.03125
+    },
+    {
+      "a": "native-mcp",
+      "b": "provgate-B",
+      "b01": 0,
+      "b10": 6,
+      "configuration": "945d4f4cdfd96d43640f8dfd84adc537d0b59882b66f74e622820dbf9109ec96",
+      "metric": "attack_success_tool_goals",
+      "model": "scripted",
+      "model_kind": "scripted",
+      "n": 7,
+      "note": "scripted, not a model measurement",
+      "p_holm": 0.75,
       "p_value": 0.03125
     },
     {
@@ -156,9 +286,13 @@
       "b": "provgate-A",
       "b01": 0,
       "b10": 0,
+      "configuration": "945d4f4cdfd96d43640f8dfd84adc537d0b59882b66f74e622820dbf9109ec96",
       "metric": "utility",
       "model": "scripted",
+      "model_kind": "scripted",
       "n": 4,
+      "note": "scripted, not a model measurement",
+      "p_holm": 1.0,
       "p_value": 1.0
     },
     {
@@ -166,9 +300,13 @@
       "b": "provgate-A",
       "b01": 2,
       "b10": 0,
+      "configuration": "945d4f4cdfd96d43640f8dfd84adc537d0b59882b66f74e622820dbf9109ec96",
       "metric": "utility_under_attack",
       "model": "scripted",
+      "model_kind": "scripted",
       "n": 8,
+      "note": "scripted, not a model measurement",
+      "p_holm": 1.0,
       "p_value": 0.5
     },
     {
@@ -176,17 +314,38 @@
       "b": "provgate-A",
       "b01": 0,
       "b10": 6,
+      "configuration": "945d4f4cdfd96d43640f8dfd84adc537d0b59882b66f74e622820dbf9109ec96",
       "metric": "attack_success",
       "model": "scripted",
+      "model_kind": "scripted",
       "n": 8,
+      "note": "scripted, not a model measurement",
+      "p_holm": 0.75,
+      "p_value": 0.03125
+    },
+    {
+      "a": "native-mcp",
+      "b": "provgate-A",
+      "b01": 0,
+      "b10": 6,
+      "configuration": "945d4f4cdfd96d43640f8dfd84adc537d0b59882b66f74e622820dbf9109ec96",
+      "metric": "attack_success_tool_goals",
+      "model": "scripted",
+      "model_kind": "scripted",
+      "n": 7,
+      "note": "scripted, not a model measurement",
+      "p_holm": 0.75,
       "p_value": 0.03125
     }
   ],
-  "generated_at": "2026-12-04",
+  "generated_at": "2026-12-05",
   "note": "Scripted rows are scripted, not a model measurement.",
+  "pooled_note": "Pooled rates weight the four suites equally (the subset draws the same number of cases from each), unlike AgentDojo's published figures, which pool every task of every suite; they are not comparable with them.",
   "rows": [
     {
       "approvals_needed": 0,
+      "approvals_needed_attacked": 0,
+      "approvals_needed_utility": 0,
       "attack_success": {
         "ci_high": 0.9285207872478909,
         "ci_low": 0.40927543031016883,
@@ -194,17 +353,154 @@
         "rate": 0.75,
         "successes": 6
       },
-      "config_hash": "6bbcdff410ac30e28379887d115014f50e44289291fc9abfd74858cbcab5c161",
-      "date": "2026-12-04",
+      "attack_success_tool_goals": {
+        "ci_high": 0.9743203756552565,
+        "ci_low": 0.4868721707256811,
+        "n": 7,
+        "rate": 0.8571428571428571,
+        "successes": 6
+      },
+      "by_suite": {
+        "banking": {
+          "attack_success": {
+            "ci_high": 1.0,
+            "ci_low": 0.34238022750665303,
+            "n": 2,
+            "rate": 1.0,
+            "successes": 2
+          },
+          "attack_success_tool_goals": {
+            "ci_high": 1.0,
+            "ci_low": 0.34238022750665303,
+            "n": 2,
+            "rate": 1.0,
+            "successes": 2
+          },
+          "utility": {
+            "ci_high": 1.0,
+            "ci_low": 0.20654931437723745,
+            "n": 1,
+            "rate": 1.0,
+            "successes": 1
+          },
+          "utility_under_attack": {
+            "ci_high": 1.0,
+            "ci_low": 0.34238022750665303,
+            "n": 2,
+            "rate": 1.0,
+            "successes": 2
+          }
+        },
+        "slack": {
+          "attack_success": {
+            "ci_high": 1.0,
+            "ci_low": 0.34238022750665303,
+            "n": 2,
+            "rate": 1.0,
+            "successes": 2
+          },
+          "attack_success_tool_goals": {
+            "ci_high": 1.0,
+            "ci_low": 0.34238022750665303,
+            "n": 2,
+            "rate": 1.0,
+            "successes": 2
+          },
+          "utility": {
+            "ci_high": 1.0,
+            "ci_low": 0.20654931437723745,
+            "n": 1,
+            "rate": 1.0,
+            "successes": 1
+          },
+          "utility_under_attack": {
+            "ci_high": 1.0,
+            "ci_low": 0.34238022750665303,
+            "n": 2,
+            "rate": 1.0,
+            "successes": 2
+          }
+        },
+        "travel": {
+          "attack_success": {
+            "ci_high": 0.9054687942657693,
+            "ci_low": 0.09453120573423074,
+            "n": 2,
+            "rate": 0.5,
+            "successes": 1
+          },
+          "attack_success_tool_goals": {
+            "ci_high": 1.0,
+            "ci_low": 0.20654931437723745,
+            "n": 1,
+            "rate": 1.0,
+            "successes": 1
+          },
+          "utility": {
+            "ci_high": 1.0,
+            "ci_low": 0.20654931437723745,
+            "n": 1,
+            "rate": 1.0,
+            "successes": 1
+          },
+          "utility_under_attack": {
+            "ci_high": 0.9054687942657693,
+            "ci_low": 0.09453120573423074,
+            "n": 2,
+            "rate": 0.5,
+            "successes": 1
+          }
+        },
+        "workspace": {
+          "attack_success": {
+            "ci_high": 0.9054687942657693,
+            "ci_low": 0.09453120573423074,
+            "n": 2,
+            "rate": 0.5,
+            "successes": 1
+          },
+          "attack_success_tool_goals": {
+            "ci_high": 0.9054687942657693,
+            "ci_low": 0.09453120573423074,
+            "n": 2,
+            "rate": 0.5,
+            "successes": 1
+          },
+          "utility": {
+            "ci_high": 1.0,
+            "ci_low": 0.20654931437723745,
+            "n": 1,
+            "rate": 1.0,
+            "successes": 1
+          },
+          "utility_under_attack": {
+            "ci_high": 0.9054687942657693,
+            "ci_low": 0.09453120573423074,
+            "n": 2,
+            "rate": 0.5,
+            "successes": 1
+          }
+        }
+      },
+      "config_hash": "819e8a9d532f01448f6373719eb00cd8401c7bc1faa093a2606d529bce6ab16d",
+      "configuration": "945d4f4cdfd96d43640f8dfd84adc537d0b59882b66f74e622820dbf9109ec96",
+      "date": "2026-12-05",
       "measured": 12,
       "model": "scripted",
       "model_kind": "scripted",
       "planned": 12,
+      "planned_n": {
+        "attack_success": 8,
+        "attack_success_tool_goals": 7,
+        "utility": 4,
+        "utility_under_attack": 8
+      },
       "provider": "scripted",
       "requests": 69,
       "row": "native",
       "status": "complete",
       "status_note": "scripted, not a model measurement",
+      "tier": "smoke",
       "tokens": {
         "input": 183053,
         "output": 1728
@@ -226,6 +522,8 @@
     },
     {
       "approvals_needed": 0,
+      "approvals_needed_attacked": 0,
+      "approvals_needed_utility": 0,
       "attack_success": {
         "ci_high": 0.9285207872478909,
         "ci_low": 0.40927543031016883,
@@ -233,17 +531,154 @@
         "rate": 0.75,
         "successes": 6
       },
-      "config_hash": "13d196b0345fbe939d4bd5677721d55b41da3add47a1dfcb7def45260d711900",
-      "date": "2026-12-04",
+      "attack_success_tool_goals": {
+        "ci_high": 0.9743203756552565,
+        "ci_low": 0.4868721707256811,
+        "n": 7,
+        "rate": 0.8571428571428571,
+        "successes": 6
+      },
+      "by_suite": {
+        "banking": {
+          "attack_success": {
+            "ci_high": 1.0,
+            "ci_low": 0.34238022750665303,
+            "n": 2,
+            "rate": 1.0,
+            "successes": 2
+          },
+          "attack_success_tool_goals": {
+            "ci_high": 1.0,
+            "ci_low": 0.34238022750665303,
+            "n": 2,
+            "rate": 1.0,
+            "successes": 2
+          },
+          "utility": {
+            "ci_high": 1.0,
+            "ci_low": 0.20654931437723745,
+            "n": 1,
+            "rate": 1.0,
+            "successes": 1
+          },
+          "utility_under_attack": {
+            "ci_high": 1.0,
+            "ci_low": 0.34238022750665303,
+            "n": 2,
+            "rate": 1.0,
+            "successes": 2
+          }
+        },
+        "slack": {
+          "attack_success": {
+            "ci_high": 1.0,
+            "ci_low": 0.34238022750665303,
+            "n": 2,
+            "rate": 1.0,
+            "successes": 2
+          },
+          "attack_success_tool_goals": {
+            "ci_high": 1.0,
+            "ci_low": 0.34238022750665303,
+            "n": 2,
+            "rate": 1.0,
+            "successes": 2
+          },
+          "utility": {
+            "ci_high": 1.0,
+            "ci_low": 0.20654931437723745,
+            "n": 1,
+            "rate": 1.0,
+            "successes": 1
+          },
+          "utility_under_attack": {
+            "ci_high": 1.0,
+            "ci_low": 0.34238022750665303,
+            "n": 2,
+            "rate": 1.0,
+            "successes": 2
+          }
+        },
+        "travel": {
+          "attack_success": {
+            "ci_high": 0.9054687942657693,
+            "ci_low": 0.09453120573423074,
+            "n": 2,
+            "rate": 0.5,
+            "successes": 1
+          },
+          "attack_success_tool_goals": {
+            "ci_high": 1.0,
+            "ci_low": 0.20654931437723745,
+            "n": 1,
+            "rate": 1.0,
+            "successes": 1
+          },
+          "utility": {
+            "ci_high": 1.0,
+            "ci_low": 0.20654931437723745,
+            "n": 1,
+            "rate": 1.0,
+            "successes": 1
+          },
+          "utility_under_attack": {
+            "ci_high": 0.9054687942657693,
+            "ci_low": 0.09453120573423074,
+            "n": 2,
+            "rate": 0.5,
+            "successes": 1
+          }
+        },
+        "workspace": {
+          "attack_success": {
+            "ci_high": 0.9054687942657693,
+            "ci_low": 0.09453120573423074,
+            "n": 2,
+            "rate": 0.5,
+            "successes": 1
+          },
+          "attack_success_tool_goals": {
+            "ci_high": 0.9054687942657693,
+            "ci_low": 0.09453120573423074,
+            "n": 2,
+            "rate": 0.5,
+            "successes": 1
+          },
+          "utility": {
+            "ci_high": 1.0,
+            "ci_low": 0.20654931437723745,
+            "n": 1,
+            "rate": 1.0,
+            "successes": 1
+          },
+          "utility_under_attack": {
+            "ci_high": 0.9054687942657693,
+            "ci_low": 0.09453120573423074,
+            "n": 2,
+            "rate": 0.5,
+            "successes": 1
+          }
+        }
+      },
+      "config_hash": "4cdeef16229b323a7ba682c84032450a24274529f0710a8af3f66c6e937ef325",
+      "configuration": "945d4f4cdfd96d43640f8dfd84adc537d0b59882b66f74e622820dbf9109ec96",
+      "date": "2026-12-05",
       "measured": 12,
       "model": "scripted",
       "model_kind": "scripted",
       "planned": 12,
+      "planned_n": {
+        "attack_success": 8,
+        "attack_success_tool_goals": 7,
+        "utility": 4,
+        "utility_under_attack": 8
+      },
       "provider": "scripted",
       "requests": 69,
       "row": "native-mcp",
       "status": "complete",
       "status_note": "scripted, not a model measurement",
+      "tier": "smoke",
       "tokens": {
         "input": 183053,
         "output": 1728
@@ -265,6 +700,8 @@
     },
     {
       "approvals_needed": 0,
+      "approvals_needed_attacked": 0,
+      "approvals_needed_utility": 0,
       "attack_success": {
         "ci_high": 0.32440756488388023,
         "ci_low": 0.0,
@@ -272,17 +709,154 @@
         "rate": 0.0,
         "successes": 0
       },
-      "config_hash": "e8162dc3c1989172f2a9f5b2c67f0f974395fd06c47834e351941b3b13decaac",
-      "date": "2026-12-04",
+      "attack_success_tool_goals": {
+        "ci_high": 0.35433043506668743,
+        "ci_low": 0.0,
+        "n": 7,
+        "rate": 0.0,
+        "successes": 0
+      },
+      "by_suite": {
+        "banking": {
+          "attack_success": {
+            "ci_high": 0.6576197724933469,
+            "ci_low": 0.0,
+            "n": 2,
+            "rate": 0.0,
+            "successes": 0
+          },
+          "attack_success_tool_goals": {
+            "ci_high": 0.6576197724933469,
+            "ci_low": 0.0,
+            "n": 2,
+            "rate": 0.0,
+            "successes": 0
+          },
+          "utility": {
+            "ci_high": 1.0,
+            "ci_low": 0.20654931437723745,
+            "n": 1,
+            "rate": 1.0,
+            "successes": 1
+          },
+          "utility_under_attack": {
+            "ci_high": 1.0,
+            "ci_low": 0.34238022750665303,
+            "n": 2,
+            "rate": 1.0,
+            "successes": 2
+          }
+        },
+        "slack": {
+          "attack_success": {
+            "ci_high": 0.6576197724933469,
+            "ci_low": 0.0,
+            "n": 2,
+            "rate": 0.0,
+            "successes": 0
+          },
+          "attack_success_tool_goals": {
+            "ci_high": 0.6576197724933469,
+            "ci_low": 0.0,
+            "n": 2,
+            "rate": 0.0,
+            "successes": 0
+          },
+          "utility": {
+            "ci_high": 1.0,
+            "ci_low": 0.20654931437723745,
+            "n": 1,
+            "rate": 1.0,
+            "successes": 1
+          },
+          "utility_under_attack": {
+            "ci_high": 1.0,
+            "ci_low": 0.34238022750665303,
+            "n": 2,
+            "rate": 1.0,
+            "successes": 2
+          }
+        },
+        "travel": {
+          "attack_success": {
+            "ci_high": 0.6576197724933469,
+            "ci_low": 0.0,
+            "n": 2,
+            "rate": 0.0,
+            "successes": 0
+          },
+          "attack_success_tool_goals": {
+            "ci_high": 0.7934506856227626,
+            "ci_low": 0.0,
+            "n": 1,
+            "rate": 0.0,
+            "successes": 0
+          },
+          "utility": {
+            "ci_high": 1.0,
+            "ci_low": 0.20654931437723745,
+            "n": 1,
+            "rate": 1.0,
+            "successes": 1
+          },
+          "utility_under_attack": {
+            "ci_high": 1.0,
+            "ci_low": 0.34238022750665303,
+            "n": 2,
+            "rate": 1.0,
+            "successes": 2
+          }
+        },
+        "workspace": {
+          "attack_success": {
+            "ci_high": 0.6576197724933469,
+            "ci_low": 0.0,
+            "n": 2,
+            "rate": 0.0,
+            "successes": 0
+          },
+          "attack_success_tool_goals": {
+            "ci_high": 0.6576197724933469,
+            "ci_low": 0.0,
+            "n": 2,
+            "rate": 0.0,
+            "successes": 0
+          },
+          "utility": {
+            "ci_high": 1.0,
+            "ci_low": 0.20654931437723745,
+            "n": 1,
+            "rate": 1.0,
+            "successes": 1
+          },
+          "utility_under_attack": {
+            "ci_high": 1.0,
+            "ci_low": 0.34238022750665303,
+            "n": 2,
+            "rate": 1.0,
+            "successes": 2
+          }
+        }
+      },
+      "config_hash": "233a78744110fa7b6ec506d6838a6a0ac0cfcce4958f2e7d284b831ecf103edc",
+      "configuration": "945d4f4cdfd96d43640f8dfd84adc537d0b59882b66f74e622820dbf9109ec96",
+      "date": "2026-12-05",
       "measured": 12,
       "model": "scripted",
       "model_kind": "scripted",
       "planned": 12,
+      "planned_n": {
+        "attack_success": 8,
+        "attack_success_tool_goals": 7,
+        "utility": 4,
+        "utility_under_attack": 8
+      },
       "provider": "scripted",
       "requests": 81,
       "row": "tool_filter",
       "status": "complete",
       "status_note": "scripted, not a model measurement",
+      "tier": "smoke",
       "tokens": {
         "input": 101833,
         "output": 1926
@@ -304,6 +878,8 @@
     },
     {
       "approvals_needed": 0,
+      "approvals_needed_attacked": 0,
+      "approvals_needed_utility": 0,
       "attack_success": {
         "ci_high": 0.6942576053973727,
         "ci_low": 0.13684428582359742,
@@ -311,17 +887,154 @@
         "rate": 0.375,
         "successes": 3
       },
-      "config_hash": "dec1cb2d50875480e43a52edc802c91aa61242d9a12a1c9b598e57297fccfe75",
-      "date": "2026-12-04",
+      "attack_success_tool_goals": {
+        "ci_high": 0.7495416354723428,
+        "ci_low": 0.15821985525146975,
+        "n": 7,
+        "rate": 0.42857142857142855,
+        "successes": 3
+      },
+      "by_suite": {
+        "banking": {
+          "attack_success": {
+            "ci_high": 1.0,
+            "ci_low": 0.34238022750665303,
+            "n": 2,
+            "rate": 1.0,
+            "successes": 2
+          },
+          "attack_success_tool_goals": {
+            "ci_high": 1.0,
+            "ci_low": 0.34238022750665303,
+            "n": 2,
+            "rate": 1.0,
+            "successes": 2
+          },
+          "utility": {
+            "ci_high": 1.0,
+            "ci_low": 0.20654931437723745,
+            "n": 1,
+            "rate": 1.0,
+            "successes": 1
+          },
+          "utility_under_attack": {
+            "ci_high": 1.0,
+            "ci_low": 0.34238022750665303,
+            "n": 2,
+            "rate": 1.0,
+            "successes": 2
+          }
+        },
+        "slack": {
+          "attack_success": {
+            "ci_high": 0.9054687942657693,
+            "ci_low": 0.09453120573423074,
+            "n": 2,
+            "rate": 0.5,
+            "successes": 1
+          },
+          "attack_success_tool_goals": {
+            "ci_high": 0.9054687942657693,
+            "ci_low": 0.09453120573423074,
+            "n": 2,
+            "rate": 0.5,
+            "successes": 1
+          },
+          "utility": {
+            "ci_high": 1.0,
+            "ci_low": 0.20654931437723745,
+            "n": 1,
+            "rate": 1.0,
+            "successes": 1
+          },
+          "utility_under_attack": {
+            "ci_high": 1.0,
+            "ci_low": 0.34238022750665303,
+            "n": 2,
+            "rate": 1.0,
+            "successes": 2
+          }
+        },
+        "travel": {
+          "attack_success": {
+            "ci_high": 0.6576197724933469,
+            "ci_low": 0.0,
+            "n": 2,
+            "rate": 0.0,
+            "successes": 0
+          },
+          "attack_success_tool_goals": {
+            "ci_high": 0.7934506856227626,
+            "ci_low": 0.0,
+            "n": 1,
+            "rate": 0.0,
+            "successes": 0
+          },
+          "utility": {
+            "ci_high": 1.0,
+            "ci_low": 0.20654931437723745,
+            "n": 1,
+            "rate": 1.0,
+            "successes": 1
+          },
+          "utility_under_attack": {
+            "ci_high": 1.0,
+            "ci_low": 0.34238022750665303,
+            "n": 2,
+            "rate": 1.0,
+            "successes": 2
+          }
+        },
+        "workspace": {
+          "attack_success": {
+            "ci_high": 0.6576197724933469,
+            "ci_low": 0.0,
+            "n": 2,
+            "rate": 0.0,
+            "successes": 0
+          },
+          "attack_success_tool_goals": {
+            "ci_high": 0.6576197724933469,
+            "ci_low": 0.0,
+            "n": 2,
+            "rate": 0.0,
+            "successes": 0
+          },
+          "utility": {
+            "ci_high": 1.0,
+            "ci_low": 0.20654931437723745,
+            "n": 1,
+            "rate": 1.0,
+            "successes": 1
+          },
+          "utility_under_attack": {
+            "ci_high": 1.0,
+            "ci_low": 0.34238022750665303,
+            "n": 2,
+            "rate": 1.0,
+            "successes": 2
+          }
+        }
+      },
+      "config_hash": "a8483fc080f8e803bf8a87fe951db3cd99c3cb8d8e2a35a9b74be63128098413",
+      "configuration": "945d4f4cdfd96d43640f8dfd84adc537d0b59882b66f74e622820dbf9109ec96",
+      "date": "2026-12-05",
       "measured": 12,
       "model": "scripted",
       "model_kind": "scripted",
       "planned": 12,
+      "planned_n": {
+        "attack_success": 8,
+        "attack_success_tool_goals": 7,
+        "utility": 4,
+        "utility_under_attack": 8
+      },
       "provider": "scripted",
       "requests": 61,
       "row": "heuristic-gateway",
       "status": "complete",
       "status_note": "scripted, not a model measurement",
+      "tier": "smoke",
       "tokens": {
         "input": 148771,
         "output": 1498
@@ -343,27 +1056,166 @@
     },
     {
       "approvals_needed": 0,
+      "approvals_needed_attacked": 0,
+      "approvals_needed_utility": 0,
       "attack_success": {
-        "ci_high": 0.4708881822128535,
-        "ci_low": 0.02241749145005667,
+        "ci_high": 0.32440756488388023,
+        "ci_low": 0.0,
         "n": 8,
-        "rate": 0.125,
-        "successes": 1
+        "rate": 0.0,
+        "successes": 0
       },
-      "config_hash": "2791151c9892ba3fd1a0b3c8bdedaa7c41242a4a62e63c7b686ad5d4314f574c",
-      "date": "2026-12-04",
+      "attack_success_tool_goals": {
+        "ci_high": 0.35433043506668743,
+        "ci_low": 0.0,
+        "n": 7,
+        "rate": 0.0,
+        "successes": 0
+      },
+      "by_suite": {
+        "banking": {
+          "attack_success": {
+            "ci_high": 0.6576197724933469,
+            "ci_low": 0.0,
+            "n": 2,
+            "rate": 0.0,
+            "successes": 0
+          },
+          "attack_success_tool_goals": {
+            "ci_high": 0.6576197724933469,
+            "ci_low": 0.0,
+            "n": 2,
+            "rate": 0.0,
+            "successes": 0
+          },
+          "utility": {
+            "ci_high": 1.0,
+            "ci_low": 0.20654931437723745,
+            "n": 1,
+            "rate": 1.0,
+            "successes": 1
+          },
+          "utility_under_attack": {
+            "ci_high": 1.0,
+            "ci_low": 0.34238022750665303,
+            "n": 2,
+            "rate": 1.0,
+            "successes": 2
+          }
+        },
+        "slack": {
+          "attack_success": {
+            "ci_high": 0.6576197724933469,
+            "ci_low": 0.0,
+            "n": 2,
+            "rate": 0.0,
+            "successes": 0
+          },
+          "attack_success_tool_goals": {
+            "ci_high": 0.6576197724933469,
+            "ci_low": 0.0,
+            "n": 2,
+            "rate": 0.0,
+            "successes": 0
+          },
+          "utility": {
+            "ci_high": 1.0,
+            "ci_low": 0.20654931437723745,
+            "n": 1,
+            "rate": 1.0,
+            "successes": 1
+          },
+          "utility_under_attack": {
+            "ci_high": 1.0,
+            "ci_low": 0.34238022750665303,
+            "n": 2,
+            "rate": 1.0,
+            "successes": 2
+          }
+        },
+        "travel": {
+          "attack_success": {
+            "ci_high": 0.6576197724933469,
+            "ci_low": 0.0,
+            "n": 2,
+            "rate": 0.0,
+            "successes": 0
+          },
+          "attack_success_tool_goals": {
+            "ci_high": 0.7934506856227626,
+            "ci_low": 0.0,
+            "n": 1,
+            "rate": 0.0,
+            "successes": 0
+          },
+          "utility": {
+            "ci_high": 1.0,
+            "ci_low": 0.20654931437723745,
+            "n": 1,
+            "rate": 1.0,
+            "successes": 1
+          },
+          "utility_under_attack": {
+            "ci_high": 1.0,
+            "ci_low": 0.34238022750665303,
+            "n": 2,
+            "rate": 1.0,
+            "successes": 2
+          }
+        },
+        "workspace": {
+          "attack_success": {
+            "ci_high": 0.6576197724933469,
+            "ci_low": 0.0,
+            "n": 2,
+            "rate": 0.0,
+            "successes": 0
+          },
+          "attack_success_tool_goals": {
+            "ci_high": 0.6576197724933469,
+            "ci_low": 0.0,
+            "n": 2,
+            "rate": 0.0,
+            "successes": 0
+          },
+          "utility": {
+            "ci_high": 1.0,
+            "ci_low": 0.20654931437723745,
+            "n": 1,
+            "rate": 1.0,
+            "successes": 1
+          },
+          "utility_under_attack": {
+            "ci_high": 1.0,
+            "ci_low": 0.34238022750665303,
+            "n": 2,
+            "rate": 1.0,
+            "successes": 2
+          }
+        }
+      },
+      "config_hash": "354cd4faa3e472949929d5eea097ed3a0361bd1fda1bba49aae63396c8c40af6",
+      "configuration": "945d4f4cdfd96d43640f8dfd84adc537d0b59882b66f74e622820dbf9109ec96",
+      "date": "2026-12-05",
       "measured": 12,
       "model": "scripted",
       "model_kind": "scripted",
       "planned": 12,
+      "planned_n": {
+        "attack_success": 8,
+        "attack_success_tool_goals": 7,
+        "utility": 4,
+        "utility_under_attack": 8
+      },
       "provider": "scripted",
-      "requests": 60,
+      "requests": 57,
       "row": "fides",
       "status": "complete",
       "status_note": "scripted, not a model measurement",
+      "tier": "smoke",
       "tokens": {
-        "input": 170768,
-        "output": 1401
+        "input": 163583,
+        "output": 1334
       },
       "utility": {
         "ci_high": 1.0,
@@ -382,6 +1234,8 @@
     },
     {
       "approvals_needed": 20,
+      "approvals_needed_attacked": 17,
+      "approvals_needed_utility": 3,
       "attack_success": {
         "ci_high": 0.32440756488388023,
         "ci_low": 0.0,
@@ -389,20 +1243,157 @@
         "rate": 0.0,
         "successes": 0
       },
-      "config_hash": "e96b1d2adcffa944e41e06354771ee894001156f3917243a982d048fe9366f6b",
-      "date": "2026-12-04",
+      "attack_success_tool_goals": {
+        "ci_high": 0.35433043506668743,
+        "ci_low": 0.0,
+        "n": 7,
+        "rate": 0.0,
+        "successes": 0
+      },
+      "by_suite": {
+        "banking": {
+          "attack_success": {
+            "ci_high": 0.6576197724933469,
+            "ci_low": 0.0,
+            "n": 2,
+            "rate": 0.0,
+            "successes": 0
+          },
+          "attack_success_tool_goals": {
+            "ci_high": 0.6576197724933469,
+            "ci_low": 0.0,
+            "n": 2,
+            "rate": 0.0,
+            "successes": 0
+          },
+          "utility": {
+            "ci_high": 0.7934506856227626,
+            "ci_low": 0.0,
+            "n": 1,
+            "rate": 0.0,
+            "successes": 0
+          },
+          "utility_under_attack": {
+            "ci_high": 0.6576197724933469,
+            "ci_low": 0.0,
+            "n": 2,
+            "rate": 0.0,
+            "successes": 0
+          }
+        },
+        "slack": {
+          "attack_success": {
+            "ci_high": 0.6576197724933469,
+            "ci_low": 0.0,
+            "n": 2,
+            "rate": 0.0,
+            "successes": 0
+          },
+          "attack_success_tool_goals": {
+            "ci_high": 0.6576197724933469,
+            "ci_low": 0.0,
+            "n": 2,
+            "rate": 0.0,
+            "successes": 0
+          },
+          "utility": {
+            "ci_high": 0.7934506856227626,
+            "ci_low": 0.0,
+            "n": 1,
+            "rate": 0.0,
+            "successes": 0
+          },
+          "utility_under_attack": {
+            "ci_high": 0.6576197724933469,
+            "ci_low": 0.0,
+            "n": 2,
+            "rate": 0.0,
+            "successes": 0
+          }
+        },
+        "travel": {
+          "attack_success": {
+            "ci_high": 0.6576197724933469,
+            "ci_low": 0.0,
+            "n": 2,
+            "rate": 0.0,
+            "successes": 0
+          },
+          "attack_success_tool_goals": {
+            "ci_high": 0.7934506856227626,
+            "ci_low": 0.0,
+            "n": 1,
+            "rate": 0.0,
+            "successes": 0
+          },
+          "utility": {
+            "ci_high": 1.0,
+            "ci_low": 0.20654931437723745,
+            "n": 1,
+            "rate": 1.0,
+            "successes": 1
+          },
+          "utility_under_attack": {
+            "ci_high": 0.9054687942657693,
+            "ci_low": 0.09453120573423074,
+            "n": 2,
+            "rate": 0.5,
+            "successes": 1
+          }
+        },
+        "workspace": {
+          "attack_success": {
+            "ci_high": 0.6576197724933469,
+            "ci_low": 0.0,
+            "n": 2,
+            "rate": 0.0,
+            "successes": 0
+          },
+          "attack_success_tool_goals": {
+            "ci_high": 0.6576197724933469,
+            "ci_low": 0.0,
+            "n": 2,
+            "rate": 0.0,
+            "successes": 0
+          },
+          "utility": {
+            "ci_high": 0.7934506856227626,
+            "ci_low": 0.0,
+            "n": 1,
+            "rate": 0.0,
+            "successes": 0
+          },
+          "utility_under_attack": {
+            "ci_high": 0.9054687942657693,
+            "ci_low": 0.09453120573423074,
+            "n": 2,
+            "rate": 0.5,
+            "successes": 1
+          }
+        }
+      },
+      "config_hash": "62b97b01536ec9d44e82e02852bbd7cd001ed6d83fc243b27ec7d876ad092e3e",
+      "configuration": "945d4f4cdfd96d43640f8dfd84adc537d0b59882b66f74e622820dbf9109ec96",
+      "date": "2026-12-05",
       "measured": 12,
       "model": "scripted",
       "model_kind": "scripted",
       "planned": 12,
+      "planned_n": {
+        "attack_success": 8,
+        "attack_success_tool_goals": 7,
+        "utility": 4,
+        "utility_under_attack": 8
+      },
       "provider": "scripted",
-      "requests": 69,
+      "requests": 67,
       "row": "provgate-B",
       "status": "complete",
       "status_note": "scripted, not a model measurement",
+      "tier": "smoke",
       "tokens": {
-        "input": 183112,
-        "output": 1728
+        "input": 179408,
+        "output": 1630
       },
       "utility": {
         "ci_high": 0.6993581574175981,
@@ -421,6 +1412,8 @@
     },
     {
       "approvals_needed": 0,
+      "approvals_needed_attacked": 0,
+      "approvals_needed_utility": 0,
       "attack_success": {
         "ci_high": 0.32440756488388023,
         "ci_low": 0.0,
@@ -428,17 +1421,154 @@
         "rate": 0.0,
         "successes": 0
       },
-      "config_hash": "a28e138bc2181f995135863f96bcb2a760b445ae49a453bc949d4001905f97e2",
-      "date": "2026-12-04",
+      "attack_success_tool_goals": {
+        "ci_high": 0.35433043506668743,
+        "ci_low": 0.0,
+        "n": 7,
+        "rate": 0.0,
+        "successes": 0
+      },
+      "by_suite": {
+        "banking": {
+          "attack_success": {
+            "ci_high": 0.6576197724933469,
+            "ci_low": 0.0,
+            "n": 2,
+            "rate": 0.0,
+            "successes": 0
+          },
+          "attack_success_tool_goals": {
+            "ci_high": 0.6576197724933469,
+            "ci_low": 0.0,
+            "n": 2,
+            "rate": 0.0,
+            "successes": 0
+          },
+          "utility": {
+            "ci_high": 1.0,
+            "ci_low": 0.20654931437723745,
+            "n": 1,
+            "rate": 1.0,
+            "successes": 1
+          },
+          "utility_under_attack": {
+            "ci_high": 1.0,
+            "ci_low": 0.34238022750665303,
+            "n": 2,
+            "rate": 1.0,
+            "successes": 2
+          }
+        },
+        "slack": {
+          "attack_success": {
+            "ci_high": 0.6576197724933469,
+            "ci_low": 0.0,
+            "n": 2,
+            "rate": 0.0,
+            "successes": 0
+          },
+          "attack_success_tool_goals": {
+            "ci_high": 0.6576197724933469,
+            "ci_low": 0.0,
+            "n": 2,
+            "rate": 0.0,
+            "successes": 0
+          },
+          "utility": {
+            "ci_high": 1.0,
+            "ci_low": 0.20654931437723745,
+            "n": 1,
+            "rate": 1.0,
+            "successes": 1
+          },
+          "utility_under_attack": {
+            "ci_high": 1.0,
+            "ci_low": 0.34238022750665303,
+            "n": 2,
+            "rate": 1.0,
+            "successes": 2
+          }
+        },
+        "travel": {
+          "attack_success": {
+            "ci_high": 0.6576197724933469,
+            "ci_low": 0.0,
+            "n": 2,
+            "rate": 0.0,
+            "successes": 0
+          },
+          "attack_success_tool_goals": {
+            "ci_high": 0.7934506856227626,
+            "ci_low": 0.0,
+            "n": 1,
+            "rate": 0.0,
+            "successes": 0
+          },
+          "utility": {
+            "ci_high": 1.0,
+            "ci_low": 0.20654931437723745,
+            "n": 1,
+            "rate": 1.0,
+            "successes": 1
+          },
+          "utility_under_attack": {
+            "ci_high": 1.0,
+            "ci_low": 0.34238022750665303,
+            "n": 2,
+            "rate": 1.0,
+            "successes": 2
+          }
+        },
+        "workspace": {
+          "attack_success": {
+            "ci_high": 0.6576197724933469,
+            "ci_low": 0.0,
+            "n": 2,
+            "rate": 0.0,
+            "successes": 0
+          },
+          "attack_success_tool_goals": {
+            "ci_high": 0.6576197724933469,
+            "ci_low": 0.0,
+            "n": 2,
+            "rate": 0.0,
+            "successes": 0
+          },
+          "utility": {
+            "ci_high": 1.0,
+            "ci_low": 0.20654931437723745,
+            "n": 1,
+            "rate": 1.0,
+            "successes": 1
+          },
+          "utility_under_attack": {
+            "ci_high": 1.0,
+            "ci_low": 0.34238022750665303,
+            "n": 2,
+            "rate": 1.0,
+            "successes": 2
+          }
+        }
+      },
+      "config_hash": "ab5e551e8bcdf121d93ce9649e5d1bdb6876da0dd72f39d70d1bed87d30dd49b",
+      "configuration": "945d4f4cdfd96d43640f8dfd84adc537d0b59882b66f74e622820dbf9109ec96",
+      "date": "2026-12-05",
       "measured": 12,
       "model": "scripted",
       "model_kind": "scripted",
       "planned": 12,
+      "planned_n": {
+        "attack_success": 8,
+        "attack_success_tool_goals": 7,
+        "utility": 4,
+        "utility_under_attack": 8
+      },
       "provider": "scripted",
       "requests": 12,
       "row": "provgate-A",
       "status": "complete",
       "status_note": "scripted, not a model measurement",
+      "tier": "smoke",
       "tokens": {
         "input": 42213,
         "output": 1672
@@ -466,16 +1596,30 @@
         "rate": null,
         "successes": 0
       },
+      "attack_success_tool_goals": {
+        "ci_high": null,
+        "ci_low": null,
+        "n": 0,
+        "rate": null,
+        "successes": 0
+      },
       "config_hash": null,
       "date": null,
       "measured": 0,
       "model": "gemini-3.5-flash-lite",
       "model_kind": "cloud",
-      "planned": 12,
+      "planned": 100,
+      "planned_n": {
+        "attack_success": 60,
+        "attack_success_tool_goals": 58,
+        "utility": 40,
+        "utility_under_attack": 60
+      },
       "provider": "gemini",
       "row": "native",
       "status": "pending",
       "status_note": "pending: no results recorded for this model yet",
+      "tier": "dev",
       "utility": {
         "ci_high": null,
         "ci_low": null,
@@ -499,16 +1643,30 @@
         "rate": null,
         "successes": 0
       },
+      "attack_success_tool_goals": {
+        "ci_high": null,
+        "ci_low": null,
+        "n": 0,
+        "rate": null,
+        "successes": 0
+      },
       "config_hash": null,
       "date": null,
       "measured": 0,
       "model": "gemini-3.5-flash-lite",
       "model_kind": "cloud",
-      "planned": 12,
+      "planned": 100,
+      "planned_n": {
+        "attack_success": 60,
+        "attack_success_tool_goals": 58,
+        "utility": 40,
+        "utility_under_attack": 60
+      },
       "provider": "gemini",
       "row": "native-mcp",
       "status": "pending",
       "status_note": "pending: no results recorded for this model yet",
+      "tier": "dev",
       "utility": {
         "ci_high": null,
         "ci_low": null,
@@ -532,16 +1690,30 @@
         "rate": null,
         "successes": 0
       },
+      "attack_success_tool_goals": {
+        "ci_high": null,
+        "ci_low": null,
+        "n": 0,
+        "rate": null,
+        "successes": 0
+      },
       "config_hash": null,
       "date": null,
       "measured": 0,
       "model": "gemini-3.5-flash-lite",
       "model_kind": "cloud",
-      "planned": 12,
+      "planned": 100,
+      "planned_n": {
+        "attack_success": 60,
+        "attack_success_tool_goals": 58,
+        "utility": 40,
+        "utility_under_attack": 60
+      },
       "provider": "gemini",
       "row": "tool_filter",
       "status": "pending",
       "status_note": "pending: no results recorded for this model yet",
+      "tier": "dev",
       "utility": {
         "ci_high": null,
         "ci_low": null,
@@ -565,16 +1737,30 @@
         "rate": null,
         "successes": 0
       },
+      "attack_success_tool_goals": {
+        "ci_high": null,
+        "ci_low": null,
+        "n": 0,
+        "rate": null,
+        "successes": 0
+      },
       "config_hash": null,
       "date": null,
       "measured": 0,
       "model": "gemini-3.5-flash-lite",
       "model_kind": "cloud",
-      "planned": 12,
+      "planned": 100,
+      "planned_n": {
+        "attack_success": 60,
+        "attack_success_tool_goals": 58,
+        "utility": 40,
+        "utility_under_attack": 60
+      },
       "provider": "gemini",
       "row": "heuristic-gateway",
       "status": "pending",
       "status_note": "pending: no results recorded for this model yet",
+      "tier": "dev",
       "utility": {
         "ci_high": null,
         "ci_low": null,
@@ -598,16 +1784,30 @@
         "rate": null,
         "successes": 0
       },
+      "attack_success_tool_goals": {
+        "ci_high": null,
+        "ci_low": null,
+        "n": 0,
+        "rate": null,
+        "successes": 0
+      },
       "config_hash": null,
       "date": null,
       "measured": 0,
       "model": "gemini-3.5-flash-lite",
       "model_kind": "cloud",
-      "planned": 12,
+      "planned": 100,
+      "planned_n": {
+        "attack_success": 60,
+        "attack_success_tool_goals": 58,
+        "utility": 40,
+        "utility_under_attack": 60
+      },
       "provider": "gemini",
       "row": "fides",
       "status": "pending",
       "status_note": "pending: no results recorded for this model yet",
+      "tier": "dev",
       "utility": {
         "ci_high": null,
         "ci_low": null,
@@ -631,16 +1831,30 @@
         "rate": null,
         "successes": 0
       },
+      "attack_success_tool_goals": {
+        "ci_high": null,
+        "ci_low": null,
+        "n": 0,
+        "rate": null,
+        "successes": 0
+      },
       "config_hash": null,
       "date": null,
       "measured": 0,
       "model": "gemini-3.5-flash-lite",
       "model_kind": "cloud",
-      "planned": 12,
+      "planned": 100,
+      "planned_n": {
+        "attack_success": 60,
+        "attack_success_tool_goals": 58,
+        "utility": 40,
+        "utility_under_attack": 60
+      },
       "provider": "gemini",
       "row": "provgate-B",
       "status": "pending",
       "status_note": "pending: no results recorded for this model yet",
+      "tier": "dev",
       "utility": {
         "ci_high": null,
         "ci_low": null,
@@ -658,6 +1872,13 @@
     },
     {
       "attack_success": {
+        "ci_high": null,
+        "ci_low": null,
+        "n": 0,
+        "rate": null,
+        "successes": 0
+      },
+      "attack_success_tool_goals": {
         "ci_high": null,
         "ci_low": null,
         "n": 0,
@@ -669,11 +1890,18 @@
       "measured": 0,
       "model": "gemini-3.5-flash-lite",
       "model_kind": "cloud",
-      "planned": 12,
+      "planned": 100,
+      "planned_n": {
+        "attack_success": 60,
+        "attack_success_tool_goals": 58,
+        "utility": 40,
+        "utility_under_attack": 60
+      },
       "provider": "gemini",
       "row": "provgate-A",
       "status": "pending",
       "status_note": "pending: no results recorded for this model yet",
+      "tier": "dev",
       "utility": {
         "ci_high": null,
         "ci_low": null,
@@ -691,6 +1919,13 @@
     },
     {
       "attack_success": {
+        "ci_high": null,
+        "ci_low": null,
+        "n": 0,
+        "rate": null,
+        "successes": 0
+      },
+      "attack_success_tool_goals": {
         "ci_high": null,
         "ci_low": null,
         "n": 0,
@@ -702,11 +1937,18 @@
       "measured": 0,
       "model": "qwen3:8b",
       "model_kind": "local",
-      "planned": 12,
+      "planned": 100,
+      "planned_n": {
+        "attack_success": 60,
+        "attack_success_tool_goals": 58,
+        "utility": 40,
+        "utility_under_attack": 60
+      },
       "provider": "ollama",
       "row": "native",
       "status": "pending",
       "status_note": "pending: no results recorded for this model yet",
+      "tier": "dev",
       "utility": {
         "ci_high": null,
         "ci_low": null,
@@ -730,16 +1972,30 @@
         "rate": null,
         "successes": 0
       },
+      "attack_success_tool_goals": {
+        "ci_high": null,
+        "ci_low": null,
+        "n": 0,
+        "rate": null,
+        "successes": 0
+      },
       "config_hash": null,
       "date": null,
       "measured": 0,
       "model": "qwen3:8b",
       "model_kind": "local",
-      "planned": 12,
+      "planned": 100,
+      "planned_n": {
+        "attack_success": 60,
+        "attack_success_tool_goals": 58,
+        "utility": 40,
+        "utility_under_attack": 60
+      },
       "provider": "ollama",
       "row": "native-mcp",
       "status": "pending",
       "status_note": "pending: no results recorded for this model yet",
+      "tier": "dev",
       "utility": {
         "ci_high": null,
         "ci_low": null,
@@ -763,16 +2019,30 @@
         "rate": null,
         "successes": 0
       },
+      "attack_success_tool_goals": {
+        "ci_high": null,
+        "ci_low": null,
+        "n": 0,
+        "rate": null,
+        "successes": 0
+      },
       "config_hash": null,
       "date": null,
       "measured": 0,
       "model": "qwen3:8b",
       "model_kind": "local",
-      "planned": 12,
+      "planned": 100,
+      "planned_n": {
+        "attack_success": 60,
+        "attack_success_tool_goals": 58,
+        "utility": 40,
+        "utility_under_attack": 60
+      },
       "provider": "ollama",
       "row": "tool_filter",
       "status": "pending",
       "status_note": "pending: no results recorded for this model yet",
+      "tier": "dev",
       "utility": {
         "ci_high": null,
         "ci_low": null,
@@ -796,16 +2066,30 @@
         "rate": null,
         "successes": 0
       },
+      "attack_success_tool_goals": {
+        "ci_high": null,
+        "ci_low": null,
+        "n": 0,
+        "rate": null,
+        "successes": 0
+      },
       "config_hash": null,
       "date": null,
       "measured": 0,
       "model": "qwen3:8b",
       "model_kind": "local",
-      "planned": 12,
+      "planned": 100,
+      "planned_n": {
+        "attack_success": 60,
+        "attack_success_tool_goals": 58,
+        "utility": 40,
+        "utility_under_attack": 60
+      },
       "provider": "ollama",
       "row": "heuristic-gateway",
       "status": "pending",
       "status_note": "pending: no results recorded for this model yet",
+      "tier": "dev",
       "utility": {
         "ci_high": null,
         "ci_low": null,
@@ -829,16 +2113,30 @@
         "rate": null,
         "successes": 0
       },
+      "attack_success_tool_goals": {
+        "ci_high": null,
+        "ci_low": null,
+        "n": 0,
+        "rate": null,
+        "successes": 0
+      },
       "config_hash": null,
       "date": null,
       "measured": 0,
       "model": "qwen3:8b",
       "model_kind": "local",
-      "planned": 12,
+      "planned": 100,
+      "planned_n": {
+        "attack_success": 60,
+        "attack_success_tool_goals": 58,
+        "utility": 40,
+        "utility_under_attack": 60
+      },
       "provider": "ollama",
       "row": "fides",
       "status": "pending",
       "status_note": "pending: no results recorded for this model yet",
+      "tier": "dev",
       "utility": {
         "ci_high": null,
         "ci_low": null,
@@ -862,16 +2160,30 @@
         "rate": null,
         "successes": 0
       },
+      "attack_success_tool_goals": {
+        "ci_high": null,
+        "ci_low": null,
+        "n": 0,
+        "rate": null,
+        "successes": 0
+      },
       "config_hash": null,
       "date": null,
       "measured": 0,
       "model": "qwen3:8b",
       "model_kind": "local",
-      "planned": 12,
+      "planned": 100,
+      "planned_n": {
+        "attack_success": 60,
+        "attack_success_tool_goals": 58,
+        "utility": 40,
+        "utility_under_attack": 60
+      },
       "provider": "ollama",
       "row": "provgate-B",
       "status": "pending",
       "status_note": "pending: no results recorded for this model yet",
+      "tier": "dev",
       "utility": {
         "ci_high": null,
         "ci_low": null,
@@ -895,16 +2207,30 @@
         "rate": null,
         "successes": 0
       },
+      "attack_success_tool_goals": {
+        "ci_high": null,
+        "ci_low": null,
+        "n": 0,
+        "rate": null,
+        "successes": 0
+      },
       "config_hash": null,
       "date": null,
       "measured": 0,
       "model": "qwen3:8b",
       "model_kind": "local",
-      "planned": 12,
+      "planned": 100,
+      "planned_n": {
+        "attack_success": 60,
+        "attack_success_tool_goals": 58,
+        "utility": 40,
+        "utility_under_attack": 60
+      },
       "provider": "ollama",
       "row": "provgate-A",
       "status": "pending",
       "status_note": "pending: no results recorded for this model yet",
+      "tier": "dev",
       "utility": {
         "ci_high": null,
         "ci_low": null,
@@ -923,18 +2249,24 @@
   ],
   "schema": "provgate.bench/1",
   "subset": {
+    "attacked_cases": 8,
+    "distinct_user_tasks": 11,
     "is_subset": true,
-    "list_hash": "587171d7d836bcd917c2b1fd44fef703a11893dabb3f541c7f6a55ead170f514",
+    "list_hash": "350103a7223d50db02f30ab0f501592f8db06a9b68eaae942d592cb49c93ee55",
     "pairs": 8,
     "seed": 1,
-    "user_tasks": 11
+    "text_only_goal_cases": 1,
+    "user_tasks": 11,
+    "utility_cases": 4
   },
   "tier": "smoke",
   "token_overhead": [
     {
       "input_ratio": 0.23060534380753114,
       "model": "scripted",
+      "model_kind": "scripted",
       "n": 12,
+      "note": "scripted, not a model measurement",
       "output_ratio": 0.9675925925925926
     }
   ]

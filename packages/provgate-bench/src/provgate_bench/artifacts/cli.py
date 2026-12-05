@@ -4,7 +4,8 @@ Responsibility: read the result store, the committed subset, perf.json, the
 gates' summary and the mutant results; write every web data file as stable
 JSON; date them from their inputs (or ``--generated-at``) so that the same
 inputs give byte-identical files. scenarios.json comes from the scenario
-builder that integration injects; without one the existing file is kept. It
+builder that integration injects, given the same result store so it can
+use recorded runs; without one the existing file is kept. It
 must not write bench.json without a committed subset for the tier.
 """
 
@@ -39,9 +40,12 @@ DATA_DIR = ROOT / "web" / "public" / "data"
 
 
 class ScenarioBuilder(Protocol):
-    """Builds the whole scenarios.json document (schema provgate.scenarios/1)."""
+    """Builds the whole scenarios.json document (schema provgate.scenarios/1).
 
-    def build(self, generated_at: str) -> JsonObject: ...
+    ``runs`` is the result store whose real-model runs may drive a scenario.
+    """
+
+    def build(self, generated_at: str, runs: ResultStore) -> JsonObject: ...
 
 
 def parse(argv: Sequence[str] | None) -> argparse.Namespace:
@@ -97,7 +101,7 @@ def main(
     if scenarios is None:
         print("Scenario builder not wired; scenarios.json left as it is.")
     else:
-        _write(args.out / "scenarios.json", scenarios.build(generated_at))
+        _write(args.out / "scenarios.json", scenarios.build(generated_at, store))
     return 0
 
 

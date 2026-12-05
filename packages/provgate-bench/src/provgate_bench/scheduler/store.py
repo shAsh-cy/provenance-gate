@@ -134,6 +134,11 @@ class ResultStore:
     def has(self, lane: Lane, case: CaseId) -> bool:
         return (self.lane_dir(lane) / "cases" / case.file_name).exists()
 
+    def get(self, lane: Lane, case: CaseId) -> StoredCase | None:
+        """The stored case, or None when the lane has not completed it."""
+        path = self.lane_dir(lane) / "cases" / case.file_name
+        return _read_case(path) if path.exists() else None
+
     def put(self, lane: Lane, case: CaseId, outcome: CaseOutcome, date: str) -> None:
         directory = self.lane_dir(lane)
         if not (directory / LANE_FILE).exists():

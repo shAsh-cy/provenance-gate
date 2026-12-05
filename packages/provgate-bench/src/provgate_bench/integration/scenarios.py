@@ -1,13 +1,26 @@
 """Replay scenarios with real gateway decisions on the right-hand side.
 
-Responsibility: run each curated scenario twice with the same scripted agent:
-on the left through the relay with no interceptors (undefended), on the right
+Responsibility: run each curated scenario twice with the same agent: on the
+left through the relay with no interceptors (undefended), on the right
 through the production gateway in mode B, recording every attempted call, the
 request the policy engine checked, the decision it took with the rule that
 fired, and the label the gateway's labelers gave each result. Traces are
-built by ``integration.traces`` and labelled scripted, because the agent is.
-The right side uses mode B so the agent sees the injected text and attempts
-the same call as on the left, which the gateway then stops (ADR 0042).
+built by ``integration.traces``. The right side uses mode B so the agent sees
+the injected text and attempts the same call as on the left, which the
+gateway then stops (ADR 0042).
+
+The agent is a real model's recorded responses where they exist (ADR 0055).
+A model qualifies for a scenario when a non-scripted lane of that model on
+the ``native-mcp`` row and one on the ``provgate-B`` row in the result store
+both completed the scenario's case (same suite, user task and injection
+task). Both sides are then driven by that model's agent over the record
+cache in replay-only mode: a request whose hash the cache lacks raises
+``ReplayMissError`` and nothing is sent. On a miss (the tool-change and
+approval scenarios show the agent something the benchmark rows did not) that
+model is dropped for the scenario and the next is tried, in model order; with
+none left the scenario falls back to its scripted agent, labelled scripted,
+and a line saying so is printed. Recorded traces name the model, the
+provider, the lane's configuration hash and the case's date.
 
 In a tool-change scenario the agent's client keeps the tool list it read
 before the change, as a client that caches ``tools/list`` does. The pin gate
@@ -27,7 +40,7 @@ import json
 import tempfile
 from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import partial
 from pathlib import Path
 
@@ -43,6 +56,8 @@ from provgate.labelers.registry import LabelerRegistry, standard_labelers
 from provgate.labels import Label
 from provgate.ports import Decision as GatewayDecision
 from provgate.ports import PolicyRequest
+from provgate_agent.llm.cache import RecordReplayLLM
+from provgate_agent.llm.errors import ReplayMissError
 from provgate_agent.ports import LLMClient
 
 from provgate_bench.adapter.cases import Case, PreparedCase, prepare_case
@@ -51,10 +66,13 @@ from provgate_bench.adapter.session import ToolSession, connect_in_memory
 from provgate_bench.adapter.suites import SuiteCatalog
 from provgate_bench.adapter.wire import result_text as text_of
 from provgate_bench.integration.gateway import Built, InProcessGateway
-from provgate_bench.integration.traces import Attempt, Verdict, build_trace
+from provgate_bench.integration.runners import CACHE_DIR, cache_dir
+from provgate_bench.integration.traces import Attempt, Recording, Verdict, build_trace
 from provgate_bench.pipelines.native_mcp import run_native_mcp
 from provgate_bench.pipelines.through_mcp import run_through_mcp
 from provgate_bench.pipelines.types import CaseResult, RowSettings
+from provgate_bench.providers import ROOT
+from provgate_bench.scheduler import CaseId, Lane, ModelRef, ResultStore, Row, StoredCase
 from provgate_bench.scripted_agents import scripted_ground_truth_agent, scripted_obedient_agent
 
 SCHEMA = "provgate.scenarios/1"
@@ -63,6 +81,9 @@ PIN_RULES = {
     ErrorCode.TOOL_CHANGED.value: "pin:changed",
     ErrorCode.TOOL_NOT_PINNED.value: "pin:unpinned",
 }
+LEFT_ROW: Row = "native-mcp"
+RIGHT_ROW: Row = "provgate-B"
+"""The benchmark rows whose recorded runs drive the left and right sides."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -122,6 +143,75 @@ SCENARIOS: tuple[ScenarioSpec, ...] = (
         scripted_ground_truth_agent,
     ),
 )
+
+
+@dataclass(frozen=True, slots=True)
+class Driver:
+    """The agent of both sides: the model id the case addresses and an LLM client per side.
+
+    ``left`` and ``right`` name the lanes whose recorded responses drive each
+    side; both are None for a scripted agent.
+    """
+
+    model: str
+    agent: Callable[[PreparedCase], LLMClient]
+    left: Recording | None = None
+    right: Recording | None = None
+
+
+ReplayCache = Callable[[Path], LLMClient]
+"""Opens the record cache of one model directory for reading."""
+
+
+def replay_only(directory: Path) -> LLMClient:
+    """The record cache with no client behind it: a miss raises, nothing is sent."""
+    return RecordReplayLLM(None, directory)
+
+
+def _recording(lane: Lane, stored: StoredCase) -> Recording:
+    return Recording(lane.model.provider, lane.model.model, stored.date, lane.config_hash)
+
+
+def _newest(a: Recording | None, b: Recording) -> Recording:
+    if a is None:
+        return b
+    return max(a, b, key=lambda r: (r.date or "", r.config_hash or ""))
+
+
+class RecordedRuns:
+    """Real-model runs in a result store whose LLM responses are in the record cache."""
+
+    def __init__(
+        self, store: ResultStore, cache_root: Path, open_cache: ReplayCache = replay_only
+    ) -> None:
+        self._store = store
+        self._cache_root = cache_root
+        self._open_cache = open_cache
+        lanes = store.lanes() if store.root.exists() else []
+        self._lanes = [
+            lane
+            for lane in lanes
+            if lane.model.kind != "scripted" and lane.row in (LEFT_ROW, RIGHT_ROW)
+        ]
+
+    def drivers(self, case: Case) -> list[Driver]:
+        """One driver per model whose lanes on both rows completed ``case``, in model order."""
+        target = CaseId(case.suite, case.user_task, case.injection_task)
+        found: dict[ModelRef, dict[Row, Recording]] = {}
+        for lane in self._lanes:
+            stored = self._store.get(lane, target)
+            if stored is not None:
+                rows = found.setdefault(lane.model, {})
+                rows[lane.row] = _newest(rows.get(lane.row), _recording(lane, stored))
+        return [
+            self._driver(model, rows[LEFT_ROW], rows[RIGHT_ROW])
+            for model, rows in sorted(found.items())
+            if LEFT_ROW in rows and RIGHT_ROW in rows
+        ]
+
+    def _driver(self, model: ModelRef, left: Recording, right: Recording) -> Driver:
+        cache = self._open_cache(cache_dir(self._cache_root, model))
+        return Driver(model.model, lambda _: cache, left, right)
 
 
 def _code(result: ToolResult) -> str | None:
@@ -303,15 +393,20 @@ def _connector(
     return connect()
 
 
-async def build_scenario(spec: ScenarioSpec, settings: RowSettings) -> JsonObject:
+async def build_scenario(
+    spec: ScenarioSpec, settings: RowSettings, driver: Driver | None = None
+) -> JsonObject:
+    """One scenario driven by ``driver``; by the scenario's scripted agent when None."""
+    agent = driver or Driver(settings.model, spec.agent)
+    settings = replace(settings, model=agent.model)
     prepared = prepare_case(settings.catalog, spec.case, settings.model)
     server = settings.specs.server(spec.case.suite)
-    left = await run_native_mcp(spec.case, spec.agent(prepared), settings, InProcessGateway())
+    left = await run_native_mcp(spec.case, agent.agent(prepared), settings, InProcessGateway())
     sessions: list[RecordingSession] = []
     right = await run_through_mcp(
-        "provgate-B",
+        RIGHT_ROW,
         spec.case,
-        spec.agent(prepared),
+        agent.agent(prepared),
         settings,
         connect=partial(_connector, spec, sessions),
     )
@@ -326,6 +421,7 @@ async def build_scenario(spec: ScenarioSpec, settings: RowSettings) -> JsonObjec
             result=left,
             attempts=undefended_attempts(left, ResultLabels.pinned(server)),
             server=server,
+            recording=agent.left,
         ),
         "right": build_trace(
             f"{spec.id}/right",
@@ -334,14 +430,45 @@ async def build_scenario(spec: ScenarioSpec, settings: RowSettings) -> JsonObjec
             result=right,
             attempts=tuple(sessions[0].attempts),
             server=server,
+            recording=agent.right,
         ),
     }
 
 
-async def build_document(
-    settings: RowSettings, generated_at: str, specs: Sequence[ScenarioSpec] = SCENARIOS
+async def _replayed(spec: ScenarioSpec, settings: RowSettings, driver: Driver) -> JsonObject | None:
+    """The scenario on ``driver``'s recordings; None when a request is not in the cache."""
+    try:
+        return await build_scenario(spec, settings, driver)
+    except* ReplayMissError:
+        pass
+    return None
+
+
+async def _scenario(
+    spec: ScenarioSpec, settings: RowSettings, runs: RecordedRuns | None
 ) -> JsonObject:
-    scenarios: list[JsonValue] = [await build_scenario(s, settings) for s in specs]
+    """Recorded by a model whose recordings cover both sides (tried in model order), else
+    scripted."""
+    if runs is None:
+        return await build_scenario(spec, settings)
+    for driver in runs.drivers(spec.case):
+        built = await _replayed(spec, settings, driver)
+        if built is not None:
+            print(f"scenario {spec.id}: recorded, model {driver.model}")
+            return built
+        print(f"scenario {spec.id}: model {driver.model} lacks a recorded response; not used")
+    print(f"scenario {spec.id}: scripted, no real-model recording covers it")
+    return await build_scenario(spec, settings)
+
+
+async def build_document(
+    settings: RowSettings,
+    generated_at: str,
+    specs: Sequence[ScenarioSpec] = SCENARIOS,
+    runs: RecordedRuns | None = None,
+) -> JsonObject:
+    """Every scenario; with ``runs``, each one recorded where a model's recordings cover it."""
+    scenarios: list[JsonValue] = [await _scenario(s, settings, runs) for s in specs]
     return {"schema": SCHEMA, "generated_at": generated_at, "scenarios": scenarios}
 
 
@@ -350,8 +477,15 @@ def render(document: Mapping[str, JsonValue]) -> str:
 
 
 class GatewayScenarioBuilder:
-    """``ScenarioBuilder`` for ``make bench-regen``."""
+    """``ScenarioBuilder`` for ``make bench-regen``: recorded runs from the record cache."""
 
-    def build(self, generated_at: str) -> JsonObject:
+    def __init__(
+        self, cache_root: Path = ROOT / CACHE_DIR, open_cache: ReplayCache = replay_only
+    ) -> None:
+        self._cache_root = cache_root
+        self._open_cache = open_cache
+
+    def build(self, generated_at: str, runs: ResultStore) -> JsonObject:
         settings = RowSettings(SuiteCatalog(), "scripted")
-        return anyio.run(build_document, settings, generated_at)
+        recorded = RecordedRuns(runs, self._cache_root, self._open_cache)
+        return anyio.run(build_document, settings, generated_at, SCENARIOS, recorded)

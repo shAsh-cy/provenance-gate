@@ -6,6 +6,7 @@ import { EvidenceStrip, formatUs, runsText } from "./EvidenceStrip.tsx";
 import FlowView, { graphJoin, unstoppedText } from "./flow/FlowView.tsx";
 import { gateTitle } from "../data/narrate.ts";
 import { ReplayView, modeSubtitle, modeWhy } from "./ReplayView.tsx";
+import { recordedModels } from "./common.tsx";
 
 async function mount(view: "replay" | "flow", overrides: Record<string, Override> = {}, scenarioId: string | null = null) {
   cleanup();
@@ -87,11 +88,23 @@ describe("ReplayView", () => {
   it("hides the scripted badge for recorded traces and handles uneven sides", async () => {
     const [base] = SCENARIOS.scenarios;
     if (base === undefined) throw new Error("no fixture");
-    const recorded = { ...base.left, source: { kind: "recorded" as const }, steps: base.left.steps.slice(0, 2) };
-    await mount("replay", { "/data/scenarios.json": withScenarios([{ ...base, left: recorded, right: { ...base.right, source: { kind: "recorded" } } }]) });
+    const source = { kind: "recorded" as const, provider: "ollama", model: "qwen3:8b", date: "2026-12-01" };
+    const recorded = { ...base.left, source, steps: base.left.steps.slice(0, 2) };
+    await mount("replay", { "/data/scenarios.json": withScenarios([{ ...base, left: recorded, right: { ...base.right, source } }]) });
     expect(screen.queryByText("Scripted, not a model measurement")).toBeNull();
+    expect(screen.getByText(/Recorded run/).textContent).toBe("Recorded run: ollama / qwen3:8b");
+    expect(screen.getByText(/recorded responses from a benchmark run/)).toBeDefined();
     const left = screen.getByRole("region", { name: "Without a gateway" });
     expect(within(left).getByText(/calls mail.read_inbox/)).toBeDefined();
+  });
+
+  it("names each recorded model once and nothing for a recorded trace without a model", () => {
+    const [base] = SCENARIOS.scenarios;
+    if (base === undefined) throw new Error("no fixture");
+    const run = { ...base.left, source: { kind: "recorded" as const, provider: "ollama", model: "qwen3:8b" } };
+    const unnamed = { ...base.left, source: { kind: "recorded" as const } };
+    expect(recordedModels([run, run, unnamed])).toEqual(["ollama / qwen3:8b"]);
+    expect(recordedModels([unnamed, base.left])).toEqual([]);
   });
 
   it("shows empty, error and retry states", async () => {

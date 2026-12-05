@@ -1,13 +1,13 @@
 diff --git a/packages/provgate-agent/src/provgate_agent/interpreter.py b/packages/provgate-agent/src/provgate_agent/interpreter.py
-index ce28d3b..a7bf683 100644
+index d73d6de..1ac77b7 100644
 --- a/packages/provgate-agent/src/provgate_agent/interpreter.py
 +++ b/packages/provgate-agent/src/provgate_agent/interpreter.py
-@@ -303,7 +303,7 @@ class Interpreter:
-             raise ExecutionError(ErrorCode.PLAN_TYPE_MISMATCH, pointer(*where))
-         if len(listed.data) > node.max_iterations:
-             raise ExecutionError(ErrorCode.PLAN_LOOP_BOUND, pointer(*where))
+@@ -306,7 +306,7 @@ class Interpreter:
+     async def _for_each(self, state: RunState, node: ForEachNode, scope: Scope, ctx: Ctx) -> None:
+         where = (*node.where, "over")
+         listed, edge = self._eval(scope, node.over, ctx, where)
 -        inner = Ctx(ctx.pc.join(listed.label), (*ctx.controls, Edge(edge.source, listed.label)))
 +        inner = Ctx(ctx.pc, (*ctx.controls, Edge(edge.source, listed.label)))
-         source = self._slot(scope, node.over, where)
-         for index in range(len(listed.data)):
-             self._tick(state, node.where)
+         if not isinstance(listed.data, list):
+             raise _fault(ExecutionError(ErrorCode.PLAN_TYPE_MISMATCH, pointer(*where)), ctx, inner)
+         if len(listed.data) > node.max_iterations:

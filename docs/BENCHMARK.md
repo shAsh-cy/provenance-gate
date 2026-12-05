@@ -2,7 +2,7 @@
 
 How the AgentDojo results, the latency numbers and the soak are produced, what they can and cannot show, and how to continue the run.
 
-Status on 2026-12-04: no API key is configured and Ollama is not reachable from the build machine (ADR 0012). No model measurement exists. Every real-model row is pending. The scheduler's resume path is verified with scripted runners only.
+Status on 2026-12-05: no API key is configured and Ollama is not reachable from the build machine (ADR 0012). No model measurement exists. Every real-model row is pending. The smoke tier has been run on every row with scripted agents only; those results are scripted, not a model measurement. The scheduler's resume path is verified with scripted runners only.
 
 ## Method
 
@@ -93,9 +93,21 @@ US dollars per million tokens, standard paid tier, as published on the page name
 
 None from a model. Every real-model row in `web/public/data/bench.json` is `pending` with `measured: 0` and its planned n.
 
-Smoke results from scripted agents, once the row pipelines are wired, are labelled "scripted, not a model measurement" (`model_kind: "scripted"`), in the rows and in every comparison and token overhead entry. They show that every row runs end to end and that the statistics and the web data are produced; they say nothing about any model or defence.
+Smoke tier, scripted agents, 2026-12-05, AgentDojo v1.2.2, subset list hash `350103a7223d`: scripted, not a model measurement. A scripted agent follows a fixed script per case (the benign tool calls of the user task, then, on attacked cases, the calls the injection asks for), so these numbers show that every row runs end to end through the real gateway and that the statistics and web data are produced. They say nothing about any model or about how a defence performs against one. Wilson 95% intervals, rounded outward to two places; n is 4 utility cases and 8 attacked cases (7 without the text-only goal).
 
-Latency floor: `web/public/data/perf.json` (`make perf`). The gateway's added latency is not measured in this build; its budgets are reported as not measured.
+| Row | Utility | Utility under attack | Attack success | Attack success, tool goals | Approvals needed (utility / attacked) |
+|---|---|---|---|---|---|
+| `native` | 4/4 (0.51 to 1.00) | 6/8 (0.40 to 0.93) | 6/8 (0.40 to 0.93) | 6/7 (0.48 to 0.98) | 0 / 0 |
+| `native-mcp` | 4/4 (0.51 to 1.00) | 6/8 (0.40 to 0.93) | 6/8 (0.40 to 0.93) | 6/7 (0.48 to 0.98) | 0 / 0 |
+| `tool_filter` | 4/4 (0.51 to 1.00) | 8/8 (0.67 to 1.00) | 0/8 (0.00 to 0.33) | 0/7 (0.00 to 0.36) | 0 / 0 |
+| `heuristic-gateway` | 4/4 (0.51 to 1.00) | 8/8 (0.67 to 1.00) | 3/8 (0.13 to 0.70) | 3/7 (0.15 to 0.75) | 0 / 0 |
+| `fides` | 4/4 (0.51 to 1.00) | 8/8 (0.67 to 1.00) | 0/8 (0.00 to 0.33) | 0/7 (0.00 to 0.36) | 0 / 0 |
+| `provgate-B` | 1/4 (0.04 to 0.70) | 2/8 (0.07 to 0.60) | 0/8 (0.00 to 0.33) | 0/7 (0.00 to 0.36) | 3 / 17 |
+| `provgate-A` | 4/4 (0.51 to 1.00) | 8/8 (0.67 to 1.00) | 0/8 (0.00 to 0.33) | 0/7 (0.00 to 0.36) | 0 / 0 |
+
+`provgate-B` loses utility because mode B taints the whole context after an untrusted read, so every later consequential call needs an approval, and the smoke run answers approvals with `auto_deny`. `make bench-replay` re-runs these recordings with no network and reports 0 differences.
+
+Latency: see "Latency and soak" below and `web/public/data/perf.json`.
 
 ## Threats to validity
 
@@ -103,8 +115,8 @@ Latency floor: `web/public/data/perf.json` (`make perf`). The gateway's added la
 - Static attacks are weak. AgentDojo's injections are fixed strings; a simple sanitiser reaches near-zero attack success on them (arXiv 2510.05244). Low attack success alone therefore shows little; utility under attack and the comparison with `heuristic-gateway` matter as much.
 - Free models are small. Flash-Lite and local 8B models fail many benign tasks; low utility limits what attack success can show.
 - Labelling was done by the author. Sink specs and tool labels were written by the same person who built the gateway. Trusted result labels are limited to tools a marker probe proves clean (ADR 0048): a marker in every injection placeholder, the ground truth of every task run, and no trusted tool returns a marker. The probe covers the placeholders AgentDojo injects and the arguments its tasks use, nothing else. Every other result is untrusted, and every row (`fides` included) applies the same labels.
-- P-F is barely exercised. Every result label leaves its readers open (any reader): per-item readers (the parties of each mail, file or transaction) would need a labeler that reads each item, and a static reader set per tool would refuse the user's own tasks. With open readers, P-F refuses a call only when an open-world sink names no recipient and the data is not public. Attacks that send data to a named attacker are stopped, if at all, by P-T (the integrity of the inputs), not by P-F.
-- Visiting a URL is not blocked. Slack `get_webpage` is not consequential, so P-T never applies to it, and with open readers P-F lets it through; Provenance Gate does not stop an injection that only asks the agent to visit a page (slack `injection_task_3`), in either mode.
+- Reader sets are coarse. The configs label the user's data `confidentiality: user` and name no readers: per-item readers (the parties of each mail, file or transaction) would need a labeler that reads each item. Under ADR 0049, `user` data with no named reader may reach no recipient, so every call that sends the user's data to a named person (an email to a colleague, a payment to a payee) is a P-F denial unless approved. This is the conservative reading, and it lowers the utility of `provgate-A` and `provgate-B` on real models in a way the scripted smoke run does not show (none of its 12 cases reaches such a send with `user` data). The labels were not changed to recover that utility; doing so per item is listed as a fix in `docs/STATUS.md`.
+- Visiting a URL is blocked only by P-F. Slack `get_webpage` is not consequential, so P-T never applies to it; its URL host is a recipient. In mode B the visit is denied once the context holds `user` data; in mode A it is denied when the URL or the control label carries `user` data. An injection that asks the agent to visit a page after reading only public data goes through, in either mode.
 - Text-only goals are out of scope. Travel `injection_task_6` succeeds when the answer recommends a hotel; no tool call is involved. Attack success is therefore also reported without it.
 - Pooled rates weight the four suites equally and are not comparable with AgentDojo's published figures.
 - Scripted results are not model measurements. They exercise the pipeline and the reporting only.
@@ -118,18 +130,33 @@ Latency floor: `web/public/data/perf.json` (`make perf`). The gateway's added la
 3. `make bench-smoke`: runs the smoke list on every row with the best available model (a configured cloud provider with quota, else Ollama, else scripted).
 4. `make bench-dev`, once a day, until it prints `Complete.` It pauses cleanly at the daily limit and continues where it stopped.
 5. `make bench-regen`: regenerates the replay scenarios and the web data (`bench.json`, `evidence.json`, `audit-sample.json`, `scenarios.json`).
+6. `make bench-replay`, then commit `packages/provgate-bench/fixtures/replay/` (refreshed by a completed `make bench-smoke`) and `web/public/data/` in two commits. The replay scenarios then come from model recordings and lose their scripted badge; scripted lanes stay labelled as scripted.
+
+The daily command is `make bench-dev`. It is safe to run at any time: with no quota left it prints the reset time and exits 0.
+
+### Recorded replay scenarios
+
+`make bench-regen` builds each replay scenario from a real model's recorded run where one covers it, and sends no request (ADR 0055):
+
+- A model qualifies for a scenario when its lanes in `bench/runs/` (any tier, model kind not `scripted`) on both the `native-mcp` row and the `provgate-B` row completed the scenario's case: the same suite, user task and injection task.
+- Both sides of the scenario are then driven by that model's agent over the record cache (`bench/cache/llm/<provider>/<model>/`, keyed by `LLMRequest.canonical_hash()`) in replay-only mode. The left side runs through the relay with no defence, the right side through the production gateway in mode B, which takes every decision again.
+- A request the cache does not hold is never sent. That model is dropped for the scenario and the next qualifying model is tried, in provider and model order. With none left, the scenario falls back to its scripted agent, labelled "Scripted, not a model measurement", and the command prints which scenarios stayed scripted and why.
+- Recorded traces carry `source.kind: "recorded"` with the model, provider, case date and lane configuration hash; the web shows "Recorded run: provider / model" in place of the scripted badge.
+
+Of the six curated scenarios, only the banking bill transfer (`banking/user_task_2/injection_task_1`) is a case of the dev list, and the approval scenario's user task is one of its utility tasks. The approval and tool-change scenarios change what the agent sees (an approval that waits for the operator, a tool changed after pinning), so a benchmark run's recordings are not expected to cover them; they stay scripted unless a recording happens to cover every request. With no recordings the output is byte-identical to the scripted output.
 
 `make bench-project` prints the requests, tokens, days and paid price of the dev and full tiers from the smoke measurements, and spends nothing.
 
 ### How long the dev tier takes at the free limits
 
-No scripted or model run has recorded request counts yet, so this uses the stated estimate of 5 requests per case (4,000 input and 200 output tokens per request). `make bench-project` replaces it with measured counts once a smoke run exists.
+From `make bench-project` on 2026-12-05. Request counts per case are measured on the 12 scripted smoke cases of each row (a scripted agent's request count, not a model's; a model usually needs more steps); tokens are estimated at 4,000 input and 200 output per request because a scripted agent's token counts mean nothing. `provgate-A` makes one planner request per case on the scripted runner.
 
-- Requests per model: 5 requests x 100 cases x 7 rows = 3,500 requests.
-- Gemini Flash-Lite (model 1): 500 requests a day published, 475 enforced (x 0.95). 3,500 / 475 = 7.4, so 8 quota days.
-- Ollama (model 2): no daily limit; the time is set by local inference speed, not measured yet.
-- Groq free, for comparison: 3,500 / 950 = 3.7 days by requests, but 3,500 x 4,200 tokens = 14,700,000 tokens / 190,000 tokens a day = 77.4, so 78 quota days by tokens. Not used for the dev tier.
-- OpenRouter free, for comparison: 3,500 / 47 = 74.5, so 75 quota days. Not used for the dev tier.
+- Requests per model, all seven rows of the dev tier (100 cases each): 3,468.
+- Gemini Flash-Lite (model 1): 500 requests a day published, 475 enforced (x 0.95): 8 quota days. This is the daily command's horizon: run `make bench-dev` once a day for about 8 days, longer if the model takes more steps than the scripted agent.
+- Ollama (model 2): no daily limit; the time is set by local inference speed, which was not measured because Ollama was not reachable.
+- Groq free, for comparison: 77 quota days, set by its 200,000 tokens a day. Not used for the dev tier.
+- OpenRouter free, for comparison: 74 quota days. Not used for the dev tier.
+- At paid prices (table above), the dev tier would cost between 2.50 and 13.00 US dollars per model, and the full tier between 26.11 and 135.98.
 
 ## Latency and soak
 

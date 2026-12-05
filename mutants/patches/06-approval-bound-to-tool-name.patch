@@ -1,18 +1,19 @@
 diff --git a/packages/provgate/src/provgate/approvals/broker.py b/packages/provgate/src/provgate/approvals/broker.py
-index 9ba508e..8d92d67 100644
+index 7c19976..02a9644 100644
 --- a/packages/provgate/src/provgate/approvals/broker.py
 +++ b/packages/provgate/src/provgate/approvals/broker.py
-@@ -56,16 +56,7 @@ def _label_json(arg: ArgLabel) -> JsonValue:
- 
- def canonical_call_hash(call: ToolCall, arg_labels: Iterable[ArgLabel]) -> str:
-     """SHA-256 of canonical (server id, tool, arguments, argument labels, context id)."""
--    labels = sorted((_label_json(a) for a in arg_labels), key=canonical_hash)
+@@ -67,17 +67,7 @@ def canonical_call_hash(call: ToolCall, arg_labels: Iterable[ArgLabel], control:
+     labels: list[JsonValue] = sorted(
+         ([a.path, *_label_json(a.label)] for a in arg_labels), key=canonical_hash
+     )
 -    return canonical_hash(
 -        {
 -            "server_id": call.server_id,
 -            "tool": call.tool,
 -            "arguments": call.arguments,
 -            "arg_labels": labels,
+-            "control_label": _label_json(control),
+-            "meta": call.meta,
 -            "context_id": call.context_id,
 -        }
 -    )

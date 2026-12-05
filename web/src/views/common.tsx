@@ -1,5 +1,6 @@
 // Pieces shared by several views: the data-file gate (loading, no data yet,
-// error), the scenario picker and the scripted-recording badge.
+// error), the scenario picker and the badge naming a trace's source (scripted
+// or a model's recorded run).
 import type { ReactNode } from "react";
 import { Badge, Button, EmptyState, ErrorState, Tooltip } from "../components/index.ts";
 import { IconInfo } from "../components/icons.tsx";
@@ -76,8 +77,17 @@ export function ScenarioPicker({ scenarios, selected, onSelect }: { scenarios: r
   );
 }
 
-export function ScriptedBadge({ traces }: { traces: readonly Trace[] }) {
-  if (!traces.some((t) => t.source.kind === "scripted")) return null;
+/** "provider / model" for each distinct model whose recorded responses drove a trace. */
+export function recordedModels(traces: readonly Trace[]): string[] {
+  const names = traces
+    .filter((t) => t.source.kind === "recorded" && t.source.model)
+    .map((t) => [t.source.provider, t.source.model].filter(Boolean).join(" / "));
+  return [...new Set(names)];
+}
+
+/** Says where a trace's agent came from: a scripted planner, or a model's recorded run. */
+export function SourceBadge({ traces }: { traces: readonly Trace[] }) {
+  if (!traces.some((t) => t.source.kind === "scripted")) return <RecordedBadge traces={traces} />;
   return (
     <Tooltip
       align="start"
@@ -88,6 +98,26 @@ export function ScriptedBadge({ traces }: { traces: readonly Trace[] }) {
           <Badge tone="warn">
             <IconInfo />
             Scripted, not a model measurement
+          </Badge>
+        </button>
+      )}
+    </Tooltip>
+  );
+}
+
+function RecordedBadge({ traces }: { traces: readonly Trace[] }) {
+  const models = recordedModels(traces);
+  if (models.length === 0) return null;
+  return (
+    <Tooltip
+      align="start"
+      content="A language model's recorded responses from a benchmark run drove this trace, replayed with no network. The gateway's decisions were taken again."
+    >
+      {(describedBy) => (
+        <button type="button" className="badge-button" aria-describedby={describedBy}>
+          <Badge tone="neutral">
+            <IconInfo />
+            Recorded run: {models.join(", ")}
           </Badge>
         </button>
       )}

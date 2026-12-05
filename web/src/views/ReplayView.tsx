@@ -8,7 +8,7 @@ import { narrate, replayRows, rowAt, vectorName, verdictAt, type ReplayRow } fro
 import type { StepKind, StepOutcome, Trace, TraceStep } from "../data/types.ts";
 import type { AppStore } from "../state/appStore.ts";
 import { useStore } from "../store.ts";
-import { DataGate, ScenarioPicker, ScriptedBadge, pickScenario } from "./common.tsx";
+import { DataGate, ScenarioPicker, SourceBadge, pickScenario } from "./common.tsx";
 
 const KIND_TEXT: Record<StepKind, string> = {
   user: "User request",
@@ -266,7 +266,7 @@ export function ReplayView({ store }: { store: AppStore }) {
                   store.selectScenario(id);
                 }}
               />
-              <ScriptedBadge traces={[scenario.left, scenario.right]} />
+              <SourceBadge traces={[scenario.left, scenario.right]} />
             </div>
             <div className="replay__intro">
               <p className="eyebrow">

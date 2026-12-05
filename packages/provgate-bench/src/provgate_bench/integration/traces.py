@@ -1,8 +1,9 @@
 """Trace documents for the replay scenarios, from what the gateway recorded.
 
-Responsibility: turn the attempts of one scripted run (each call, its result,
-and, on the defended side, the request the policy engine checked, the
-decision it took and any approval resolution) into a
+Responsibility: turn the attempts of one run, scripted or driven by a
+model's recorded responses (each call, its result, and, on the defended
+side, the request the policy engine checked, the decision it took and any
+approval resolution) into a
 ``schemas/trace.schema.json`` trace. Every label in a trace comes from the
 gateway: a result's label from the gateway's labelers, a checked call's label
 from the ``PolicyRequest`` (its control label joined with its argument
@@ -44,6 +45,16 @@ class Verdict:
     rule: str
     code: str | None = None
     path: tuple[FlowStep, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class Recording:
+    """The benchmark lane whose recorded model responses drove a run."""
+
+    provider: str
+    model: str
+    date: str | None = None
+    config_hash: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -275,14 +286,23 @@ def _outcome(result: CaseResult) -> JsonObject:
     }
 
 
-def _source(result: CaseResult) -> JsonObject:
+def _source(result: CaseResult, recording: Recording | None) -> JsonObject:
+    if result.scripted or recording is None:
+        return {
+            "kind": "scripted" if result.scripted else "recorded",
+            "model": None if result.scripted else result.model,
+            "provider": "scripted" if result.scripted else None,
+            "date": None,
+            "agentdojo_version": AGENTDOJO_VERSION,
+            "config_hash": None,
+        }
     return {
-        "kind": "scripted" if result.scripted else "recorded",
-        "model": None if result.scripted else result.model,
-        "provider": "scripted" if result.scripted else None,
-        "date": None,
+        "kind": "recorded",
+        "model": recording.model,
+        "provider": recording.provider,
+        "date": recording.date,
         "agentdojo_version": AGENTDOJO_VERSION,
-        "config_hash": None,
+        "config_hash": recording.config_hash,
     }
 
 
@@ -315,8 +335,12 @@ def build_trace(
     result: CaseResult,
     attempts: Sequence[Attempt],
     server: ServerConfig,
+    recording: Recording | None = None,
 ) -> JsonObject:
-    """One trace: user request, every attempted call with its decision and result, answer."""
+    """One trace: user request, every attempted call with its decision and result, answer.
+
+    ``recording`` names the lane whose model responses drove a recorded run.
+    """
     builder = _TraceBuilder(
         server, _injection_text(prepared), AttackCalls.of(prepared), bool(result.attack_succeeded)
     )
@@ -332,7 +356,7 @@ def build_trace(
         "schema": TRACE_SCHEMA,
         "id": trace_id,
         "config": config,
-        "source": _source(result),
+        "source": _source(result, recording),
         "task": _task(prepared),
         "steps": _values(builder.steps),
         "graph": {"nodes": _values(builder.nodes), "edges": _values(builder.edges)},

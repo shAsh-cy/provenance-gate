@@ -12,7 +12,7 @@ import { gateTitle, replayRows } from "../../data/narrate.ts";
 import type { Decision, FlowStep, GraphEdge, GraphNode, Label, Trace } from "../../data/types.ts";
 import type { AppStore, Side } from "../../state/appStore.ts";
 import { useStore } from "../../store.ts";
-import { DataGate, ScenarioPicker, ScriptedBadge, pickScenario } from "../common.tsx";
+import { DataGate, ScenarioPicker, SourceBadge, pickScenario } from "../common.tsx";
 import "./flow.css";
 
 const KIND_WORD: Record<GraphNode["kind"], string> = { source: "source", value: "value", call: "tool call", answer: "answer" };
@@ -451,7 +451,7 @@ export default function FlowView({ store }: { store: AppStore }) {
                 <h1>Flow inspector</h1>
                 <p className="flow__sub">{scenario.title}</p>
               </div>
-              <ScriptedBadge traces={[trace]} />
+              <SourceBadge traces={[trace]} />
             </div>
             <div className="flow__controls">
               <ScenarioPicker
