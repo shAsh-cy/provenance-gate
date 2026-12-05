@@ -41,6 +41,7 @@ const PAIRS: [string, string, number][] = [
   ["accent", "surface", 4.5],
   ["accent", "bg", 4.5],
   ["on-accent", "accent", 4.5],
+  ["disabled-fg", "disabled-bg", 4.5],
   ["ok", "ok-bg", 4.5],
   ["danger", "danger-bg", 4.5],
   ["warn", "warn-bg", 4.5],

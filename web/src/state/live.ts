@@ -27,6 +27,8 @@ export interface LiveState {
   decisions: DecisionEvent[];
   approvals: ApprovalItem[];
   events: number;
+  /** Decision events received, including any no longer kept in `decisions`. */
+  decisionsSeen: number;
 }
 
 export const MAX_DECISIONS = 200;
@@ -43,6 +45,7 @@ export function initialLive(port: string | null): LiveState {
     decisions: [],
     approvals: [],
     events: 0,
+    decisionsSeen: 0,
   };
 }
 
@@ -66,7 +69,7 @@ export function applyEvent(state: LiveState, event: GatewayEvent): LiveState {
       }
       return { ...next, phase: "connected", hello: event };
     case "decision":
-      return { ...next, decisions: [event, ...state.decisions].slice(0, MAX_DECISIONS) };
+      return { ...next, decisions: [event, ...state.decisions].slice(0, MAX_DECISIONS), decisionsSeen: state.decisionsSeen + 1 };
     case "approval_requested":
       return {
         ...next,
@@ -84,6 +87,14 @@ export function applyEvent(state: LiveState, event: GatewayEvent): LiveState {
 
 export function setApprovalStatus(state: LiveState, id: string, status: ApprovalStatus): LiveState {
   return { ...state, approvals: state.approvals.map((a) => (a.request.approval_id === id ? { ...a, status } : a)) };
+}
+
+const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+/** "3 decisions, 1 other event": decisions apart from everything else the stream sent. */
+export function eventCountText(state: Pick<LiveState, "events" | "decisionsSeen">): string {
+  const other = state.events - state.decisionsSeen;
+  return `${count(state.decisionsSeen, "decision", "decisions")}, ${count(other, "other event", "other events")}`;
 }
 
 export function validPort(port: string): boolean {

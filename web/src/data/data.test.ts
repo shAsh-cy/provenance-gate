@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import vectors from "../fixtures/canonical-vectors.json";
-import { AUDIT, nodeDigest } from "../testing.ts";
+import { AUDIT, FIXTURES, nodeDigest, shipped } from "../testing.ts";
 import { TAMPER_INDEX, recordHash, tamper, verifyChain } from "./audit.ts";
 import { canonicalJson, pythonFloat, sha256Hex } from "./canonical.ts";
 import { confidentialityWords, join, labelWords, ruleMeaning } from "./labels.ts";
@@ -119,5 +119,20 @@ describe("SseParser", () => {
     expect(p.feed("data\r")).toEqual([]);
     expect(p.feed("\n\rdata: x\r\r")).toEqual([{ event: "message", data: "" }]);
     expect(p.feed("\n\nid: 4\nretry: 10\n\n")).toEqual([{ event: "message", data: "x" }]);
+  });
+});
+
+describe("test fixtures and shipped data", () => {
+  // Unit and Playwright tests read src/fixtures; the site and its screenshots
+  // read web/public/data. The two must never be the same files.
+  it.each(Object.keys(FIXTURES))("%s ships generated data, not the test fixture", (url) => {
+    const name = url.replace("/data/", "");
+    const real = shipped(name);
+    expect(JSON.stringify(real)).not.toBe(JSON.stringify(FIXTURES[url]));
+    expect(JSON.stringify(real)).not.toContain("Sample data for web tests");
+  });
+
+  it("marks the fixture bench as sample data", () => {
+    expect((FIXTURES["/data/bench.json"] as { note?: string }).note).toBe("Sample data for web tests.");
   });
 });

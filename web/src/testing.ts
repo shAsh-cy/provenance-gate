@@ -1,6 +1,8 @@
 // Test helpers: a fetch backed by the sample fixtures and a store factory.
 // Used by unit tests only; the app never imports this module.
 import { webcrypto } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import type { Digest } from "./data/canonical.ts";
 import type { Fetch } from "./data/load.ts";
 import audit from "./fixtures/audit-sample.json";
@@ -16,6 +18,11 @@ export const BENCH = bench as BenchFile;
 export const PERF = perf as PerfFile;
 export const EVIDENCE = evidence as EvidenceFile;
 export const AUDIT = audit as AuditSampleFile;
+
+/** A data file the site ships (web/public/data), for tests that must hold on real generator output. */
+export function shipped(name: string): unknown {
+  return JSON.parse(readFileSync(join(import.meta.dirname, "..", "public", "data", name), "utf8"));
+}
 
 export const FIXTURES: Record<string, unknown> = {
   "/data/scenarios.json": SCENARIOS,

@@ -1,6 +1,8 @@
-// Playwright support: serve the sample fixtures as /data/*.json in any state,
-// and run a small fake gateway that speaks the /events and /approvals API with
-// CORS, so the Live view can be driven end to end without the real gateway.
+// Playwright support: serve /data/*.json in any state, either the files the
+// site ships (web/public/data, used for screenshots) or the unit-test
+// fixtures (src/fixtures, sample data that only tests read), and run a small
+// fake gateway that speaks the /events and /approvals API with CORS, so the
+// Live view can be driven end to end without the real gateway.
 import { readFileSync } from "node:fs";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
@@ -8,6 +10,7 @@ import { join } from "node:path";
 import type { Page } from "@playwright/test";
 
 const FIXTURES = join(import.meta.dirname, "..", "src", "fixtures");
+const SHIPPED = join(import.meta.dirname, "..", "public", "data");
 
 export const FILES = {
   scenarios: "scenarios.json",
@@ -18,12 +21,21 @@ export const FILES = {
 } as const;
 export type FileKey = keyof typeof FILES;
 
+/** A unit-test fixture file: sample data for tests, never what the site ships. */
 export function fixture(key: FileKey): unknown {
   return JSON.parse(readFileSync(join(FIXTURES, FILES[key]), "utf8"));
 }
 
-/** loaded: the fixture; loading: never answers; nodata: 404; error: HTTP 500; or a JSON body. */
-export type DataMode = "loaded" | "loading" | "nodata" | "error" | { json: unknown };
+/** A data file as the site ships it in web/public/data. */
+export function shipped(key: FileKey): unknown {
+  return JSON.parse(readFileSync(join(SHIPPED, FILES[key]), "utf8"));
+}
+
+/**
+ * loaded: the unit-test fixture; shipped: the file in web/public/data;
+ * loading: never answers; nodata: 404; error: HTTP 500; or a JSON body.
+ */
+export type DataMode = "loaded" | "shipped" | "loading" | "nodata" | "error" | { json: unknown };
 
 export async function serveData(page: Page, mode: DataMode | Partial<Record<FileKey, DataMode>>, fallback: DataMode = "loaded"): Promise<void> {
   const modeFor = (key: FileKey): DataMode => (typeof mode === "string" || "json" in mode ? mode : (mode)[key] ?? fallback);
@@ -33,7 +45,8 @@ export async function serveData(page: Page, mode: DataMode | Partial<Record<File
       if (m === "loading") return;
       if (m === "nodata") return route.fulfill({ status: 404, body: "not found" });
       if (m === "error") return route.fulfill({ status: 500, body: "server error" });
-      const body = m === "loaded" ? readFileSync(join(FIXTURES, FILES[key]), "utf8") : JSON.stringify(m.json);
+      const body =
+        m === "loaded" ? readFileSync(join(FIXTURES, FILES[key]), "utf8") : m === "shipped" ? readFileSync(join(SHIPPED, FILES[key]), "utf8") : JSON.stringify(m.json);
       return route.fulfill({ status: 200, contentType: "application/json", body });
     });
   }

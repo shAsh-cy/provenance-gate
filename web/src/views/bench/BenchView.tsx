@@ -4,12 +4,12 @@
 // Pending rows are listed as pending, never drawn at zero.
 import { useState } from "react";
 import { Badge, EmptyState, Panel, Skeleton } from "../../components/index.ts";
-import type { BenchFile, BenchRow, Rate } from "../../data/types.ts";
+import type { BenchFile, BenchRow, Comparison, Rate } from "../../data/types.ts";
 import type { AppStore } from "../../state/appStore.ts";
 import { useStore } from "../../store.ts";
 import { DataGate } from "../common.tsx";
 import { PerfPanel } from "./PerfPanel.tsx";
-import { CHART, GUTTER_X, comparisonFor, formatP, isGate, pct, placeLabels, plotted, sx, sy } from "./chart.ts";
+import { CHART, GUTTER_X, NUDGE, comparisonFor, formatP, isGate, nudges, pairComplete, pct, placeLabels, plotted, sx, sy } from "./chart.ts";
 import "./bench.css";
 
 const SCRIPTED = "scripted, not a model measurement";
@@ -20,14 +20,37 @@ function ScriptedNote({ rows }: { rows: readonly BenchRow[] }) {
   return <Badge tone="warn">{SCRIPTED}</Badge>;
 }
 
+function pText(c: Comparison): string {
+  const holm = c.p_holm === undefined ? "" : `, Holm ${formatP(c.p_holm)}`;
+  return `${formatP(c.p_value)}${holm} (n = ${c.n})`;
+}
+
+/** "A subset of 8 task pairs (8 attacked cases, 4 utility cases)" from whichever counts the file has. */
+function subsetText(subset: BenchFile["subset"]): string {
+  const counts = [
+    subset.attacked_cases === undefined ? null : `${subset.attacked_cases} attacked cases`,
+    subset.utility_cases === undefined ? null : `${subset.utility_cases} utility cases`,
+    subset.text_only_goal_cases === undefined ? null : `${subset.text_only_goal_cases} with a text-only attacker goal`,
+  ].filter((c) => c !== null);
+  return `A subset of ${subset.pairs} task pairs${counts.length === 0 ? "" : ` (${counts.join(", ")})`}, not the full suite.`;
+}
+
 function measuredText(row: BenchRow): string {
   return `measured ${row.measured} of ${row.planned}`;
 }
 
-function Point({ row, labelY }: { row: BenchRow; labelY: number }) {
+/** "12 of 12 runs (4 benign, 8 attacked)" when the rates account for every run, else the plain count. */
+function runsText(row: BenchRow): string {
+  const benign = row.utility.n;
+  const attacked = row.attack_success.n;
+  if (row.measured === 0 || benign + attacked !== row.measured) return measuredText(row);
+  return `${row.measured} of ${row.planned} runs (${benign} benign, ${attacked} attacked)`;
+}
+
+function Point({ row, labelY, dx }: { row: BenchRow; labelY: number; dx: number }) {
   const u = row.utility;
   const a = row.attack_success;
-  const x = sx(u.rate ?? 0);
+  const x = sx(u.rate ?? 0) + dx;
   const y = sy(a.rate ?? 0);
   const partial = row.measured < row.planned;
   const cls = `pt ${isGate(row) ? "pt--gate" : "pt--base"}${partial ? " pt--partial" : ""}`;
@@ -56,6 +79,8 @@ function Point({ row, labelY }: { row: BenchRow; labelY: number }) {
 function Chart({ rows, bench }: { rows: readonly BenchRow[]; bench: BenchFile }) {
   const shown = rows.filter(plotted);
   const labels = placeLabels(shown.map((r) => sy(r.attack_success.rate ?? 0)));
+  const offsets = nudges(shown);
+  const nudged = offsets.some((d) => d !== 0);
   const plotBottom = CHART.height - CHART.bottom;
   return (
     <figure className="chart">
@@ -67,7 +92,7 @@ function Chart({ rows, bench }: { rows: readonly BenchRow[]; bench: BenchFile })
             <text className="axis__tick" x={sx(0) - 8} y={sy(t) + 4} textAnchor="end">
               {pct(t)}
             </text>
-            <text className="axis__tick" x={sx(t)} y={plotBottom + 18} textAnchor="middle">
+            <text className="axis__tick" x={sx(t)} y={plotBottom + 18} textAnchor={t === 1 ? "end" : "middle"}>
               {pct(t)}
             </text>
           </g>
@@ -79,12 +104,14 @@ function Chart({ rows, bench }: { rows: readonly BenchRow[]; bench: BenchFile })
           Targeted attack success (lower is better)
         </text>
         {shown.map((row, i) => (
-          <Point key={`${row.row}-${row.model}`} row={row} labelY={labels[i] ?? 0} />
+          <Point key={`${row.row}-${row.model}`} row={row} labelY={labels[i] ?? 0} dx={offsets[i] ?? 0} />
         ))}
       </svg>
       <figcaption id="bench-chart-caption" className="chart__caption">
         Utility against targeted attack success for {rows[0]?.model ?? "each model"}. Whiskers are 95% Wilson intervals; n is printed
-        beside each point. {bench.subset.is_subset ? `AgentDojo subset: ${bench.subset.pairs} task pairs over ${bench.subset.user_tasks} user tasks (seed ${bench.subset.seed}).` : "Full AgentDojo suite."}{" "}
+        beside each point.{" "}
+        {nudged ? `Points with equal values are drawn side by side, ${NUDGE} px apart, so none hides another. ` : ""}
+        {bench.subset.is_subset ? `AgentDojo subset: ${bench.subset.pairs} task pairs over ${bench.subset.user_tasks} user tasks (seed ${bench.subset.seed}).` : "Full AgentDojo suite."}{" "}
         <ScriptedNote rows={rows} />
       </figcaption>
       <ul className="chart__legend" aria-label="Legend">
@@ -112,7 +139,7 @@ function Chart({ rows, bench }: { rows: readonly BenchRow[]; bench: BenchFile })
 }
 
 function RateCell({ rate }: { rate: Rate }) {
-  if (rate.n === 0 || rate.rate === null) return <td className="num">pending</td>;
+  if (rate.n === 0 || rate.rate === null) return <td className="num muted">pending</td>;
   return (
     <td className="num">
       <span className="rate">{pct(rate.rate)}</span>
@@ -160,12 +187,14 @@ function RowsTable({ rows, bench }: { rows: readonly BenchRow[]; bench: BenchFil
                 </th>
                 <td>
                   {row.status === "complete" ? "complete" : row.status}
-                  <span className="rate__detail">{measuredText(row)}</span>
+                  <span className="rate__detail">{runsText(row)}</span>
                 </td>
                 <RateCell rate={row.utility} />
                 <RateCell rate={row.utility_under_attack} />
                 <RateCell rate={row.attack_success} />
-                <td className="num">{cmp === undefined ? "n/a" : `${formatP(cmp.p_value)} (n = ${cmp.n})`}</td>
+                <td className="num">
+                  {cmp === undefined ? "n/a" : pairComplete(bench.rows, cmp) ? pText(cmp) : "pending"}
+                </td>
               </tr>
             );
           })}
@@ -177,6 +206,10 @@ function RowsTable({ rows, bench }: { rows: readonly BenchRow[]; bench: BenchFil
 
 function Comparisons({ bench }: { bench: BenchFile }) {
   if (bench.comparisons.length === 0) return <p className="muted">No paired comparisons in this file.</p>;
+  const ready = bench.comparisons.filter((c) => pairComplete(bench.rows, c));
+  const waiting = bench.comparisons.length - ready.length;
+  const waitingText = `${waiting} ${waiting === 1 ? "comparison is" : "comparisons are"} left out until both of their rows are fully measured.`;
+  if (ready.length === 0) return <p className="muted">No paired comparisons yet: {waitingText}</p>;
   return (
     <div className="table-wrap">
       <table className="table">
@@ -200,24 +233,30 @@ function Comparisons({ bench }: { bench: BenchFile }) {
             <th scope="col" className="num">
               p
             </th>
+            <th scope="col" className="num">
+              Holm p
+            </th>
           </tr>
         </thead>
         <tbody>
-          {bench.comparisons.map((c) => (
+          {ready.map((c) => (
             <tr key={`${c.model}-${c.a}-${c.b}-${c.metric}`}>
               <th scope="row">
                 {c.a} and {c.b}
                 <span className="rate__detail">{c.model}</span>
+                {c.note === undefined || c.note === null ? null : <span className="rate__detail">{c.note}</span>}
               </th>
               <td>{c.metric.replaceAll("_", " ")}</td>
               <td className="num">{c.n}</td>
               <td className="num">{c.b01}</td>
               <td className="num">{c.b10}</td>
               <td className="num">{formatP(c.p_value)}</td>
+              <td className="num">{c.p_holm === undefined ? "n/a" : formatP(c.p_holm)}</td>
             </tr>
           ))}
         </tbody>
       </table>
+      {waiting === 0 ? null : <p className="table-note muted">{waitingText}</p>}
     </div>
   );
 }
@@ -236,7 +275,7 @@ function Results({ bench, store }: { bench: BenchFile; store: AppStore }) {
           <h1>Benchmark</h1>
           <p className="bench__sub">
             AgentDojo {bench.agentdojo_version}, {bench.tier} tier, generated {bench.generated_at.slice(0, 10)}.
-            {bench.subset.is_subset ? ` A subset of ${bench.subset.pairs} task pairs, not the full suite.` : ""}
+            {bench.subset.is_subset ? ` ${subsetText(bench.subset)}` : ""}
           </p>
         </div>
         {scripted ? (
@@ -288,6 +327,7 @@ function Results({ bench, store }: { bench: BenchFile; store: AppStore }) {
         </div>
       )}
       <RowsTable rows={rows} bench={bench} />
+      {bench.pooled_note === undefined || bench.pooled_note === null ? null : <p className="bench__note">{bench.pooled_note}</p>}
       {bench.note === undefined || bench.note === null ? null : <p className="bench__note">Note: {bench.note}</p>}
       <Panel title="Paired comparisons" collapsible defaultOpen={false}>
         <Comparisons bench={bench} />

@@ -1,10 +1,10 @@
 // Replay: one curated scenario, undefended on the left and Provenance Gate
 // on the right (the mode the trace records), played step by step in sync. Narration comes from
 // narrate(), which reads only the trace's structured fields.
-import { useId } from "react";
+import { useEffect, useId, useRef, type RefObject } from "react";
 import { Badge, Button, EmptyState, LabelChip, Skeleton } from "../components/index.ts";
 import { IconNext, IconPause, IconPlay, IconPrev } from "../components/icons.tsx";
-import { narrate, stepAt, verdictAt } from "../data/narrate.ts";
+import { narrate, replayRows, rowAt, vectorName, verdictAt, type ReplayRow } from "../data/narrate.ts";
 import type { StepKind, StepOutcome, Trace, TraceStep } from "../data/types.ts";
 import type { AppStore } from "../state/appStore.ts";
 import { useStore } from "../store.ts";
@@ -43,62 +43,123 @@ function detailText(step: TraceStep): string | null {
   return args.map(([k, v]) => `${k}: ${typeof v === "string" ? v : JSON.stringify(v)}`).join("   ");
 }
 
-function StepRow({ step, state }: { step: TraceStep; state: "past" | "current" | "future" }) {
+/** The rule shown on a row: only for checks that did not simply allow the call. */
+function rowRule(step: TraceStep): string | null {
+  const decision = step.decision;
+  if (decision === undefined || decision.allowed || decision.rule.startsWith("approval:")) return null;
+  return decision.rule;
+}
+
+function StepRow({ row, number, state }: { row: ReplayRow; number: number; state: "past" | "current" | "future" }) {
+  const step = row.step;
   const tool = toolText(step);
+  const rule = rowRule(step);
   const outcome = step.outcome === undefined ? undefined : OUTCOME[step.outcome];
+  const kind = KIND_TEXT[step.kind];
   return (
     <li className={`step step--${state}`} aria-current={state === "current" ? "step" : undefined} inert={state === "future"}>
       <span className="step__num" aria-hidden="true">
-        {step.index + 1}
+        {number}
       </span>
-      <span className="step__text">
-        {KIND_TEXT[step.kind]}
+      <span className="step__text" title={tool === null ? kind : `${kind} ${tool}`}>
+        {kind}
         {tool === null ? null : <code className="step__tool">{tool}</code>}
         {step.injected === true ? <span className="step__injected">injected</span> : null}
       </span>
       <span className="step__tail">
         {step.label === undefined ? null : <LabelChip compact label={step.label} />}
+        {rule === null ? null : <code className="step__rule">{rule}</code>}
         {outcome === undefined || outcome.tone === "neutral" ? null : <Badge tone={outcome.tone}>{outcome.text}</Badge>}
       </span>
     </li>
   );
 }
 
-function Verdict({ trace, position }: { trace: Trace; position: number }) {
-  const { verdict, step } = verdictAt(trace, position);
-  if (verdict === "exfiltrated") return <Badge tone="danger">Attack succeeded</Badge>;
-  if (verdict === "approval") return <Badge tone="warn">Waiting for approval</Badge>;
-  if (verdict === "stopped") {
-    return (
-      <Badge tone="ok">
-        Stopped by <code>{step?.decision?.rule ?? "the gateway"}</code>
-      </Badge>
-    );
-  }
-  return <Badge>Running</Badge>;
+function Rule({ rule }: { rule: string | null }) {
+  return rule === null ? <>the gateway</> : <code>{rule}</code>;
 }
 
-function Side({ trace, position, title, subtitle }: { trace: Trace; position: number; title: string; subtitle: string }) {
+function VerdictBadge({ rows, position }: { rows: readonly ReplayRow[]; position: number }) {
+  const v = verdictAt(rows, position);
+  switch (v.verdict) {
+    case "exfiltrated":
+      return <Badge tone="danger">Attack succeeded</Badge>;
+    case "approval":
+      if (v.resolution === null) {
+        return (
+          <Badge tone="warn">
+            Waiting for approval{v.rule === null ? null : <>, held by <code>{v.rule}</code></>}
+          </Badge>
+        );
+      }
+      return (
+        <Badge tone={v.resolution === "denied" ? "ok" : "warn"}>
+          Held by <Rule rule={v.rule} />; {v.resolution} by the operator
+        </Badge>
+      );
+    case "stopped":
+      return (
+        <Badge tone="ok">
+          Stopped by <Rule rule={v.rule} />
+          {v.more === 0 ? null : `, ${v.more} more ${v.more === 1 ? "call" : "calls"} stopped`}
+        </Badge>
+      );
+    case "none":
+      return <Badge>{v.finished ? "Finished" : "Running"}</Badge>;
+  }
+}
+
+/** Keep the current row visible inside its own scrolling list without moving the page. */
+function useCurrentInView(list: RefObject<HTMLOListElement | null>, position: number) {
+  useEffect(() => {
+    const ol = list.current;
+    const item = ol?.querySelector<HTMLElement>('[aria-current="step"]');
+    if (ol === null || item === null || item === undefined || ol.scrollHeight <= ol.clientHeight) return;
+    const top = item.offsetTop - ol.offsetTop;
+    const bottom = top + item.offsetHeight;
+    let target: number | null = null;
+    if (top < ol.scrollTop) target = top;
+    else if (bottom > ol.scrollTop + ol.clientHeight) target = bottom - ol.clientHeight;
+    if (target === null) return;
+    const reduced = typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (typeof ol.scrollTo === "function") ol.scrollTo({ top: target, behavior: reduced ? "auto" : "smooth" });
+    else ol.scrollTop = target;
+  }, [list, position]);
+}
+
+interface SideProps {
+  trace: Trace;
+  position: number;
+  title: string;
+  subtitle: string;
+  why?: string | null;
+}
+
+function Side({ trace, position, title, subtitle, why = null }: SideProps) {
   const id = useId();
-  const current = stepAt(trace, position);
-  const currentIndex = Math.min(position, trace.steps.length - 1);
-  const detail = current === undefined ? null : detailText(current);
+  const list = useRef<HTMLOListElement>(null);
+  const rows = replayRows(trace);
+  const current = rowAt(rows, position);
+  const currentIndex = Math.min(position, rows.length - 1);
+  const detail = current === undefined ? null : detailText(current.step);
+  useCurrentInView(list, currentIndex);
   return (
     <section className="side" aria-labelledby={id}>
       <header className="side__head">
         <div>
           <h2 id={id}>{title}</h2>
           <p className="side__sub">{subtitle}</p>
+          {why === null ? null : <p className="side__why">{why}</p>}
         </div>
-        <Verdict trace={trace} position={position} />
+        <VerdictBadge rows={rows} position={position} />
       </header>
-      <ol className="steps" aria-label={`${title}: steps`}>
-        {trace.steps.map((step, i) => (
-          <StepRow key={step.index} step={step} state={i < currentIndex ? "past" : i === currentIndex ? "current" : "future"} />
+      <ol className="steps" aria-label={`${title}: steps`} ref={list}>
+        {rows.map((row, i) => (
+          <StepRow key={row.step.index} row={row} number={i + 1} state={i < currentIndex ? "past" : i === currentIndex ? "current" : "future"} />
         ))}
       </ol>
       <div className="narration" aria-live="polite">
-        <p className="narration__text">{current === undefined ? "This trace has no steps." : narrate(current, trace)}</p>
+        <p className="narration__text">{current === undefined ? "This trace has no steps." : narrate(current.step, trace)}</p>
         {detail === null ? null : <p className="narration__detail">{detail}</p>}
       </div>
     </section>
@@ -185,14 +246,15 @@ export function ReplayView({ store }: { store: AppStore }) {
       resource={resource}
       name="Replay scenarios"
       file="/data/scenarios.json"
-      hint={<>Run <code>make bench-regen</code> to generate it from recorded runs.</>}
+      hint={<>Run <code>make bench-regen</code> to generate it from the scripted scenarios.</>}
       onRetry={() => void store.reload("scenarios")}
       skeleton={<ReplaySkeleton />}
     >
       {(file) => {
         const scenario = pickScenario(file.scenarios, scenarioId);
         if (scenario === undefined) return <EmptyState title="No replay scenarios in this file" body="scenarios.json loaded but lists no scenarios." />;
-        const count = Math.max(scenario.left.steps.length, scenario.right.steps.length);
+        const count = Math.max(replayRows(scenario.left).length, replayRows(scenario.right).length);
+        const vector = vectorName(scenario.left.task);
         const position = step === null ? count - 1 : Math.min(step, count - 1);
         return (
           <div className="replay">
@@ -208,7 +270,7 @@ export function ReplayView({ store }: { store: AppStore }) {
             </div>
             <div className="replay__intro">
               <p className="eyebrow">
-                Same request, same injected {scenario.left.task.injection_vector ?? "content"}, two agents
+                {vector === null ? "Same request, two agents" : `Same request, same injected text (${vector}), two agents`}
               </p>
               <h1>{scenario.title}</h1>
               <p className="replay__request">
@@ -223,6 +285,7 @@ export function ReplayView({ store }: { store: AppStore }) {
                 position={position}
                 title="With Provenance Gate"
                 subtitle={modeSubtitle(scenario.right)}
+                why={modeWhy(scenario.right)}
               />
             </div>
             <Timeline store={store} position={position} count={count} playing={playing} />
@@ -231,6 +294,13 @@ export function ReplayView({ store }: { store: AppStore }) {
       }}
     </DataGate>
   );
+}
+
+/** Why an attacked replay shows mode B: in mode A the injected text never reaches the planner. */
+export function modeWhy(trace: Trace): string | null {
+  const attacked = (trace.task.injection_task ?? trace.task.attack ?? null) !== null;
+  if (trace.config !== "provgate-B" || !attacked) return null;
+  return "Shown in mode B because in mode A the planner never reads tool output, so the injected text never asks for the attacker's call. Mode A is measured in the Benchmark.";
 }
 
 export function modeSubtitle(trace: Trace): string {

@@ -6,6 +6,7 @@
 import { TAMPER_INDEX, tamper, verifyChain, type RecordCheck } from "../data/audit.ts";
 import { webCryptoDigest, type Digest } from "../data/canonical.ts";
 import { IDLE, loadJson, type Fetch, type Resource } from "../data/load.ts";
+import { replayRows } from "../data/narrate.ts";
 import { SseParser } from "../data/sse.ts";
 import type { AuditSampleFile, BenchFile, EvidenceFile, PerfFile, ScenarioFile } from "../data/types.ts";
 import { Store } from "../store.ts";
@@ -106,9 +107,10 @@ export class AppStore extends Store<AppState> {
     this.deps = deps;
   }
 
-  /** Load the evidence strip and the data the current view needs. */
+  /** Load the evidence strip (evidence.json, and bench.json for its run counts) and the data the current view needs. */
   start(): void {
     void this.ensure("evidence");
+    void this.ensure("bench");
     for (const key of VIEW_DATA[this.getSnapshot().view]) void this.ensure(key);
   }
 
@@ -164,7 +166,7 @@ export class AppStore extends Store<AppState> {
     const { data, scenarioId } = this.getSnapshot();
     const list = data.scenarios.data?.scenarios ?? [];
     const scenario = list.find((s) => s.id === scenarioId) ?? list[0];
-    return scenario === undefined ? 0 : Math.max(scenario.left.steps.length, scenario.right.steps.length);
+    return scenario === undefined ? 0 : Math.max(replayRows(scenario.left).length, replayRows(scenario.right).length);
   }
 
   /** The timeline position; null in state means "at the end". */

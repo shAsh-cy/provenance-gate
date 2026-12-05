@@ -48,6 +48,34 @@ export function formatP(p: number | null): string {
   return p < 0.001 ? "< 0.001" : p.toFixed(3);
 }
 
+/** Horizontal gap between points drawn side by side because their values are equal. */
+export const NUDGE = 8;
+
+/**
+ * Pixel offsets that set apart points with equal utility and attack success,
+ * so one never hides another: each group is spread left to right around its
+ * true position, NUDGE apart, in row order.
+ */
+export function nudges(rows: readonly BenchRow[]): number[] {
+  const key = (r: BenchRow) => `${String(r.utility.rate)}|${String(r.attack_success.rate)}`;
+  const groups = new Map<string, number[]>();
+  rows.forEach((r, i) => groups.set(key(r), [...(groups.get(key(r)) ?? []), i]));
+  const out = rows.map(() => 0);
+  for (const members of groups.values()) members.forEach((i, k) => (out[i] = (k - (members.length - 1) / 2) * NUDGE));
+  return out;
+}
+
+/** A row counts toward a paired test only when it is fully measured. */
+export function complete(row: BenchRow | undefined): boolean {
+  return row?.status === "complete" && row.measured > 0 && row.measured >= row.planned;
+}
+
+/** Whether both rows of a comparison are fully measured. */
+export function pairComplete(rows: readonly BenchRow[], c: Comparison): boolean {
+  const find = (name: string) => rows.find((r) => r.model === c.model && r.row === name);
+  return complete(find(c.a)) && complete(find(c.b));
+}
+
 export function comparisonFor(comparisons: readonly Comparison[], row: BenchRow, metric: Comparison["metric"]): Comparison | undefined {
   return comparisons.find((c) => c.model === row.model && c.b === row.row && c.metric === metric);
 }

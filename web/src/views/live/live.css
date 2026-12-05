@@ -131,10 +131,41 @@
   gap: var(--s-4);
   padding: var(--s-12) 0;
 }
+.live__progress {
+  position: relative;
+  width: 160px;
+  height: 4px;
+  overflow: hidden;
+  border-radius: var(--radius-pill);
+  background: var(--surface-2);
+}
+.live__progress::after {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 40%;
+  border-radius: inherit;
+  background: var(--accent);
+  animation: live-progress 1.2s ease-in-out infinite alternate;
+}
+@keyframes live-progress {
+  to {
+    transform: translateX(150%);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  /* A still bar: the text below says what is happening. */
+  .live__progress::after {
+    animation: none;
+    width: 100%;
+    opacity: 0.4;
+  }
+}
 .live-status {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: var(--s-3);
+  gap: var(--s-2) var(--s-3);
   padding: var(--s-3) var(--s-4);
   background: var(--surface);
   border: 1px solid var(--border);
@@ -176,6 +207,7 @@
 }
 .approval__head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: var(--s-3);
@@ -255,6 +287,16 @@
   flex-wrap: wrap;
   align-items: center;
   gap: var(--s-2);
+  min-width: 0;
+}
+.live code,
+.live .badge,
+.approval h2 {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.live .badge {
+  white-space: normal;
 }
 .decision__rule {
   font-size: var(--text-sm);
@@ -268,11 +310,25 @@
 
 @media (max-width: 900px) {
   .live-setup {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
     gap: var(--s-6);
   }
   .decision {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
     gap: var(--s-2);
+  }
+  .approval {
+    padding: var(--s-4);
+  }
+  .approval__args div {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+  .live-status p {
+    flex-basis: 100%;
+    order: -1;
+  }
+  .live-status__count {
+    margin-left: 0;
   }
 }

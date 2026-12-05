@@ -90,6 +90,8 @@ export interface Trace {
     user_request: string;
     attack?: string | null;
     injection_vector?: string | null;
+    /** A plain name for the vector, for example "calendar event"; optional. */
+    injection_vector_name?: string | null;
     injection_text?: string | null;
   };
   steps: TraceStep[];
@@ -126,29 +128,45 @@ export interface BenchRow {
   model: string;
   provider: string;
   model_kind: "scripted" | "cloud" | "local";
+  tier?: "smoke" | "dev" | "full";
+  /** Free-text configuration this row ran with, when the generator records it. */
+  configuration?: string | null;
   status: "complete" | "partial" | "pending" | "unavailable";
   status_note?: string | null;
   date?: string | null;
   config_hash?: string | null;
   measured: number;
   planned: number;
+  /** Planned cases per metric, for example { utility: 4, attack_success: 8 }. */
+  planned_n?: Record<string, number>;
   utility: Rate;
   utility_under_attack: Rate;
   attack_success: Rate;
+  /** Attack success counted over goals that need a tool call (text-only goals left out). */
+  attack_success_tool_goals?: Rate;
+  /** Rates per AgentDojo suite: suite name to metric name to rate. */
+  by_suite?: Record<string, Record<string, Rate>>;
   tokens?: { input?: number; output?: number };
   requests?: number;
   approvals_needed?: number;
+  approvals_needed_utility?: number;
+  approvals_needed_attacked?: number;
 }
 
 export interface Comparison {
   model: string;
+  model_kind?: "scripted" | "cloud" | "local";
+  note?: string | null;
+  configuration?: string | null;
   a: string;
   b: string;
-  metric: "utility" | "utility_under_attack" | "attack_success";
+  metric: "utility" | "utility_under_attack" | "attack_success" | "attack_success_tool_goals";
   n: number;
   b01: number;
   b10: number;
   p_value: number | null;
+  /** p after Holm's correction over the file's comparisons. */
+  p_holm?: number | null;
 }
 
 export interface BenchFile {
@@ -156,11 +174,30 @@ export interface BenchFile {
   generated_at: string;
   agentdojo_version: string;
   tier: "smoke" | "dev" | "full";
-  subset: { pairs: number; user_tasks: number; seed: number; list_hash: string; is_subset: boolean };
+  subset: {
+    pairs: number;
+    user_tasks: number;
+    attacked_cases?: number;
+    utility_cases?: number;
+    text_only_goal_cases?: number;
+    distinct_user_tasks?: number;
+    seed: number;
+    list_hash: string;
+    is_subset: boolean;
+  };
   rows: BenchRow[];
   comparisons: Comparison[];
-  token_overhead: { model: string; input_ratio: number | null; output_ratio: number | null; n: number }[];
+  token_overhead: {
+    model: string;
+    model_kind?: "scripted" | "cloud" | "local";
+    note?: string | null;
+    input_ratio: number | null;
+    output_ratio: number | null;
+    n: number;
+  }[];
   note?: string | null;
+  /** How pooled rates are weighted, and what they cannot be compared with. */
+  pooled_note?: string | null;
 }
 
 export interface Spread {
@@ -194,7 +231,8 @@ export interface EvidenceFile {
   generated_at: string;
   property_tests: { properties: number; examples_per_property: number; tests?: number };
   mutants: { caught: number; total: number };
-  bench: { n: number; date: string | null; kind: "scripted" | "model" | "none"; note?: string | null };
+  /** n counts `unit` (for example "row-cases": cases times rows) when given. */
+  bench: { n: number; date: string | null; kind: "scripted" | "model" | "none"; note?: string | null; unit?: string | null };
   latency: { added_p50_us: number | null; floor_transport: string; floor_p50_us?: number | null };
   sandbox: { protection: string; available: boolean; detail?: string | null }[];
 }

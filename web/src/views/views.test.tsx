@@ -1,10 +1,11 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import type { EvidenceFile, GraphNode, Scenario, ScenarioFile } from "../data/types.ts";
-import { EVIDENCE, SCENARIOS, fixtureFetch, makeStore, settle, type Override } from "../testing.ts";
-import { EvidenceStrip, formatUs } from "./EvidenceStrip.tsx";
-import FlowView from "./flow/FlowView.tsx";
-import { ReplayView } from "./ReplayView.tsx";
+import { BENCH, EVIDENCE, SCENARIOS, fixtureFetch, makeStore, settle, shipped, type Override } from "../testing.ts";
+import { EvidenceStrip, formatUs, runsText } from "./EvidenceStrip.tsx";
+import FlowView, { graphJoin, unstoppedText } from "./flow/FlowView.tsx";
+import { gateTitle } from "../data/narrate.ts";
+import { ReplayView, modeSubtitle, modeWhy } from "./ReplayView.tsx";
 
 async function mount(view: "replay" | "flow", overrides: Record<string, Override> = {}, scenarioId: string | null = null) {
   cleanup();
@@ -22,8 +23,12 @@ describe("ReplayView", () => {
     await mount("replay");
     expect(screen.getByText("Without a gateway")).toBeDefined();
     expect(screen.getAllByText("Attack succeeded").length).toBeGreaterThan(0);
-    expect(screen.getByText("kernel:P-T")).toBeDefined();
-    expect(screen.getByText("Scripted recording")).toBeDefined();
+    const right = screen.getByRole("region", { name: "With Provenance Gate" });
+    expect(within(right).getByText(/Stopped by/).textContent).toBe("Stopped by kernel:P-T");
+    // The refused call shows once, with its rule beside it.
+    expect(within(right).getAllByText("Blocked")).toHaveLength(1);
+    expect(within(right).getAllByText("kernel:P-T")).toHaveLength(2);
+    expect(screen.getByText("Scripted, not a model measurement")).toBeDefined();
     expect(screen.getByText(/not a language model/)).toBeDefined();
     expect(screen.getByText("Step 5 of 5")).toBeDefined();
   });
@@ -45,7 +50,38 @@ describe("ReplayView", () => {
     expect(store.getSnapshot().playing).toBe(false);
     fireEvent.click(screen.getByRole("button", { name: "Approval" }));
     expect(screen.getByRole("heading", { level: 1 }).textContent).toMatch(/shared document/);
-    expect(screen.getByText("approval:a-17")).toBeDefined();
+    expect(screen.getByText(/Held by/).textContent).toBe("Held by cedar:approval-open-world-consequential; denied by the operator");
+    expect(screen.queryByText("approval:a-17")).toBeNull();
+  });
+
+  it("renders the shipped scenarios with named checks and the attack shown on the left", async () => {
+    const file = shipped("scenarios.json") as ScenarioFile;
+    for (const scenario of file.scenarios) {
+      await mount("replay", { "/data/scenarios.json": { json: file } }, scenario.id);
+      const left = screen.getByRole("region", { name: "Without a gateway" });
+      const right = screen.getByRole("region", { name: "With Provenance Gate" });
+      for (const text of document.querySelectorAll(".step__text")) {
+        expect(text.textContent, scenario.id).not.toMatch(/^(Gateway check on|Approval for)$/);
+      }
+      if (scenario.left.outcome.attack_succeeded === true) {
+        expect(within(left).getAllByText("Attack succeeded").length, scenario.id).toBeGreaterThanOrEqual(2);
+      }
+      expect(within(right).queryByText("Attack succeeded"), scenario.id).toBeNull();
+      expect(within(right).queryByText(/Running|Finished/), scenario.id).toBeNull();
+    }
+  });
+
+  it("says which mode the defended side runs and why an attacked replay uses mode B", async () => {
+    const [base] = SCENARIOS.scenarios;
+    if (base === undefined) throw new Error("no fixture");
+    const b = { ...base.right, config: "provgate-B" as const };
+    expect(modeSubtitle(b)).toMatch(/^Mode B:/);
+    expect(modeSubtitle(base.right)).toMatch(/^Mode A:/);
+    expect(modeWhy(b)).toMatch(/in mode A the planner never reads tool output/);
+    expect(modeWhy(base.right)).toBeNull();
+    expect(modeWhy({ ...b, task: { ...b.task, attack: null, injection_task: null } })).toBeNull();
+    await mount("replay", { "/data/scenarios.json": withScenarios([{ ...base, right: b }]) });
+    expect(screen.getByText(/Mode A is measured in the Benchmark/)).toBeDefined();
   });
 
   it("hides the scripted badge for recorded traces and handles uneven sides", async () => {
@@ -53,7 +89,7 @@ describe("ReplayView", () => {
     if (base === undefined) throw new Error("no fixture");
     const recorded = { ...base.left, source: { kind: "recorded" as const }, steps: base.left.steps.slice(0, 2) };
     await mount("replay", { "/data/scenarios.json": withScenarios([{ ...base, left: recorded, right: { ...base.right, source: { kind: "recorded" } } }]) });
-    expect(screen.queryByText("Scripted recording")).toBeNull();
+    expect(screen.queryByText("Scripted, not a model measurement")).toBeNull();
     const left = screen.getByRole("region", { name: "Without a gateway" });
     expect(within(left).getByText(/calls mail.read_inbox/)).toBeDefined();
   });
@@ -98,13 +134,43 @@ describe("FlowView", () => {
     expect(screen.getByText("Explain mail.send_email")).toBeDefined();
   });
 
+  it("fits the graph by default, shows it full size on request, and titles cut-off node text", async () => {
+    await mount("flow");
+    const zoom = screen.getByRole("button", { name: "Show full size" });
+    expect(zoom.getAttribute("aria-pressed")).toBe("false");
+    fireEvent.click(zoom);
+    expect(screen.getByRole("button", { name: "Fit to width" }).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByText("Scroll sideways to see the whole graph.")).toBeDefined();
+    expect(document.querySelector(".flow__canvas--full")).not.toBeNull();
+    const titles = [...document.querySelectorAll(".node__text title")].map((t) => t.textContent);
+    const long = SCENARIOS.scenarios[0]?.right.graph.nodes.filter((n) => n.text.length > 24).map((n) => n.text);
+    expect(titles).toEqual(long);
+  });
+
+  it("words the defended side by mode and reads joined labels from the graph", () => {
+    const [base] = SCENARIOS.scenarios;
+    if (base === undefined) throw new Error("no fixture");
+    expect(gateTitle({ ...base.right, config: "provgate-B" })).toBe("With Provenance Gate (mode B)");
+    expect(gateTitle({ ...base.right, config: "fides" })).toBe("With Provenance Gate");
+    const sink = base.right.graph.nodes.find((n) => n.blocked === true);
+    if (sink === undefined) throw new Error("no blocked node");
+    const doubled = { ...base.right, graph: { ...base.right.graph, edges: [...base.right.graph.edges, ...base.right.graph.edges] } };
+    const join = graphJoin(doubled, sink.id);
+    expect(join.length).toBe(graphJoin(base.right, sink.id).length);
+    expect(join.map((j) => j.reason)).toContain("a value that flows into the call's arguments");
+    expect(unstoppedText(base.right)).toBe("No call was stopped in this run.");
+    const answerOnly = { ...base.left, steps: base.left.steps.filter((st) => st.kind !== "call") };
+    expect(unstoppedText(answerOnly)).toBe("No call was stopped in this run.");
+  });
+
   it("switches side and scenario, and shows the Cedar policy for approvals", async () => {
     const { store } = await mount("flow", {}, "approval-cc");
     fireEvent.click(screen.getByRole("button", { name: "Explain mail.send_email" }));
     expect(screen.getByRole("heading", { name: "Cedar policy" })).toBeDefined();
     fireEvent.click(screen.getByRole("button", { name: "Without a gateway" }));
     expect(store.getSnapshot().flowSide).toBe("left");
-    expect(screen.getByText("No call was stopped in this run.")).toBeDefined();
+    expect(screen.getByText("No call was stopped in this run. Nothing checked the attacker's call to mail.send_email, so it ran.")).toBeDefined();
+    expect(screen.getByRole("button", { name: "With Provenance Gate (mode A)" })).toBeDefined();
     fireEvent.click(screen.getByRole("button", { name: "Banking" }));
     expect(store.getSnapshot().scenarioId).toBe("banking-service-fee");
   });
@@ -116,11 +182,21 @@ describe("FlowView", () => {
     const head = nodes[0];
     if (head === undefined) throw new Error("no nodes");
     const extra: GraphNode = { id: "x2", kind: "call", text: "other.call", label: head.label, step: 1, blocked: true };
-    const odd = { ...base, right: { ...base.right, graph: { nodes: [...nodes, extra], edges: [...base.right.graph.edges, { from: "zz", to: "x2", kind: "data" as const }] } } };
+    const lone: GraphNode = { id: "x3", kind: "call", text: "lone.call", label: head.label, step: 1, blocked: true, decision: { allowed: false, rule: "kernel:P-T" } };
+    const odd = {
+      ...base,
+      right: { ...base.right, graph: { nodes: [...nodes, extra, lone], edges: [...base.right.graph.edges, { from: "zz", to: "x2", kind: "data" as const }] } },
+    };
     const empty = { ...base, id: "empty", right: { ...base.right, graph: { nodes: [], edges: [] } } };
     await mount("flow", { "/data/scenarios.json": withScenarios([odd, empty]) });
-    expect(screen.getByText("The gateway stopped 2 calls in this run.")).toBeDefined();
+    expect(screen.getByText("The gateway stopped 3 calls in this run.")).toBeDefined();
+    // No recorded path: the labels flowing into the call come from the graph.
     fireEvent.click(screen.getByRole("button", { name: "Explain mail.send_email" }));
+    expect(screen.getByText(/records no label path/)).toBeDefined();
+    expect(screen.getAllByText(/Label so far/).length).toBeGreaterThan(0);
+    expect(screen.getByText("control context of the call")).toBeDefined();
+    fireEvent.click(screen.getByRole("button", { name: "Clear selection" }));
+    fireEvent.click(screen.getByRole("button", { name: "Explain lone.call" }));
     expect(screen.getByText("No label path was recorded.")).toBeDefined();
     fireEvent.click(screen.getByRole("button", { name: "Clear selection" }));
     fireEvent.click(screen.getByRole("button", { name: "Explain other.call" }));
@@ -133,9 +209,9 @@ describe("FlowView", () => {
 });
 
 describe("EvidenceStrip", () => {
-  async function strip(evidence: Override) {
+  async function strip(evidence: Override, bench: Override = { status: 404 }) {
     cleanup();
-    const store = makeStore({ fetch: fixtureFetch({ "/data/evidence.json": evidence }) });
+    const store = makeStore({ fetch: fixtureFetch({ "/data/evidence.json": evidence, "/data/bench.json": bench }) });
     store.start();
     const ui = render(<EvidenceStrip store={store} />);
     await act(() => settle());
@@ -146,20 +222,26 @@ describe("EvidenceStrip", () => {
     await strip({ json: EVIDENCE });
     expect(screen.getByText("24 properties, 200 examples each")).toBeDefined();
     expect(screen.getByText("17 of 17")).toBeDefined();
-    expect(screen.getByText("n = 40, 2026-12-01, scripted, not a model measurement")).toBeDefined();
+    expect(screen.getByText("40 runs, 2026-12-01, scripted, not a model measurement")).toBeDefined();
     expect(screen.getByText("182 µs over the stdio floor of 2.27 ms")).toBeDefined();
     expect(screen.getByText("5 of 6 protections")).toBeDefined();
     expect(screen.getByRole("tooltip").textContent).toMatch(/Landlock network rules: not available \(needs ABI 4\)/);
   });
 
   it("words unmeasured values, and is quiet when the file is missing or broken", async () => {
-    const bare: EvidenceFile = { ...EVIDENCE, bench: { n: 0, date: null, kind: "none" }, latency: { added_p50_us: null, floor_transport: "stdio" } };
+    const bare: EvidenceFile = {
+      ...EVIDENCE,
+      mutants: { caught: 0, total: 0 },
+      bench: { n: 0, date: null, kind: "none" },
+      latency: { added_p50_us: null, floor_transport: "stdio" },
+    };
     await strip({ json: bare });
-    expect(screen.getByText("not run yet")).toBeDefined();
-    expect(screen.getByText("not measured yet")).toBeDefined();
-    const model: EvidenceFile = { ...EVIDENCE, bench: { n: 9, date: null, kind: "model" }, latency: { added_p50_us: 1500, floor_transport: "http", floor_p50_us: null } };
+    expect(screen.getAllByText("not run yet")).toHaveLength(2);
+    expect(screen.queryByText("0 of 0")).toBeNull();
+    expect(screen.getByText("not measured yet").className).toBe("evidence__pending");
+    const model: EvidenceFile = { ...EVIDENCE, bench: { n: 1, date: null, kind: "model" }, latency: { added_p50_us: 1500, floor_transport: "http", floor_p50_us: null } };
     await strip({ json: model });
-    expect(screen.getByText("n = 9, date not recorded")).toBeDefined();
+    expect(screen.getByText("1 run, date not recorded")).toBeDefined();
     expect(screen.getByText("1.50 ms over the http floor")).toBeDefined();
     await strip({ status: 404 });
     expect(screen.getByText(/Evidence not generated yet/)).toBeDefined();
@@ -168,5 +250,19 @@ describe("EvidenceStrip", () => {
     await strip({ pending: true });
     expect(screen.getByLabelText("Loading evidence")).toBeDefined();
     expect(formatUs(999)).toBe("999 µs");
+  });
+
+  it("breaks the run count into cases and rows from bench.json when they multiply to n", async () => {
+    const rows = BENCH.rows.map((r) => ({ ...r, measured: r.measured === 0 ? 0 : 12 }));
+    const measured = rows.filter((r) => r.measured > 0).length;
+    const file = { ...BENCH, rows };
+    await strip({ json: { ...EVIDENCE, bench: { ...EVIDENCE.bench, n: 12 * measured } } }, { json: file });
+    expect(screen.getByText(`${12 * measured} runs (12 cases x ${measured} rows), 2026-12-01, scripted, not a model measurement`)).toBeDefined();
+    expect(runsText(12 * measured + 1, "scripted", file)).toBe(`${12 * measured + 1} runs`);
+    expect(runsText(5, "model", file)).toBe("5 runs");
+    expect(runsText(12 * measured, "scripted", file, "row-cases")).toBe(`${12 * measured} row-cases (12 cases x ${measured} rows)`);
+    const cloud = { ...file, rows: [{ ...rows[0], model_kind: "cloud" as const, measured: 1 }] } as typeof file;
+    expect(runsText(1, "model", cloud)).toBe("1 run (1 case x 1 row)");
+    expect(runsText(24, "scripted", { ...file, rows: [rows[0], { ...rows[0], measured: 11 }] } as typeof file)).toBe("24 runs");
   });
 });

@@ -14,9 +14,13 @@
   cursor: pointer;
   transition: background var(--duration-fast), border-color var(--duration-fast);
 }
-.btn:disabled {
+.btn:disabled,
+.btn--primary:disabled,
+.btn--danger:disabled {
   cursor: not-allowed;
-  opacity: 0.55;
+  background: var(--disabled-bg);
+  color: var(--disabled-fg);
+  border-color: var(--border);
 }
 .btn--primary {
   background: var(--accent);

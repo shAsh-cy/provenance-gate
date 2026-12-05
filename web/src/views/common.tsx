@@ -87,7 +87,7 @@ export function ScriptedBadge({ traces }: { traces: readonly Trace[] }) {
         <button type="button" className="badge-button" aria-describedby={describedBy}>
           <Badge tone="warn">
             <IconInfo />
-            Scripted recording
+            Scripted, not a model measurement
           </Badge>
         </button>
       )}

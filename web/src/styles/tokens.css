@@ -54,6 +54,9 @@
   --accent-hover: #193a8a;
   --on-accent: #ffffff;
   --focus: #2148a8;
+  /* Disabled controls: muted text on the secondary surface, still AA */
+  --disabled-fg: #4b5563;
+  --disabled-bg: #eef1f5;
 
   --ok: #17663f;
   --ok-bg: #e4f3ea;
@@ -84,6 +87,8 @@
   --accent-hover: #a5c1ff;
   --on-accent: #0b1220;
   --focus: #86acff;
+  --disabled-fg: #a5aebb;
+  --disabled-bg: #1c222b;
 
   --ok: #6fd6a1;
   --ok-bg: #13301f;

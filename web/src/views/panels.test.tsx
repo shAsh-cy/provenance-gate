@@ -6,7 +6,7 @@ import type { AppStore } from "../state/appStore.ts";
 import { APPROVAL, AUDIT, BENCH, DECISION, HELLO, PERF, eventStream, fixtureFetch, makeStore, settle, type Override } from "../testing.ts";
 import AuditView from "./audit/AuditView.tsx";
 import BenchView from "./bench/BenchView.tsx";
-import { placeLabels } from "./bench/chart.ts";
+import { NUDGE, complete, nudges, pairComplete, placeLabels } from "./bench/chart.ts";
 import LiveView, { formatTime } from "./live/LiveView.tsx";
 
 type ViewName = "bench" | "audit" | "live";
@@ -38,6 +38,7 @@ describe("BenchView", () => {
     expect(screen.getAllByText("native and provgate-A", { exact: false })).toHaveLength(2);
     fireEvent.click(screen.getByRole("button", { name: "Added latency and token overhead" }));
     expect(screen.getByRole("img", { name: "Stage breakdown for stdio" })).toBeDefined();
+    expect(screen.getAllByText(`Bar: median of the ${PERF.runs} per-run p50 values. Line: lowest to highest of those ${PERF.runs} runs.`).length).toBeGreaterThan(0);
     expect(screen.getByText("1.18x")).toBeDefined();
   });
 
@@ -74,6 +75,75 @@ describe("BenchView", () => {
     await mount("bench", { "/data/perf.json": { json: noFloor } });
     fireEvent.click(screen.getByRole("button", { name: "Added latency and token overhead" }));
     expect(screen.getByText(/payload 1024 bytes/)).toBeDefined();
+  });
+
+  it("prints pending for p when a row of the pair is unfinished and leaves such pairs out", async () => {
+    const extra = [
+      { model: "scripted-planner", a: "native", b: "provgate-B", metric: "attack_success" as const, n: 18, b01: 0, b10: 1, p_value: 0.5 },
+      { model: "scripted-planner", a: "native", b: "fides", metric: "attack_success" as const, n: 0, b01: 0, b10: 0, p_value: 0.9 },
+    ];
+    await mount("bench", { "/data/bench.json": { json: { ...BENCH, comparisons: [...BENCH.comparisons, ...extra] } } });
+    const row = (name: string) => screen.getByRole("rowheader", { name: new RegExp(`^${name}`) }).closest("tr")?.lastElementChild?.textContent;
+    expect(row("provgate-B")).toBe("pending");
+    expect(row("fides")).toBe("pending");
+    expect(row("provgate-A")).toBe("< 0.001 (n = 40)");
+    expect(row("native-mcp")).toBe("n/a");
+    expect(screen.queryByText("0.900")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Paired comparisons" }));
+    expect(screen.queryByText(/native and fides/)).toBeNull();
+    expect(screen.getByText("2 comparisons are left out until both of their rows are fully measured.")).toBeDefined();
+    const unfinished = BENCH.rows.map((r) => ({ ...r, status: "partial" as const }));
+    await mount("bench", { "/data/bench.json": { json: { ...BENCH, rows: unfinished, comparisons: BENCH.comparisons.slice(0, 1) } } });
+    fireEvent.click(screen.getByRole("button", { name: "Paired comparisons" }));
+    expect(screen.getByText("No paired comparisons yet: 1 comparison is left out until both of their rows are fully measured.")).toBeDefined();
+  });
+
+  it("counts benign and attacked runs, and sets apart points with equal values", async () => {
+    const native = BENCH.rows.find((r) => r.row === "native");
+    if (native === undefined) throw new Error("no native row");
+    const rows = BENCH.rows.map((r) =>
+      r.row === "native-mcp" ? { ...r, utility: native.utility, attack_success: native.attack_success } : r.row === "native" ? { ...r, measured: 12, planned: 12, utility: { ...r.utility, n: 4 }, utility_under_attack: { ...r.utility_under_attack, n: 8 }, attack_success: { ...r.attack_success, n: 8 } } : r,
+    );
+    await mount("bench", { "/data/bench.json": { json: { ...BENCH, rows } } });
+    expect(screen.getByText("12 of 12 runs (4 benign, 8 attacked)")).toBeDefined();
+    // The fixture's other rows do not add up, so they keep the plain count.
+    expect(screen.getAllByText("measured 40 of 40").length).toBeGreaterThan(0);
+    expect(screen.getByText(/Points with equal values are drawn side by side/)).toBeDefined();
+    const ticks = [...document.querySelectorAll(".axis__tick")].filter((t) => t.textContent === "100%");
+    expect(ticks.map((t) => t.getAttribute("text-anchor")).sort()).toEqual(["end", "end"]);
+  });
+
+  it("reads the optional fields of newer bench files: Holm p, case counts, notes", async () => {
+    const comparisons = BENCH.comparisons.map((c, i) => ({ ...c, p_holm: i === 0 ? 0.0004 : null, note: i === 0 ? "paired on 40 cases" : null }));
+    const file: BenchFile = {
+      ...BENCH,
+      comparisons,
+      subset: { ...BENCH.subset, attacked_cases: 8, utility_cases: 4, text_only_goal_cases: 2 },
+      pooled_note: "Pooled rates weight suites equally.",
+      token_overhead: [{ model: "m", note: "mode A only", input_ratio: 1.5, output_ratio: 1, n: 3 }],
+    };
+    await mount("bench", { "/data/bench.json": { json: file } });
+    expect(screen.getByText(/A subset of 40 task pairs \(8 attacked cases, 4 utility cases, 2 with a text-only attacker goal\)/)).toBeDefined();
+    expect(screen.getByText("Pooled rates weight suites equally.")).toBeDefined();
+    expect(screen.getByText("< 0.001, Holm < 0.001 (n = 40)")).toBeDefined();
+    fireEvent.click(screen.getByRole("button", { name: "Paired comparisons" }));
+    expect(screen.getByText("paired on 40 cases")).toBeDefined();
+    expect(screen.getByRole("columnheader", { name: "Holm p" })).toBeDefined();
+    fireEvent.click(screen.getByRole("button", { name: "Added latency and token overhead" }));
+    expect(screen.getByText("mode A only")).toBeDefined();
+  });
+
+  it("sets apart points with equal values and finds unfinished rows", () => {
+    const [a, b] = BENCH.rows;
+    if (a === undefined || b === undefined) throw new Error("no rows");
+    expect(nudges([a, a, b, a])).toEqual([-NUDGE, 0, 0, NUDGE]);
+    expect(nudges([a, b])).toEqual([0, 0]);
+    expect(complete(undefined)).toBe(false);
+    expect(complete({ ...a, measured: 39 })).toBe(false);
+    expect(complete(a)).toBe(true);
+    const c = { model: a.model, a: a.row, b: "missing", metric: "utility" as const, n: 1, b01: 0, b10: 0, p_value: 1 };
+    expect(pairComplete(BENCH.rows, c)).toBe(false);
+    expect(pairComplete(BENCH.rows, { ...c, b: b.row })).toBe(true);
   });
 
   it("keeps gutter labels apart and inside the chart", () => {
@@ -141,6 +211,7 @@ describe("LiveView", () => {
     expect(store.getSnapshot().live.rememberPort).toBe(true);
     connectWith("tok");
     expect(screen.getByText("Connecting to 127.0.0.1:8787")).toBeDefined();
+    expect(screen.getByText("Waiting for the gateway to answer.")).toBeDefined();
     stream.send(HELLO);
     await act(() => settle());
     expect(screen.getByText("Connected and waiting")).toBeDefined();

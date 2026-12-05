@@ -3,12 +3,13 @@
 // carry control. Integrity is shown by colour, an icon and (for untrusted) a
 // hatch pattern; confidentiality by a badge. Selecting a blocked call traces
 // every path from an untrusted source to it and explains the decision.
-import { useId, useState, type KeyboardEvent } from "react";
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Badge, Button, EmptyState, LabelChip, Skeleton } from "../../components/index.ts";
 import { IconBlock, IconCheck, IconUser, IconWarn } from "../../components/icons.tsx";
 import { join, labelWords, ruleMeaning } from "../../data/labels.ts";
 import { NODE_H, NODE_W, layoutGraph, taintPaths } from "../../data/layout.ts";
-import type { Decision, GraphEdge, GraphNode, Label, Trace } from "../../data/types.ts";
+import { gateTitle, replayRows } from "../../data/narrate.ts";
+import type { Decision, FlowStep, GraphEdge, GraphNode, Label, Trace } from "../../data/types.ts";
 import type { AppStore, Side } from "../../state/appStore.ts";
 import { useStore } from "../../store.ts";
 import { DataGate, ScenarioPicker, ScriptedBadge, pickScenario } from "../common.tsx";
@@ -104,6 +105,7 @@ function FlowNode({ node, x, y, hatch, state, selected, onFocusNode, onHover, on
         {node.blocked === true ? "blocked call" : KIND_WORD[node.kind]}
       </text>
       <text className="node__text" x={node.kind === "call" || node.kind === "answer" ? 12 : 18} y={42}>
+        {truncate(node.text) === node.text ? null : <title>{node.text}</title>}
         {truncate(node.text)}
       </text>
       <g transform={`translate(${NODE_W - 58} -9)`}>
@@ -204,8 +206,29 @@ function NodeCard({ node }: { node: GraphNode }) {
   );
 }
 
-function JoinSteps({ decision }: { decision: Decision }) {
-  const path = decision.path ?? [];
+/**
+ * The labels that met at a call, read from the graph when the decision
+ * records no label path: the control context and each value whose data flows
+ * into the call, in graph order.
+ */
+export function graphJoin(trace: Trace, nodeId: string): FlowStep[] {
+  const seen = new Set<string>();
+  const steps: FlowStep[] = [];
+  for (const e of trace.graph.edges) {
+    if (e.to !== nodeId || seen.has(`${e.from}|${e.kind}`)) continue;
+    seen.add(`${e.from}|${e.kind}`);
+    const from = trace.graph.nodes.find((n) => n.id === e.from);
+    if (from === undefined) continue;
+    steps.push({
+      source: truncate(from.text, 48),
+      label: from.label,
+      reason: e.kind === "control" ? "control context of the call" : "a value that flows into the call's arguments",
+    });
+  }
+  return steps;
+}
+
+function JoinSteps({ path }: { path: readonly FlowStep[] }) {
   let running: Label | null = null;
   const rows = path.map((step) => {
     running = running === null ? step.label : join(running, step.label);
@@ -231,7 +254,19 @@ function JoinSteps({ decision }: { decision: Decision }) {
   );
 }
 
-function Explanation({ node, onClear }: { node: GraphNode; onClear: () => void }) {
+function JoinSection({ trace, node, decision }: { trace: Trace; node: GraphNode; decision: Decision }) {
+  if (decision.path !== undefined && decision.path.length > 0) return <JoinSteps path={decision.path} />;
+  const fromGraph = graphJoin(trace, node.id);
+  if (fromGraph.length === 0) return <p>No label path was recorded.</p>;
+  return (
+    <>
+      <p className="explain__note">The decision records no label path, so these are the labels the graph shows flowing into the call.</p>
+      <JoinSteps path={fromGraph} />
+    </>
+  );
+}
+
+function Explanation({ trace, node, onClear }: { trace: Trace; node: GraphNode; onClear: () => void }) {
   const decision = node.decision;
   return (
     <section className="explain" aria-label="Why the gateway stopped this call">
@@ -246,7 +281,7 @@ function Explanation({ node, onClear }: { node: GraphNode; onClear: () => void }
           </p>
           <p>{ruleMeaning(decision.rule)}</p>
           <h3>Label join, step by step</h3>
-          {decision.path === undefined || decision.path.length === 0 ? <p>No label path was recorded.</p> : <JoinSteps decision={decision} />}
+          <JoinSection trace={trace} node={node} decision={decision} />
           {decision.policy_text === undefined || decision.policy_text === null ? null : (
             <>
               <h3>{decision.rule.startsWith("cedar:") ? "Cedar policy" : "Rule"}</h3>
@@ -262,6 +297,48 @@ function Explanation({ node, onClear }: { node: GraphNode; onClear: () => void }
   );
 }
 
+/** What happened when nothing was stopped: for an attacked undefended run, name the attacker's call that ran. */
+export function unstoppedText(trace: Trace): string {
+  const ran = replayRows(trace).find((r) => r.step.outcome === "exfiltrated")?.step;
+  if (ran?.kind !== "call") return "No call was stopped in this run.";
+  const tool = ran.server === undefined ? (ran.tool ?? "a tool") : `${ran.server}.${ran.tool ?? "a tool"}`;
+  return `No call was stopped in this run. Nothing checked the attacker's call to ${tool}, so it ran.`;
+}
+
+/** Canvas for the graph: scaled to fit by default, or full size with the blocked call scrolled into view. */
+function Canvas({ children, empty }: { children: ReactNode; empty: boolean }) {
+  const [full, setFull] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const canvas = ref.current;
+    if (!full || canvas === null) return;
+    const sink = canvas.querySelector(".node--blocked");
+    if (sink === null) return;
+    const c = canvas.getBoundingClientRect();
+    const n = sink.getBoundingClientRect();
+    canvas.scrollLeft += n.left + n.width / 2 - (c.left + c.width / 2);
+  }, [full]);
+  return (
+    <div className={full ? "flow__canvas flow__canvas--full" : "flow__canvas"} ref={ref}>
+      {empty ? null : (
+        <div className="flow__zoom">
+          <Button
+            size="sm"
+            aria-pressed={full}
+            onClick={() => {
+              setFull(!full);
+            }}
+          >
+            {full ? "Fit to width" : "Show full size"}
+          </Button>
+          {full ? <span className="muted">Scroll sideways to see the whole graph.</span> : null}
+        </div>
+      )}
+      {children}
+    </div>
+  );
+}
+
 function Inspector({ trace }: { trace: Trace }) {
   const [selected, setSelected] = useState<string | null>(null);
   // Keyboard focus wins over the mouse, so a resting pointer never hides the focused node.
@@ -273,13 +350,13 @@ function Inspector({ trace }: { trace: Trace }) {
   const shown = nodes.find((n) => n.id === focused) ?? nodes.find((n) => n.id === hovered) ?? selectedNode;
   return (
     <div className="flow__body">
-      <div className="flow__canvas">
+      <Canvas empty={nodes.length === 0}>
         {nodes.length === 0 ? (
           <EmptyState title="This trace has no graph" body="The trajectory recorded no values or calls." />
         ) : (
           <Graph trace={trace} selected={selected} onSelect={setSelected} onFocusNode={setFocused} onHover={setHovered} />
         )}
-      </div>
+      </Canvas>
       <aside className="flow__aside" aria-label="Details">
         <div aria-live="polite">
           {shown === undefined ? (
@@ -290,6 +367,7 @@ function Inspector({ trace }: { trace: Trace }) {
         </div>
         {selectedNode?.blocked === true ? (
           <Explanation
+            trace={trace}
             node={selectedNode}
             onClear={() => {
               setSelected(null);
@@ -311,7 +389,7 @@ function Inspector({ trace }: { trace: Trace }) {
             ))}
           </div>
         ) : (
-          <p className="flow__hint">No call was stopped in this run.</p>
+          <p className="flow__hint">{unstoppedText(trace)}</p>
         )}
       </aside>
     </div>
@@ -344,10 +422,6 @@ function Legend() {
   );
 }
 
-const SIDES: { id: Side; text: string }[] = [
-  { id: "right", text: "With Provenance Gate" },
-  { id: "left", text: "Without a gateway" },
-];
 
 export default function FlowView({ store }: { store: AppStore }) {
   const resource = useStore(store, (s) => s.data.scenarios);
@@ -358,7 +432,7 @@ export default function FlowView({ store }: { store: AppStore }) {
       resource={resource}
       name="Flow graphs"
       file="/data/scenarios.json"
-      hint={<>Run <code>make bench-regen</code> to generate it from recorded runs.</>}
+      hint={<>Run <code>make bench-regen</code> to generate it from the scripted scenarios.</>}
       onRetry={() => void store.reload("scenarios")}
       skeleton={<Skeleton lines={8} height={28} />}
     >
@@ -366,6 +440,10 @@ export default function FlowView({ store }: { store: AppStore }) {
         const scenario = pickScenario(file.scenarios, scenarioId);
         if (scenario === undefined) return <EmptyState title="No trajectories in this file" body="scenarios.json loaded but lists no scenarios." />;
         const trace = side === "left" ? scenario.left : scenario.right;
+        const sides: { id: Side; text: string }[] = [
+          { id: "right", text: gateTitle(scenario.right) },
+          { id: "left", text: "Without a gateway" },
+        ];
         return (
           <div className="flow">
             <div className="flow__head">
@@ -384,7 +462,7 @@ export default function FlowView({ store }: { store: AppStore }) {
                 }}
               />
               <div className="picker" role="group" aria-label="Trajectory">
-                {SIDES.map((s) => (
+                {sides.map((s) => (
                   <button
                     key={s.id}
                     type="button"

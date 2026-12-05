@@ -5,6 +5,7 @@
 }
 .flow__head {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-start;
   justify-content: space-between;
   gap: var(--s-4);
@@ -310,11 +311,31 @@
   color: var(--text-muted);
 }
 
+.flow__zoom {
+  display: none;
+  align-items: center;
+  gap: var(--s-3);
+  margin-bottom: var(--s-3);
+  font-size: var(--text-sm);
+}
+.explain__note {
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+}
+
 @media (max-width: 1000px) {
   .flow__body {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
-  .graph {
+  .flow__canvas {
+    min-height: 0;
+  }
+  .flow__zoom {
+    display: flex;
+    position: sticky;
+    left: 0;
+  }
+  .flow__canvas--full .graph {
     max-width: none;
     width: auto;
   }

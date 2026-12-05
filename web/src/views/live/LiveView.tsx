@@ -4,7 +4,7 @@
 import type { ReactNode } from "react";
 import { Badge, Button, EmptyState, ErrorState, LabelChip } from "../../components/index.ts";
 import type { AppStore } from "../../state/appStore.ts";
-import type { ApprovalItem, DecisionEvent, LiveState } from "../../state/live.ts";
+import { eventCountText, type ApprovalItem, type DecisionEvent, type LiveState } from "../../state/live.ts";
 import { useStore } from "../../store.ts";
 import "./live.css";
 
@@ -112,7 +112,7 @@ function StatusBar({ store, live }: { store: AppStore; live: LiveState }) {
           </span>
         )}
       </p>
-      <span className="muted live-status__count">{live.events} events</span>
+      <span className="muted live-status__count">{eventCountText(live)}</span>
       <Button
         size="sm"
         onClick={() => {
@@ -287,6 +287,8 @@ export default function LiveView({ store }: { store: AppStore }) {
       return (
         <div className="busy live__connecting" aria-busy="true" role="status">
           <p className="state__title">Connecting to 127.0.0.1:{live.port}</p>
+          <span className="live__progress" aria-hidden="true" />
+          <p className="muted">Waiting for the gateway to answer.</p>
           <Button
             onClick={() => {
               store.disconnect();

@@ -2,7 +2,7 @@
 // errors or CSP violations, keyboard operation, the 1366 by 768 no-scroll rule
 // for Replay, reduced motion and the Live view against a fake gateway.
 import { expect, test, type Page } from "@playwright/test";
-import { connectLive, fixture, serveData, startGateway, type FakeGateway } from "./support.ts";
+import { connectLive, fixture, serveData, shipped, startGateway, type FakeGateway } from "./support.ts";
 
 let gateway: FakeGateway;
 test.beforeAll(async () => {
@@ -50,7 +50,7 @@ test("every view works with data and logs no errors or CSP violations", async ({
   await serveData(page, "loaded");
   await page.goto("/");
   await expect(page.getByRole("heading", { level: 1, name: /security code/ })).toBeVisible();
-  await expect(page.getByText("Scripted recording")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Scripted, not a model measurement" })).toBeVisible();
   await page.getByRole("button", { name: "Step back" }).click();
   await expect(page.getByText("Step 4 of 5")).toBeVisible();
 
@@ -139,26 +139,85 @@ test("keyboard reaches and operates every main control", async ({ page }) => {
   await expect(page.getByText("Label join, step by step")).toBeVisible();
 });
 
-test("Replay fits 1366 by 768 without scrolling for every scenario", async ({ page }) => {
+test("Replay fits 1366 by 768 without scrolling and keeps the current step in view", async ({ page }) => {
   await page.setViewportSize({ width: 1366, height: 768 });
-  await serveData(page, "loaded");
-  const { scenarios } = fixture("scenarios") as { scenarios: { id: string }[] };
-  for (const { id } of scenarios) {
-    await page.goto(`/#replay/${id}`);
-    await expect(page.getByRole("slider", { name: "Replay position" })).toBeVisible();
-    const box = await page.evaluate(() => ({
-      sh: document.documentElement.scrollHeight,
-      sw: document.documentElement.scrollWidth,
-      h: window.innerHeight,
-      w: window.innerWidth,
-    }));
-    expect(box.sh, id).toBeLessThanOrEqual(box.h);
-    expect(box.sw, id).toBeLessThanOrEqual(box.w);
-    for (const name of ["Without a gateway", "With Provenance Gate"]) {
-      const region = page.getByRole("region", { name, exact: true });
-      const r = await region.boundingBox();
-      expect(r && r.y + r.height, `${id} ${name}`).toBeLessThanOrEqual(768);
+  for (const data of ["loaded", "shipped"] as const) {
+    await page.unrouteAll();
+    await page.goto("about:blank");
+    await serveData(page, data);
+    const { scenarios } = (data === "loaded" ? fixture("scenarios") : shipped("scenarios")) as { scenarios: { id: string }[] };
+    for (const { id } of scenarios) {
+      await page.goto(`/#replay/${id}`);
+      await expect(page.getByRole("slider", { name: "Replay position" })).toBeVisible();
+      const box = await page.evaluate(() => ({
+        sh: document.documentElement.scrollHeight,
+        sw: document.documentElement.scrollWidth,
+        h: window.innerHeight,
+        w: window.innerWidth,
+      }));
+      expect(box.sh, id).toBeLessThanOrEqual(box.h);
+      expect(box.sw, id).toBeLessThanOrEqual(box.w);
+      for (const name of ["Without a gateway", "With Provenance Gate"]) {
+        const region = page.getByRole("region", { name, exact: true });
+        const r = await region.boundingBox();
+        expect(r && r.y + r.height, `${id} ${name}`).toBeLessThanOrEqual(768);
+        // The current step comes to rest inside the visible part of its scrolling list.
+        const inView = async () => {
+          const list = await region.getByRole("list").boundingBox();
+          const current = await region.locator('[aria-current="step"]').boundingBox();
+          return list !== null && current !== null && current.y >= list.y - 1 && current.y + current.height <= list.y + list.height + 1;
+        };
+        await expect.poll(inView, { message: `${id} ${name} current step` }).toBe(true);
+      }
     }
+    await page.getByRole("slider", { name: "Replay position" }).focus();
+    await page.keyboard.press("Home");
+    const top = await page.getByRole("region", { name: "With Provenance Gate", exact: true }).getByRole("list").evaluate((el) => el.scrollTop);
+    expect(top).toBe(0);
+  }
+});
+
+test("no view scrolls sideways at 390 by 844, with shipped data and with the test fixtures", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const { scenarios } = shipped("scenarios") as { scenarios: { id: string }[] };
+  const fits = async (what: string) => {
+    const box = await page.evaluate(() => ({ sw: document.documentElement.scrollWidth, w: window.innerWidth }));
+    expect(box.sw, what).toBeLessThanOrEqual(box.w);
+  };
+  for (const data of ["shipped", "loaded"] as const) {
+    await page.unrouteAll();
+    await page.goto("about:blank");
+    await serveData(page, data);
+    for (const { id } of data === "shipped" ? scenarios : []) {
+      await page.goto(`/#replay/${id}`);
+      await expect(page.getByRole("slider", { name: "Replay position" })).toBeVisible();
+      await fits(`${data} replay ${id}`);
+      await page.goto(`/#flow/${id}`);
+      await expect(page.getByRole("heading", { level: 1, name: "Flow inspector" })).toBeVisible();
+      await fits(`${data} flow ${id}`);
+    }
+    await page.goto("/#replay");
+    await expect(page.getByRole("slider", { name: "Replay position" })).toBeVisible();
+    await fits(`${data} replay`);
+    await page.goto("/#flow");
+    await page.getByRole("button", { name: /^Explain/ }).nth(0).click();
+    await expect(page.getByText("Label join, step by step")).toBeVisible();
+    await fits(`${data} flow explained`);
+    await page.getByRole("button", { name: "Show full size" }).click();
+    await fits(`${data} flow full size`);
+    await page.goto("/#bench");
+    await page.getByRole("button", { name: "Paired comparisons" }).click();
+    await page.getByRole("button", { name: "Added latency and token overhead" }).click();
+    await expect(page.getByText("Added latency by stage").nth(0)).toBeVisible();
+    await fits(`${data} bench`);
+    await page.goto("/#audit");
+    await expect(page.getByRole("button", { name: "Tamper with record 12" })).toBeVisible();
+    await fits(`${data} audit`);
+    await page.goto("/#live");
+    await fits(`${data} live setup`);
+    await connectLive(page, gateway.port, "approval");
+    await expect(page.getByRole("button", { name: "Approve" })).toBeVisible();
+    await fits(`${data} live approval`);
   }
 });
 

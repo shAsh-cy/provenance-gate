@@ -44,6 +44,9 @@ function Stages({ perf }: { perf: PerfFile }) {
                 );
               })}
             </svg>
+            <p className="stages__key">
+              Bar: median of the {perf.runs} per-run p50 values. Line: lowest to highest of those {perf.runs} runs.
+            </p>
           </figure>
         );
       })}
@@ -77,7 +80,10 @@ function Tokens({ bench }: { bench: BenchFile }) {
         <tbody>
           {bench.token_overhead.map((t) => (
             <tr key={t.model}>
-              <th scope="row">{t.model}</th>
+              <th scope="row">
+                {t.model}
+                {t.note === undefined || t.note === null ? null : <span className="rate__detail">{t.note}</span>}
+              </th>
               <td className="num">{t.input_ratio === null ? "n/a" : `${t.input_ratio.toFixed(2)}x`}</td>
               <td className="num">{t.output_ratio === null ? "n/a" : `${t.output_ratio.toFixed(2)}x`}</td>
               <td className="num">{t.n}</td>

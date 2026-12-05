@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Fetch } from "../data/load.ts";
 import { APPROVAL, DECISION, HELLO, eventStream, fixtureFetch, makeStore, memoryStorage, settle } from "../testing.ts";
 import { parseHash, routeHash } from "./appStore.ts";
-import { PORT_KEY, applyEvent, initialLive, parseEvent, validPort } from "./live.ts";
+import { PORT_KEY, applyEvent, eventCountText, initialLive, parseEvent, validPort } from "./live.ts";
 
 afterEach(() => {
   vi.useRealTimers();
@@ -100,6 +100,10 @@ describe("live reducer", () => {
     expect(s.approvals[0]?.status).toBe("expired");
     s = applyEvent(s, { type: "heartbeat", ts: 1, seq: 4 });
     expect(s.events).toBe(6);
+    expect(s.decisionsSeen).toBe(1);
+    expect(eventCountText(s)).toBe("1 decision, 5 other events");
+    expect(eventCountText({ events: 4, decisionsSeen: 3 })).toBe("3 decisions, 1 other event");
+    expect(eventCountText({ events: 0, decisionsSeen: 0 })).toBe("0 decisions, 0 other events");
     expect(applyEvent(s, { ...HELLO, schema_version: 2 } as never).phase).toBe("version_mismatch");
     expect(validPort("8787")).toBe(true);
     expect(validPort("0")).toBe(false);
