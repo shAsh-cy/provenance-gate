@@ -27,7 +27,11 @@ class _Frozen(BaseModel):
 
 
 class LabelSpec(_Frozen):
-    """A label as written in config. ``readers`` None means ANY."""
+    """A label as written in config. ``readers`` None means ANY.
+
+    On ``user`` or ``secret`` data, readers ANY name no recipient in P-F
+    (ADR 0049): list the readers that may receive such data.
+    """
 
     integrity: IntegrityName = "untrusted"
     confidentiality: ConfidentialityName = "public"
@@ -120,8 +124,13 @@ class ServerConfig(_Frozen):
     trust_labels: bool = False
     """Accept upstream labels that raise integrity or widen readers. Pinned servers only."""
     tools: dict[str, ToolSpec] = Field(default_factory=dict)
-    default_tool: ToolSpec = ToolSpec()
-    """Spec for tools not listed: consequential and untrusted output, deny by default."""
+    default_tool: ToolSpec = ToolSpec(open_world=True)
+    """Spec for tools not listed: consequential, open world and untrusted output.
+
+    A tool the operator did not describe may send its arguments anywhere, so
+    only public data with readers ANY may reach it without approval (ADR 0049).
+    A ``default_tool`` written in the config replaces this spec as a whole.
+    """
 
     def spec_for(self, tool: str) -> ToolSpec:
         return self.tools.get(tool, self.default_tool)

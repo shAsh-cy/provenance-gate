@@ -13,13 +13,16 @@ at or above the sink's ``required_integrity``.
 
 P-F: a call is allowed only if the readers of every argument label and of the
 control label include every recipient of the call (ADR 0014: the control label
-takes part, because acting inside a branch on private data reveals it). A sink
-with ``open_world`` and no extracted recipient sends to anyone: only labels that
+takes part, because acting inside a branch on private data reveals it).
+Readers ANY include every recipient only on public data; on ``user`` or
+``secret`` data they include none (ADR 0049, :meth:`Label.readable_by`). A sink
+with ``open_world`` and no recipient arguments sends to anyone: only labels that
 are public and readable by ANY may flow there.
 """
 
 from __future__ import annotations
 
+import re
 from collections import OrderedDict
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -121,18 +124,52 @@ class SinkTable:
 # ---- recipients ----------------------------------------------------------------
 
 
+_HOST = re.compile(r"[a-z0-9_-]+(?:\.[a-z0-9_-]+)*\.?")
+_LOCAL_PART = re.compile(r"[A-Za-z0-9.#$&'*+/=?^_`{|}~-]+")
+_DOMAIN = re.compile(r"[a-z0-9-]+(?:\.[a-z0-9-]+)*")
+
+
+def _plain_ascii(value: str) -> bool:
+    """Printable ASCII without spaces or backslashes: what every parser reads alike."""
+    return value.isascii() and value.isprintable() and " " not in value and "\\" not in value
+
+
 def _url_host(value: str) -> str:
+    """The host of a URL that every common parser reads the same way.
+
+    WHATWG parsers (browsers, fetch libraries) treat a backslash as a slash,
+    drop tabs and newlines, map some non-ASCII characters to delimiters and
+    accept userinfo, while :func:`urlsplit` does not; a URL with any of these,
+    a port that is not a number or a text that does not survive a split and
+    rebuild could name a host other than the one read here, so it is unparsed.
+    """
+    if not _plain_ascii(value):
+        return UNPARSED_RECIPIENT
     try:
-        host = urlsplit(value).hostname
+        parts = urlsplit(value)
+        _ = parts.port  # raises ValueError on a port that is not a number
     except ValueError:
         return UNPARSED_RECIPIENT
-    return host.lower() if host else UNPARSED_RECIPIENT
+    host = parts.hostname
+    if host is None or "@" in parts.netloc or parts.geturl() != value:
+        return UNPARSED_RECIPIENT
+    if parts.netloc.startswith("["):
+        return host if ":" in host else UNPARSED_RECIPIENT
+    return host if _HOST.fullmatch(host) else UNPARSED_RECIPIENT
 
 
 def _email_domain(value: str) -> str:
-    _, at, domain = value.rpartition("@")
-    domain = domain.strip().lower()
-    return domain if at and domain else UNPARSED_RECIPIENT
+    """The domain of one plain ``local@domain`` address.
+
+    Lists (``,`` ``;``), display names (``<>``), quoted or commented local
+    parts, whitespace, source routes (``%`` ``!``) and domain literals are
+    read differently by different mail software, so they are unparsed.
+    """
+    local, at, domain = value.partition("@")
+    if not at or not _LOCAL_PART.fullmatch(local):
+        return UNPARSED_RECIPIENT
+    domain = domain.lower()
+    return domain if _DOMAIN.fullmatch(domain) else UNPARSED_RECIPIENT
 
 
 def _extract_one(value: JsonValue, extract: Extract) -> str:
@@ -174,12 +211,16 @@ def extract_recipients(sink: CompiledSink, arguments: JsonValue) -> tuple[str, .
     """Sorted, de-duplicated recipients named by the call's recipient arguments.
 
     A value that is not a string, or a URL or address that cannot be read,
-    yields :data:`UNPARSED_RECIPIENT`, which no reader set includes.
+    yields :data:`UNPARSED_RECIPIENT`, which no reader set includes. So does
+    a call to a sink with recipient arguments that names none of them: the
+    upstream may fall back to a default recipient the policy cannot see.
     """
     found: set[str] = set()
     for selector in sink.recipients:
         for value in _values_at(arguments, selector.path):
             found.add(_extract_one(value, selector.extract))
+    if sink.recipients and not found:
+        return (UNPARSED_RECIPIENT,)
     return tuple(sorted(found))
 
 
@@ -218,7 +259,7 @@ def _open_world_ok(label: Label) -> bool:
 
 
 def _flow_reason(label: Label, recipients: tuple[str, ...]) -> str | None:
-    missing = [r for r in recipients if not label.readers.includes((r,))]
+    missing = [r for r in recipients if not label.readable_by(r)]
     if not missing:
         return None
     return "readers exclude recipients: " + ", ".join(missing)

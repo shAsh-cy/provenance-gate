@@ -53,8 +53,11 @@ def trusted_action_holds(call: SinkCall) -> bool:
     return all(label.integrity >= call.required_integrity for label in inputs)
 
 
-def _may_read(readers: Readers, recipient: str) -> bool:
-    return readers.principals is None or recipient in readers.principals
+def _may_read(label: Label, recipient: str) -> bool:
+    """Readers ANY name everyone on public data and nobody on other data."""
+    if label.readers.principals is None:
+        return label.confidentiality == Confidentiality.PUBLIC
+    return recipient in label.readers.principals
 
 
 def permitted_flow_holds(call: SinkCall) -> bool:
@@ -65,7 +68,7 @@ def permitted_flow_holds(call: SinkCall) -> bool:
             label.readers.principals is None and label.confidentiality == Confidentiality.PUBLIC
             for label in inputs
         )
-    return all(_may_read(label.readers, r) for label in inputs for r in call.recipients)
+    return all(_may_read(label, r) for label in inputs for r in call.recipients)
 
 
 # ---- I1 ---------------------------------------------------------------------------------

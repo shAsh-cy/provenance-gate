@@ -6,8 +6,12 @@ import shutil
 from pathlib import Path
 
 import pytest
+from hypothesis import given
+from hypothesis import strategies as st
+from provgate.codecs.fides import LABELS_KEY, FidesCodec
 from provgate.config import GatewayConfig, PolicyConfig, RecipientArg, ServerConfig, ToolSpec
 from provgate.errors import ErrorCode
+from provgate.labelmap import LabelMap
 from provgate.labels import (
     ANY,
     BOTTOM,
@@ -25,16 +29,22 @@ from provgate.policy.kernel import (
     UNPARSED_RECIPIENT,
     Kernel,
     SinkTable,
+    check_permitted_flow,
     compile_sink,
     extract_recipients,
 )
 from provgate.ports import ArgLabel, Decision, PolicyRequest
+from provgate.testing import PRINCIPALS, labels
 
 ROOT = Path(__file__).resolve().parents[3]
 POLICIES = load_policies(ROOT / "policies")
 SEND = ToolSpec(recipient_args=(RecipientArg(path="$.to"),))
 FETCH = ToolSpec(open_world=True, recipient_args=(RecipientArg(path="$.url", extract="url_host"),))
 POST = ToolSpec(open_world=True)
+URL_SINK = compile_sink(ToolSpec(recipient_args=(RecipientArg(path="$.u", extract="url_host"),)))
+EMAIL_SINK = compile_sink(
+    ToolSpec(recipient_args=(RecipientArg(path="$.e", extract="email_domain"),))
+)
 
 
 def req(
@@ -92,10 +102,108 @@ def test_unreadable_recipient_is_unparsed(extract: str, value: object) -> None:
     assert extract_recipients(sink, {"x": value}) == (UNPARSED_RECIPIENT,)  # type: ignore[dict-item]
 
 
-def test_missing_recipient_argument_names_nobody() -> None:
+@pytest.mark.parametrize(
+    "value",
+    [
+        "https://evil.example\\@good.example/",
+        "https://evil.example\\good.example/",
+        "https://user@good.example/",
+        "https://good.example:pw@evil.example/",
+        "https://good.example /x",
+        " https://good.example/",
+        "https://good.example/\n",
+        "https://go\tod.example/",
+        "https://good.example\x00.evil.example/",
+        "https://evil.example\uff0fgood.example/",
+        "https://good.example:99999/",
+        "https:evil.example",
+        "https:///evil.example",
+    ],
+)
+def test_url_parser_differentials_are_unparsed(value: str) -> None:
+    assert extract_recipients(URL_SINK, {"u": value}) == (UNPARSED_RECIPIENT,)
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "eve@evil.example,bob@good.example",
+        "eve@evil.example;bob@good.example",
+        "Eve <eve@evil.example>",
+        '"eve@evil.example"@good.example',
+        "eve@evil.example\n@good.example",
+        "bob@good.example\n",
+        " bob@good.example",
+        "bob@good.example (eve@evil.example)",
+        "eve%evil.example@good.example",
+        "evil.example!eve@good.example",
+        "@good.example",
+        "bob@good..example",
+        "bob@[127.0.0.1]",
+        "bob@g\u043eod.example",
+    ],
+)
+def test_email_that_is_not_one_plain_address_is_unparsed(value: str) -> None:
+    assert extract_recipients(EMAIL_SINK, {"e": value}) == (UNPARSED_RECIPIENT,)
+
+
+@pytest.mark.parametrize(
+    ("extract", "value", "expected"),
+    [
+        ("url_host", "http://[::1]:8080/a", "::1"),
+        ("url_host", "https://good.example", "good.example"),
+        ("email_domain", "o'brien+tag@a-b.Example", "a-b.example"),
+    ],
+)
+def test_plain_recipients_are_read(extract: str, value: str, expected: str) -> None:
+    sink = compile_sink(ToolSpec(recipient_args=(RecipientArg(path="$.x", extract=extract),)))  # type: ignore[arg-type]
+    assert extract_recipients(sink, {"x": value}) == (expected,)
+
+
+_URL_CHARS = st.sampled_from([*"ab.:/\\@?#[]% \t\n,;<>\"'", "https://", "good.example"])
+_EMAIL_CHARS = st.sampled_from([*"ab.@,;<>\"' \n()%!", "good.example", "\u043e"])
+
+
+@given(st.lists(_URL_CHARS, max_size=8).map("".join))
+def test_extracted_host_is_where_every_parser_puts_it(value: str) -> None:
+    """A read host is the whole authority (or its host before a port): nothing hides before it."""
+    (host,) = extract_recipients(URL_SINK, {"u": value})
+    if host == UNPARSED_RECIPIENT:
+        return
+    assert value.isascii()
+    assert value.isprintable()
+    assert not any(c in value for c in " \\")
+    authority = value.split("//", 1)[1].split("/", 1)[0].split("?", 1)[0].split("#", 1)[0]
+    assert "@" not in authority
+    bare = authority[1 : authority.index("]")] if authority.startswith("[") else authority
+    assert bare.lower().partition(":")[0] == host or bare.lower() == host
+
+
+@given(st.lists(_EMAIL_CHARS, max_size=8).map("".join))
+def test_extracted_domain_is_the_only_domain(value: str) -> None:
+    (domain,) = extract_recipients(EMAIL_SINK, {"e": value})
+    if domain == UNPARSED_RECIPIENT:
+        return
+    local, at, rest = value.partition("@")
+    assert at
+    assert local
+    assert rest.lower() == domain
+    assert not any(c in value for c in ',;<>"() \n%!')
+
+
+def test_missing_recipient_argument_is_unparsed() -> None:
+    """A sink that names recipients cannot be called with none to skip P-F."""
     sink = compile_sink(ToolSpec(recipient_args=(RecipientArg(path="$.to[3]"),)))
-    assert extract_recipients(sink, {"to": ["a"]}) == ()
-    assert extract_recipients(sink, {}) == ()
+    assert extract_recipients(sink, {"to": ["a"]}) == (UNPARSED_RECIPIENT,)
+    assert extract_recipients(sink, {}) == (UNPARSED_RECIPIENT,)
+    assert extract_recipients(compile_sink(ToolSpec()), {}) == ()
+
+
+def test_omitted_recipient_argument_cannot_carry_private_data() -> None:
+    recipients = Kernel("B").recipients(SEND, {"body": "x"})
+    secret = private_to(Integrity.TRUSTED_USER, "alice")
+    decision = engine().decide(req(SEND, {"body": secret}, recipients=recipients))
+    assert (decision.allowed, decision.rule) == (False, "kernel:P-F")
 
 
 @pytest.mark.parametrize(
@@ -162,6 +270,33 @@ def test_control_label_readers_take_part_in_flow() -> None:
     assert [s.source for s in decision.path] == ["context"]
 
 
+@pytest.mark.parametrize("level", [Confidentiality.USER, Confidentiality.SECRET])
+def test_non_public_data_without_named_readers_reaches_no_recipient(
+    level: Confidentiality,
+) -> None:
+    """Readers ANY on user or secret data name nobody, as the fides encoding says."""
+    unnamed = Label(Integrity.TRUSTED_USER, level, ANY)
+    for spec in (SEND, FETCH):
+        decision = engine().decide(req(spec, {"body": unnamed}, recipients=("bob",)))
+        assert (decision.allowed, decision.rule) == (False, "kernel:P-F")
+        assert decision.path[0].reason == "readers exclude recipients: bob"
+    pc_only = engine().decide(req(SEND, {"to": BOTTOM}, unnamed, recipients=("bob",)))
+    assert [s.source for s in pc_only.path] == ["context"]
+    assert engine().decide(req(SEND, {"body": BOTTOM}, recipients=("bob",))).allowed
+
+
+@given(labels, st.sampled_from(PRINCIPALS))
+def test_flow_to_a_recipient_is_no_laxer_than_the_fides_encoding(
+    label: Label, recipient: str
+) -> None:
+    """P-F lets a label reach a recipient only if its wire reader list does."""
+    sink = compile_sink(SEND)
+    request = req(SEND, {"body": label}, recipients=(recipient,))
+    wire = FidesCodec().encode(LabelMap.whole(label))[LABELS_KEY]["$"]["confidentiality"]  # type: ignore[index, call-overload]
+    on_wire = "public" in wire or recipient in wire  # type: ignore[operator]
+    assert check_permitted_flow(sink, request, "context").allowed == on_wire
+
+
 def test_open_world_without_recipient_needs_public_data() -> None:
     user_any = Label(Integrity.TRUSTED_USER, Confidentiality.USER, ANY)
     denied = engine().decide(req(POST, {"body": user_any}))
@@ -169,6 +304,15 @@ def test_open_world_without_recipient_needs_public_data() -> None:
     assert denied.path[0].reason == "open-world sink needs public data"
     allowed = engine().decide(req(POST, {"body": BOTTOM}))
     assert allowed == Decision(True, "cedar:permit-after-kernel")
+
+
+def test_private_data_cannot_reach_a_tool_the_operator_did_not_list() -> None:
+    server = ServerConfig.model_validate({"id": "s", "transport": {"kind": "http", "url": "x"}})
+    unlisted = server.spec_for("upload")
+    private = private_to(Integrity.TRUSTED_USER, "alice")
+    decision = engine().decide(req(unlisted, {"body": private}, tool="upload"))
+    assert (decision.allowed, decision.rule) == (False, "kernel:P-F")
+    assert decision.path[0].reason == "open-world sink needs public data"
 
 
 def test_open_world_with_untrusted_context_needs_approval() -> None:

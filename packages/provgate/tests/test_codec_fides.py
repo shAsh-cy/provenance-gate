@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 from hypothesis import given
+from hypothesis import strategies as st
 from provgate.codecs.base import CodecError
 from provgate.codecs.fides import CONF_KEY, LABELS_KEY, FidesCodec
 from provgate.jsonpath import parse
@@ -82,3 +83,48 @@ def test_round_trip_without_extension_never_upgrades(lm: LabelMap) -> None:
     assert decoded is not None
     for path, label in lm:
         assert label.flows_to(decoded.as_dict()[path])
+
+
+_AWKWARD_NAMES = st.frozensets(
+    st.sampled_from(["public", "~public", "~", "~~a", "alice", "Public", ""]), max_size=4
+)
+_awkward_labels = st.builds(
+    Label,
+    st.sampled_from(list(Integrity)),
+    st.sampled_from(list(Confidentiality)),
+    st.one_of(st.just(ANY), _AWKWARD_NAMES.map(Readers)),
+)
+
+
+def test_principal_named_public_is_not_anyone() -> None:
+    label = Label(Integrity.UNTRUSTED, Confidentiality.USER, Readers.of("alice", "public"))
+    meta = CODEC.encode(LabelMap.whole(label))
+    assert meta[LABELS_KEY]["$"]["confidentiality"] == ["alice", "~public"]  # type: ignore[index, call-overload]
+    decoded = CODEC.decode(meta)
+    assert decoded is not None
+    assert decoded.root == label
+    del meta[CONF_KEY]
+    bare = CODEC.decode(meta)
+    assert bare is not None
+    assert bare.root.readers == Readers.of("alice", "public")
+
+
+def test_upstream_public_reader_still_means_anyone() -> None:
+    meta = {LABELS_KEY: {"$": {"integrity": "untrusted", "confidentiality": ["a", "public"]}}}
+    decoded = CODEC.decode(meta)  # type: ignore[arg-type]
+    assert decoded is not None
+    assert decoded.root.readers == ANY
+
+
+@given(_awkward_labels)
+def test_round_trip_holds_for_every_principal_name(label: Label) -> None:
+    """I11 for reader names that collide with the ``public`` marker or the escape."""
+    meta = CODEC.encode(LabelMap.whole(label))
+    decoded = CODEC.decode(meta)
+    assert decoded is not None
+    assert label.flows_to(decoded.root)
+    assert _represented(decoded.root) == _represented(label)
+    del meta[CONF_KEY]
+    bare = CODEC.decode(meta)
+    assert bare is not None
+    assert label.flows_to(bare.root)

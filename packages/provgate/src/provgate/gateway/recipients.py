@@ -5,8 +5,8 @@ the policy kernel's compiler, and on each call return the sorted, distinct
 recipients P-F compares with readers. Extraction itself is the kernel's
 :func:`provgate.policy.kernel.extract_recipients`, so the gateway and the
 kernel can never disagree about who a call sends data to. A value that cannot
-be read yields :data:`UNREADABLE`, which no reader set except ANY includes: an
-unreadable recipient never disappears from the check. It must not decide
+be read yields :data:`UNREADABLE`, which only readers ANY on public data
+include: an unreadable recipient never disappears from the check. It must not decide
 policy.
 """
 

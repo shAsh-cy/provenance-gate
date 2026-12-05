@@ -70,8 +70,10 @@ def test_parse_label_rejects(value: JsonValue) -> None:
         parse_label(value)
 
 
-def test_parse_label_default_readers_any() -> None:
-    assert parse_label({"integrity": "untrusted", "confidentiality": "user"}).readers == ANY
+def test_parse_label_default_readers_any_only_on_public_data() -> None:
+    assert parse_label({"integrity": "untrusted", "confidentiality": "public"}).readers == ANY
+    private = parse_label({"integrity": "untrusted", "confidentiality": "user"})
+    assert private.readers.principals == frozenset()
 
 
 _TABLE = RecipientTable.compile(
@@ -105,7 +107,7 @@ def _recipients(tool: str, arguments: JsonObject, server: str = "s") -> tuple[st
 @pytest.mark.parametrize(
     ("arguments", "expected"),
     [
-        ({}, ()),
+        ({}, (UNREADABLE,)),
         ({"to": "bob"}, ("bob",)),
         ({"to": ["bob", "al", "bob"]}, ("al", "bob")),
         ({"to": 3}, (UNREADABLE,)),

@@ -10,7 +10,10 @@ Mapping (documented in docs/INTEROP.md):
 - ``trusted_user`` and ``trusted_tool`` encode as ``trusted``; ``trusted``
   decodes as ``trusted_tool``. The distinction is lost, downward.
 - Public data readable by anyone encodes as ``["public"]``; a reader set as its
-  sorted list. The principal name ``public`` is therefore reserved.
+  sorted list. A principal named ``public``, or any name that starts with
+  ``~``, is written with one more leading ``~`` and the decoder removes one,
+  so a reader set never reads back as anyone. A bare ``public`` on the wire
+  always means anyone.
 - fides-gateway has no confidentiality levels. Non-public data with readers ANY
   encodes as ``[]`` (no reader), so a fides-gateway consumer sees it as
   maximally confidential rather than public.
@@ -34,6 +37,7 @@ from provgate.labels import ANY, Confidentiality, Integrity, Label, Readers
 LABELS_KEY = "com.github.ifc/labels"
 CONF_KEY = "io.github.shash-cy.provgate/confidentiality"
 PUBLIC_READER = "public"
+ESCAPE = "~"
 
 
 class FidesCodec:
@@ -73,11 +77,21 @@ class FidesCodec:
 
 
 def _encode_readers(label: Label) -> list[JsonValue]:
-    if not label.readers.is_any:
-        return list(label.readers.sorted() or ())
+    if label.readers.principals is not None:
+        return [_encode_name(name) for name in sorted(label.readers.principals)]
     if label.confidentiality == Confidentiality.PUBLIC:
         return [PUBLIC_READER]
     return []
+
+
+def _encode_name(name: str) -> str:
+    if name == PUBLIC_READER or name.startswith(ESCAPE):
+        return ESCAPE + name
+    return name
+
+
+def _decode_name(name: str) -> str:
+    return name.removeprefix(ESCAPE)
 
 
 def _extensions(raw: JsonValue) -> dict[str, tuple[Confidentiality, bool]]:
@@ -111,11 +125,11 @@ def _decode_label(raw: JsonValue, extension: tuple[Confidentiality, bool] | None
     readers_raw = raw.get("confidentiality")
     if not isinstance(readers_raw, list) or not all(isinstance(r, str) for r in readers_raw):
         raise CodecError("confidentiality must be a list of reader names")
-    names = frozenset(str(r) for r in readers_raw)
-    if PUBLIC_READER in names:
+    if PUBLIC_READER in readers_raw:
         # The extension can only raise the level of public data, never lower it.
         level = extension[0] if extension is not None else Confidentiality.PUBLIC
         return Label(integrity, level, ANY)
+    names = frozenset(_decode_name(str(r)) for r in readers_raw)
     if extension is None:
         return Label(integrity, Confidentiality.SECRET, Readers(names))
     level, any_marker = extension

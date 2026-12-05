@@ -61,6 +61,33 @@ def test_paths_for_blocks_and_meta() -> None:
     assert ("content", 2) not in entries
 
 
+@pytest.mark.parametrize(
+    ("hints", "expected"),
+    [
+        ({"sensitiveHint": "high"}, Label(Integrity.TRUSTED_USER, Confidentiality.SECRET)),
+        ({"maliciousActivityHint": True}, Label(Integrity.UNTRUSTED, Confidentiality.PUBLIC)),
+    ],
+)
+def test_block_hints_cover_structured_content(hints: JsonObject, expected: Label) -> None:
+    """structuredContent is the same data as the blocks, so their hints apply to it."""
+    hinted: JsonObject = {"type": "text", "text": "y", "annotations": hints}
+    result = ToolResult(
+        content=[{"type": "text", "text": "x"}, hinted],
+        structured_content={"rows": [{"note": "y"}]},
+    )
+    found = READER.read(result)
+    assert found is not None
+    assert found.label_at(("structuredContent", "rows", 0, "note")) == expected
+    assert found.root == expected
+
+
+def test_block_hints_stay_on_their_block_without_structured_content() -> None:
+    found = READER.read(_result(None, {"sensitiveHint": "high"}))
+    assert found is not None
+    assert found.root == BOTTOM
+    assert found.label_at(("content", 0)) == BOTTOM
+
+
 def test_absent_is_none() -> None:
     assert READER.read(_result(None, {"audience": ["user"]})) is None
 
@@ -99,4 +126,6 @@ _hints = st.fixed_dictionaries(
 def test_hints_only_restrict(hints: JsonObject) -> None:
     label = hint_label(hints)
     assert BOTTOM.flows_to(label)
-    assert label.readers.is_any
+    # Hints never name a reader: ANY on public data, nobody named otherwise.
+    assert not label.readers.principals
+    assert label.readers.is_any == (label.confidentiality == Confidentiality.PUBLIC)

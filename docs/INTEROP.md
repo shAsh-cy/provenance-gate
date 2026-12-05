@@ -30,9 +30,10 @@ How the gateway uses decoded upstream labels (invariant I10): a server's own lab
 | `untrusted` | `"untrusted"` | `untrusted` |
 | `public`, readers ANY | `["public"]` | `public`, ANY |
 | reader set `{a, b}` | `["a", "b"]` | `secret`, `{a, b}` (without our extension) |
+| reader set `{a, public}` | `["a", "~public"]` | `secret`, `{a, public}` (without our extension) |
 | `user` or `secret`, readers ANY | `[]` | `secret`, no readers (without our extension) |
 
-What is lost: the difference between `trusted_user` and `trusted_tool` (decoded as the lower `trusted_tool`), and confidentiality levels, which fides-gateway does not have. We carry the exact level and the ANY marker in our own key `_meta["io.github.shash-cy.provgate/confidentiality"]` (path to `{"level", "any"}`); a consumer that ignores it sees non-public data as having no or listed readers, never as public. The principal name `public` is reserved.
+What is lost: the difference between `trusted_user` and `trusted_tool` (decoded as the lower `trusted_tool`), and confidentiality levels, which fides-gateway does not have. We carry the exact level and the ANY marker in our own key `_meta["io.github.shash-cy.provgate/confidentiality"]` (path to `{"level", "any"}`); a consumer that ignores it sees non-public data as having no or listed readers, never as public. The policy kernel reads labels the same way: readers ANY on `user` or `secret` data name no recipient (ADR 0049). A bare `public` on the wire always means anyone; a principal named `public`, or any name starting with `~`, is written with one more leading `~` (`~public`), and the decoder removes one, so every label round-trips (I11).
 
 Mode A clients send argument labels in this same convention on the `tools/call` request `_meta`, keyed by paths rooted at the params object (`$['arguments']['to']`).
 
@@ -62,7 +63,7 @@ In this environment `import agent_framework` fails inside `agent_framework.obser
 
 ## SEP-1913 trust and sensitivity annotations (read only, experimental)
 
-SEP-1913 is an open draft MCP proposal. It adds per-item annotations `sensitiveHint` (`low` | `medium` | `high`), `privateHint`, `openWorldHint`, `maliciousActivityHint` (booleans) and `attribution`. We read them from each content block's `annotations` (path `$['content'][i]`) and from a result-level `_meta["annotations"]` object (path `$`) (`provgate.codecs.sep1913`). Mapping, restrict only:
+SEP-1913 is an open draft MCP proposal. It adds per-item annotations `sensitiveHint` (`low` | `medium` | `high`), `privateHint`, `openWorldHint`, `maliciousActivityHint` (booleans) and `attribution`. We read them from each content block's `annotations` (path `$['content'][i]`) and from a result-level `_meta["annotations"]` object (path `$`) (`provgate.codecs.sep1913`). When the result also has `structuredContent`, the hints of every block are joined into `$`, because `structuredContent` carries the same data and the mode A runtime reads it. Mapping, restrict only:
 
 | Hint | Effect |
 |---|---|

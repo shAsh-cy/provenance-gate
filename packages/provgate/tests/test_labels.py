@@ -117,3 +117,19 @@ def test_constructors_and_wire_names() -> None:
 def test_readers_subset_of_any() -> None:
     assert Readers.of("a").subset_of(ANY)
     assert not ANY.subset_of(Readers.of("a"))
+
+
+def test_join_never_lets_a_named_reader_see_data_that_named_none() -> None:
+    """(secret, ANY) names no reader; joining it with (user, {bob}) must not grant bob."""
+    unnamed = Label(Integrity.TRUSTED_TOOL, Confidentiality.SECRET, ANY)
+    for_bob = Label(Integrity.TRUSTED_TOOL, Confidentiality.USER, Readers.of("bob"))
+    joined = unnamed.join(for_bob)
+    assert not joined.readable_by("bob")
+    assert joined.readers.principals == frozenset()
+
+
+@given(labels, labels)
+def test_non_public_labels_never_hold_readers_any(a: Label, b: Label) -> None:
+    for label in (a, b, a.join(b)):
+        if label.confidentiality != Confidentiality.PUBLIC:
+            assert not label.readers.is_any

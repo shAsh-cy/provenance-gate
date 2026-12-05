@@ -106,6 +106,16 @@ class Label:
     confidentiality: Confidentiality
     readers: Readers = ANY
 
+    def __post_init__(self) -> None:
+        """Readers ``ANY`` on non-public data mean nobody named, so store them as no readers.
+
+        Without this, joining ``(secret, ANY)`` with ``(user, {bob})`` would
+        intersect to ``{bob}`` and hand bob secret data no source let him read.
+        The join of two normalised labels is normalised, so the lattice laws hold.
+        """
+        if self.readers.principals is None and self.confidentiality != Confidentiality.PUBLIC:
+            object.__setattr__(self, "readers", Readers(frozenset()))
+
     def join(self, other: Label) -> Label:
         """Least upper bound: min integrity, max confidentiality, readers intersected."""
         return Label(
@@ -121,6 +131,17 @@ class Label:
             and other.confidentiality >= self.confidentiality
             and other.readers.subset_of(self.readers)
         )
+
+    def readable_by(self, recipient: str) -> bool:
+        """True when ``recipient`` may receive data with this label.
+
+        Readers ``ANY`` name everyone only on public data. On ``user`` or
+        ``secret`` data they name nobody: no source said who may read it, and
+        the fides-gateway encoding of such a label is an empty reader list.
+        """
+        if self.readers.principals is None:
+            return self.confidentiality == Confidentiality.PUBLIC
+        return recipient in self.readers.principals
 
     def with_integrity_at_most(self, integrity: Integrity) -> Label:
         """Lower integrity to ``integrity`` if it is above it. Never raises it."""

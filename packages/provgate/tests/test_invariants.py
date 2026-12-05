@@ -41,7 +41,6 @@ from provgate.invariants import (
 )
 from provgate.labelmap import LabelMap
 from provgate.labels import (
-    ANY,
     BOTTOM,
     TOP,
     UNTRUSTED_PUBLIC,
@@ -294,7 +293,7 @@ def test_i10_examples() -> None:
     trusted = UpstreamLabelling(UNTRUSTED_PUBLIC, BOTTOM, BOTTOM, pinned=True, trust_labels=True)
     assert i10_upstream_labels_restrict_only(trusted)
     narrow = Label(Integrity.UNTRUSTED, Confidentiality.USER, Readers.of("a"))
-    widened = Label(Integrity.UNTRUSTED, Confidentiality.USER, ANY)
+    widened = Label(Integrity.UNTRUSTED, Confidentiality.USER, Readers.of("a", "b"))
     assert not i10_upstream_labels_restrict_only(
         UpstreamLabelling(narrow, BOTTOM, widened, False, False)
     )

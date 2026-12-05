@@ -42,6 +42,15 @@ def test_load_example(tmp_path: Path) -> None:
         cfg.server("nope")
 
 
+def test_unlisted_tool_is_open_world_and_consequential(tmp_path: Path) -> None:
+    path = tmp_path / "gw.yaml"
+    path.write_text(EXAMPLE)
+    mail = GatewayConfig.load(path).server("mail")
+    unlisted = mail.spec_for("unknown")
+    assert (unlisted.open_world, unlisted.consequential) == (True, True)
+    assert mail.spec_for("send_email").open_world is False
+
+
 def test_rejects_bad_values() -> None:
     with pytest.raises(ValidationError):
         RecipientArg(path="$[*]")

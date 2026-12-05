@@ -5,7 +5,10 @@ SEP-1913 is an open draft MCP proposal for per-item annotations:
 ``openWorldHint``, ``maliciousActivityHint`` (booleans) and ``attribution``.
 We read them from each content block's ``annotations`` (path
 ``$['content'][i]``) and from a result-level ``_meta["annotations"]`` object
-(path ``$``). They are hints and only ever restrict:
+(path ``$``). When the result has ``structuredContent`` (the same data in
+JSON form, which the mode A runtime reads), the hints of every block are
+joined into ``$`` as well, so they cover that view too. They are hints and
+only ever restrict:
 
 - ``openWorldHint`` or ``maliciousActivityHint`` true: integrity ``untrusted``;
 - ``sensitiveHint`` ``medium``: at least ``user``; ``high``: ``secret``;
@@ -52,6 +55,8 @@ class Sep1913Reader:
                 entries[("content", index)] = hint_label(annotations)
         if not entries:
             return None
+        if result.structured_content is not None:
+            entries[()] = Label.join_all(entries.values())
         entries.setdefault((), BOTTOM)
         return LabelMap(
             tuple(sorted(entries.items(), key=lambda kv: (len(kv[0]), format_path(kv[0]))))
