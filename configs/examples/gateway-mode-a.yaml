@@ -12,6 +12,10 @@ state_dir: ~/.local/state/provgate-demo-a
 secrets_file: ~/.config/provgate-demo/secrets
 principal: alice@example.com
 
+# Cedar operator policies (relative to this file).
+policy:
+  cedar_dir: ../../policies
+
 servers:
   - id: files
     transport:

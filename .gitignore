@@ -35,3 +35,6 @@ bench/runs/
 /tmp/
 *.log
 .coverage-*.json
+
+# Quickstart state
+.quickstart/

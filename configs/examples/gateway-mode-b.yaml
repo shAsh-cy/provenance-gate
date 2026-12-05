@@ -26,6 +26,10 @@ secrets_file: ~/.config/provgate-demo/secrets
 # The principal results are readable by (filesystem and mail labelers use it).
 principal: alice@example.com
 
+# Cedar operator policies (relative to this file).
+policy:
+  cedar_dir: ../../policies
+
 servers:
   - id: files
     transport:
