@@ -15,7 +15,7 @@ Then, in the repository settings: enable private vulnerability reporting (SECURI
 
 Pushing `main` runs `.github/workflows/ci.yml`: `make sync`, Playwright's Chromium with its system dependencies, then `make check`; on pushes, also `make full`. Never exercised. Expected differences from the build machine:
 
-- Landlock and unprivileged user namespaces on GitHub's `ubuntu-24.04` runners: the kernel allows Landlock; unprivileged user namespaces may be restricted by AppArmor (`kernel.apparmor_restrict_unprivileged_userns=1`). The sandbox end-to-end tests read `provgate doctor`'s probe and skip a protection the kernel does not offer, and say so; `make full` output lists the skips.
+- Landlock and unprivileged user namespaces on GitHub's `ubuntu-24.04` runners: the kernel allows Landlock; unprivileged user namespaces are restricted by AppArmor by default (`kernel.apparmor_restrict_unprivileged_userns=1`). The sandbox end-to-end tests run in `required` mode and do not skip: a missing protection fails them. The `full` job therefore sets `kernel.apparmor_restrict_unprivileged_userns=0` with `sudo sysctl` before `make full`. If a runner kernel lacks Landlock or a namespace, the `full` job fails and `provgate doctor` in its log names the protection.
 - Performance numbers from shared runners are not comparable with `docs/STATUS.md`; `make perf` there is a smoke check, not a measurement.
 
 ## 3. Release signing and provenance

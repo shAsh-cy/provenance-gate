@@ -8,8 +8,8 @@
   },
   "generated_at": "2026-12-05",
   "latency": {
-    "added_p50_us": 951.7,
-    "floor_p50_us": 2788.8,
+    "added_p50_us": 1257.4,
+    "floor_p50_us": 2749.3,
     "floor_transport": "stdio"
   },
   "mutants": {
@@ -19,7 +19,7 @@
   "property_tests": {
     "examples_per_property": 200,
     "properties": 68,
-    "tests": 775
+    "tests": 783
   },
   "sandbox": [
     {

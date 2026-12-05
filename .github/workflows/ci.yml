@@ -48,4 +48,7 @@ jobs:
       - run: uv python install 3.13
       - run: make sync
       - run: cd web && npx playwright install --with-deps chromium
+      # The sandbox tests need unprivileged user namespaces, which Ubuntu 24.04
+      # restricts through AppArmor by default.
+      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: make full
