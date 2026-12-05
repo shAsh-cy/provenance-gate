@@ -6,7 +6,10 @@ records them as the observed manifest, with a SHA-256 per tool over the
 canonical JSON of ``name``, ``description``, ``inputSchema``, ``outputSchema``
 and ``annotations``, and compares them with the approved manifest. A changed
 identity blocks the server; an added, removed or changed tool blocks that tool;
-both until the operator approves again (ADR 0005). It also suggests sink specs
+both until the operator approves again (ADR 0005). Approval names the SHA-256
+of the observed manifest the operator reviewed and copies exactly those bytes,
+so an observation written meanwhile is never approved unseen (ADR 0052). It
+also suggests sink specs
 from MCP annotations at pin time, which only ever raise a spec. This module
 must not read annotations at call time and must not relax an approved spec.
 """
@@ -20,7 +23,7 @@ from dataclasses import dataclass
 from mcp_relay.types import JsonObject, JsonValue, ToolDef
 from mcp_relay.upstream import UpstreamIdentity
 
-from provgate.canonical import canonical_hash, canonical_json
+from provgate.canonical import canonical_hash, canonical_json, sha256_hex
 from provgate.config import ToolSpec
 from provgate.ports import PinStatus, Store, ToolChange
 
@@ -161,11 +164,18 @@ class PinStoreImpl:
         self._store.put(f"{_PREFIX}{server_id}/{_OBSERVED}", observed.to_bytes())
         return self._status(server_id, self._load(server_id, _APPROVED), observed)
 
-    def approve(self, server_id: str) -> None:
+    def approve(self, server_id: str, sha256: str) -> None:
+        """Approve the observed manifest only if its SHA-256 is ``sha256``."""
         observed = self._store.get(f"{_PREFIX}{server_id}/{_OBSERVED}")
         if observed is None:
             raise PinError(f"nothing observed for server {server_id}")
         Manifest.from_bytes(observed)
+        actual = sha256_hex(observed)
+        if actual != sha256.strip().lower():
+            raise PinError(
+                f"the observed manifest of {server_id} is now {actual}, not the one given;"
+                " review `provgate pin diff` again"
+            )
         self._store.put(f"{_PREFIX}{server_id}/{_APPROVED}", observed)
 
     def approved_tools(self, server_id: str) -> list[ToolDef]:
@@ -201,7 +211,15 @@ class PinStoreImpl:
         if observed is None:
             return f"server {server_id}: nothing observed"
         if approved is None:
-            return f"server {server_id}: not pinned; {len(observed.tools)} tools observed"
+            lines = [f"server {server_id}: not pinned; {len(observed.tools)} tools observed"]
+            lines.append("  identity:")
+            lines.extend(
+                f"    {key}: {canonical_json(observed.identity[key])}"
+                for key in sorted(observed.identity)
+            )
+            for name in sorted(observed.tools):
+                lines.extend(_tool_lines(name, observed.tools[name]))
+            return "\n".join(lines)
         identity_changed, changes = compare(approved, observed)
         if not identity_changed and not changes:
             return f"server {server_id}: matches the approved pin"
@@ -213,12 +231,13 @@ class PinStoreImpl:
         return "\n".join(lines)
 
     def _status(self, server_id: str, approved: Manifest | None, observed: Manifest) -> PinStatus:
+        digest = sha256_hex(observed.to_bytes())
         if approved is None:
-            return PinStatus(server_id, "unpinned", False, ())
+            return PinStatus(server_id, "unpinned", False, (), digest)
         identity_changed, changes = compare(approved, observed)
         if identity_changed or changes:
-            return PinStatus(server_id, "changed", identity_changed, changes)
-        return PinStatus(server_id, "match", False, ())
+            return PinStatus(server_id, "changed", identity_changed, changes, digest)
+        return PinStatus(server_id, "match", False, (), digest)
 
 
 def _identity_lines(old: JsonObject, new: JsonObject) -> list[str]:
@@ -228,6 +247,16 @@ def _identity_lines(old: JsonObject, new: JsonObject) -> list[str]:
             lines.append(
                 f"    {key}: {canonical_json(old.get(key))} -> {canonical_json(new.get(key))}"
             )
+    return lines
+
+
+def _tool_lines(name: str, fields: JsonObject) -> list[str]:
+    """Every pinned field of a tool not yet approved, for review before the initial approval."""
+    lines = [f"  tool {name}:"]
+    for field in PIN_FIELDS[1:]:
+        text = json.dumps(fields.get(field), indent=1, sort_keys=True).splitlines()
+        lines.append(f"    {field}: {text[0]}")
+        lines.extend(f"      {line}" for line in text[1:])
     return lines
 
 

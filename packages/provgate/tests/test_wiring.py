@@ -14,6 +14,7 @@ from provgate.gateway.wiring import (
     OperatorClient,
     _approval,
     build_services,
+    build_stack,
     build_upstream,
     load,
     sandbox_spec,
@@ -98,6 +99,23 @@ def test_services_pins_clients_and_audit_work_from_files(tmp_path: Path) -> None
     verified = services.audit.verify()
     assert verified.ok
     assert services.audit.tail(5) == []
+
+
+def test_production_audit_log_is_anchored_with_the_server_key(tmp_path: Path) -> None:
+    repo_policies = str(Path(__file__).resolve().parents[3] / "policies")
+    path = _config(tmp_path, {"policy": {"cedar_dir": repo_policies}})
+    stack = build_stack(load(path))
+    for i in range(3):
+        stack.audit.append("decision", {"i": i})
+    stack.close()
+    services = build_services(path)
+    verified = services.audit.verify()
+    assert verified.ok
+    assert verified.head is not None
+    assert services.audit.verify(verified.head).ok
+    audit_dir = tmp_path / "state" / "audit"
+    (audit_dir / "head.json").unlink()
+    assert services.audit.verify().reason == "head anchor missing"
 
 
 def test_operator_client_needs_a_token() -> None:

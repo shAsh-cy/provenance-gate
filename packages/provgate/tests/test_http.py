@@ -19,6 +19,7 @@ from provgate.gateway.http_guard import (
 )
 from provgate.gateway.tokens import TokenError, TokenStore, load_or_create_key
 from provgate.secrets.store import SecretError
+from provgate.storage import FileStore
 from starlette.applications import Starlette
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
@@ -367,6 +368,36 @@ def test_tokens_issued_elsewhere_are_picked_up_after_interval() -> None:
     found = gateway.verify(token)
     assert found is not None
     assert found.scope == "operator"
+
+
+def test_token_removed_elsewhere_stops_verifying_at_once() -> None:
+    store = MemoryStore()
+    clock = ManualClock()
+    gateway = TokenStore(store, b"k" * 32, clock)
+    cli = TokenStore(store, b"k" * 32, clock)
+    token = cli.add("agent", "operator")
+    clock.advance(1.0)
+    assert gateway.verify(token) is not None
+    assert cli.remove("agent") is True
+    assert gateway.verify(token) is None
+    assert gateway.clients() == []
+
+
+def test_token_reissued_elsewhere_revokes_the_old_one(tmp_path: Path) -> None:
+    store = FileStore(tmp_path)
+    clock = ManualClock()
+    gateway = TokenStore(store, b"k" * 32, clock)
+    cli = TokenStore(store, b"k" * 32, clock)
+    old = cli.add("agent", "operator")
+    clock.advance(1.0)
+    assert gateway.verify(old) is not None
+    cli.remove("agent")
+    new = cli.add("agent", "mcp")
+    assert gateway.verify(old) is None
+    clock.advance(1.0)
+    found = gateway.verify(new)
+    assert found is not None
+    assert found.scope == "mcp"
 
 
 @pytest.mark.parametrize("name", ["", "Upper", "-x", "a" * 65, "a b"])

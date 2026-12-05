@@ -132,27 +132,42 @@ def _serve(args: argparse.Namespace, runtime: Runtime) -> int:
 # ---- pins ---------------------------------------------------------------------
 
 
+def _printable(text: str) -> str:
+    """Escape control characters from server-supplied text before it reaches a terminal."""
+    return "".join(c if c == "\n" or c.isprintable() else repr(c)[1:-1] for c in text)
+
+
 def _pin_list(_: argparse.Namespace, runtime: Runtime) -> int:
-    _say(f"{'server':<24} {'state':<10} {'identity':<10} changes")
+    _say(f"{'server':<24} {'state':<10} {'identity':<10} {'changes':<8} observed sha256")
     for status in runtime.services().pins.statuses():
         identity = "changed" if status.identity_changed else "same"
-        _say(f"{status.server_id:<24} {status.state:<10} {identity:<10} {len(status.changes)}")
+        digest = status.manifest_sha256 or "-"
+        _say(
+            f"{status.server_id:<24} {status.state:<10} {identity:<10}"
+            f" {len(status.changes):<8} {digest}"
+        )
     return EXIT_OK
 
 
 def _pin_approve(args: argparse.Namespace, runtime: Runtime) -> int:
-    runtime.services().pins.approve(args.server)
-    _say(f"approved the observed manifest of {args.server}")
+    runtime.services().pins.approve(args.server, args.sha256)
+    _say(f"approved the observed manifest of {args.server} ({args.sha256})")
     return EXIT_OK
 
 
 def _pin_diff(args: argparse.Namespace, runtime: Runtime) -> int:
-    status = runtime.services().pins.diff(args.server)
+    pins = runtime.services().pins
+    status = pins.diff(args.server)
     _say(f"{status.server_id}: {status.state}")
     if status.identity_changed:
         _say("  identity changed (executable, arguments, environment names, URL or TLS)")
     for change in status.changes:
         _say(f"  {change.change:<8} {change.tool}: {', '.join(change.fields) or '-'}")
+    _say(_printable(pins.diff_text(args.server)))
+    if status.manifest_sha256 is not None:
+        _say(f"observed manifest sha256: {status.manifest_sha256}")
+        command = f"provgate pin approve {args.server} --sha256 {status.manifest_sha256}"
+        _say(f"approve it with: {command}")
     return EXIT_OK
 
 
@@ -211,12 +226,17 @@ def _approvals_deny(args: argparse.Namespace, runtime: Runtime) -> int:
 # ---- audit --------------------------------------------------------------------
 
 
-def _audit_verify(_: argparse.Namespace, runtime: Runtime) -> int:
-    result = runtime.services().audit.verify()
+def _audit_verify(args: argparse.Namespace, runtime: Runtime) -> int:
+    result = runtime.services().audit.verify(args.expected_head)
     if result.ok:
         _say(f"ok: {result.records} records verify")
+        if result.head is not None:
+            _say(f"head: {result.head} (keep this off the host; pass it as --expected-head)")
         return EXIT_OK
-    _say(f"fail: chain breaks at record index {result.earliest_invalid} of {result.records}")
+    if result.earliest_invalid is not None:
+        _say(f"fail: chain breaks at record index {result.earliest_invalid} of {result.records}")
+    if result.reason is not None:
+        _say(f"fail: {result.reason}")
     return EXIT_FAIL
 
 
@@ -261,7 +281,14 @@ def build_parser() -> argparse.ArgumentParser:
     serve.add_argument("--http", metavar="HOST:PORT", help="serve HTTP on a loopback address")
     pin = _group(sub, "pin", "pinned server manifests")
     _command(pin, "list", "pin state of every server", _pin_list)
-    _command(pin, "approve", "approve the observed manifest", _pin_approve, "server")
+    approve = _command(
+        pin, "approve", "approve the observed manifest shown by diff", _pin_approve, "server"
+    )
+    approve.add_argument(
+        "--sha256",
+        required=True,
+        help="the observed manifest SHA-256 printed by `pin diff`; refused if it changed since",
+    )
     _command(pin, "diff", "differences from the approved manifest", _pin_diff, "server")
     client = _group(sub, "client", "HTTP client tokens")
     add = _command(client, "add", "issue a token (printed once)", _client_add, "name")
@@ -274,7 +301,13 @@ def build_parser() -> argparse.ArgumentParser:
     _command(approvals, "approve", "approve one exact call", _approvals_approve, "id")
     _command(approvals, "deny", "deny a pending approval", _approvals_deny, "id")
     audit = _group(sub, "audit", "the audit log")
-    _command(audit, "verify", "verify the hash chain", _audit_verify)
+    verify = _command(audit, "verify", "verify the hash chain and the keyed head", _audit_verify)
+    verify.add_argument(
+        "--expected-head",
+        default=None,
+        metavar="SEQ:HASH",
+        help="a head printed by an earlier verify, kept off this host; it must still be in the log",
+    )
     tail = _command(audit, "tail", "print the latest records", _audit_tail)
     tail.add_argument("-n", type=int, default=20, help="number of records")
     return parser

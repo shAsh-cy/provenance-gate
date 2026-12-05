@@ -39,17 +39,28 @@ class Pins:
 
     def statuses(self) -> list[PinStatus]:
         return [
-            PinStatus("fs", "match", False, ()),
-            PinStatus("mail", "changed", True, (ToolChange("send", "changed", ("description",)),)),
+            PinStatus("fs", "match", False, (), "f" * 64),
+            PinStatus(
+                "mail",
+                "changed",
+                True,
+                (ToolChange("send", "changed", ("description",)),),
+                "a" * 64,
+            ),
         ]
 
-    def approve(self, server_id: str) -> None:
+    def approve(self, server_id: str, sha256: str) -> None:
         if server_id == "nope":
             raise KeyError(server_id)
+        if sha256 != "f" * 64:
+            raise ValueError("observed manifest changed")
         self.approved.append(server_id)
 
     def diff(self, server_id: str) -> PinStatus:
         return self.statuses()[1]
+
+    def diff_text(self, server_id: str) -> str:
+        return '  tool send: changed description\n    -"Send mail."\n    +"Send mail.\x1b[2J"'
 
     def approved_tool_names(self, server_id: str) -> list[str]:
         return ["read"]
@@ -67,11 +78,14 @@ class Clients:
 
 
 class Audit:
-    def __init__(self, ok: bool = True) -> None:
+    def __init__(self, ok: bool = True, reason: str | None = None) -> None:
         self.ok = ok
+        self.reason = reason
+        self.expected: list[str | None] = []
 
-    def verify(self) -> AuditVerifyResult:
-        return AuditVerifyResult(3, None if self.ok else 1)
+    def verify(self, expected_head: str | None = None) -> AuditVerifyResult:
+        self.expected.append(expected_head)
+        return AuditVerifyResult(3, None if self.ok else 1, self.reason, "2:" + "a" * 64)
 
     def tail(self, count: int) -> list:  # type: ignore[type-arg]
         return [seal(0, 1, AuditKind.DECISION, {"allowed": True}, GENESIS)][:count]
@@ -124,14 +138,33 @@ def test_serve_stdio_and_http(capsys: pytest.CaptureFixture[str]) -> None:
 def test_pin_commands(capsys: pytest.CaptureFixture[str]) -> None:
     services = FakeServices()
     assert _run(services, "pin", "list") == 0
-    assert _run(services, "pin", "approve", "fs") == 0
+    assert _run(services, "pin", "approve", "fs", "--sha256", "f" * 64) == 0
     assert _run(services, "pin", "diff", "mail") == 0
     out = capsys.readouterr().out
     assert "mail" in out
     assert "identity changed" in out
     assert "changed  send: description" in out
     assert services.pins.approved == ["fs"]
-    assert _run(services, "pin", "approve", "nope") == 1
+    assert _run(services, "pin", "approve", "nope", "--sha256", "f" * 64) == 1
+    assert _run(services, "pin", "approve", "fs", "--sha256", "b" * 64) == 1
+    assert services.pins.approved == ["fs"]
+
+
+def test_pin_diff_shows_content_and_hash_and_approve_needs_it(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    services = FakeServices()
+    assert _run(services, "pin", "list") == 0
+    assert "a" * 64 in capsys.readouterr().out
+    assert _run(services, "pin", "diff", "mail") == 0
+    out = capsys.readouterr().out
+    assert '+"Send mail.\\x1b[2J"' in out
+    assert "\x1b" not in out
+    assert "observed manifest sha256: " + "a" * 64 in out
+    assert "provgate pin approve mail --sha256 " + "a" * 64 in out
+    with pytest.raises(SystemExit):
+        _run(services, "pin", "approve", "mail")
+    assert services.pins.approved == []
 
 
 def test_client_add_prints_token_once(capsys: pytest.CaptureFixture[str]) -> None:
@@ -192,6 +225,18 @@ def test_audit_commands(capsys: pytest.CaptureFixture[str]) -> None:
     assert "ok: 3 records verify" in out
     assert "chain breaks at record index 1" in out
     assert '"kind":"decision"' in out
+
+
+def test_audit_verify_prints_the_head_and_takes_an_expected_head(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    audit = Audit(ok=True, reason="expected head not in the log")
+    head = "2:" + "a" * 64
+    assert _run(FakeServices(audit=audit), "audit", "verify", "--expected-head", head) == 1
+    assert audit.expected == [head]
+    assert "fail: expected head not in the log" in capsys.readouterr().out
+    assert _run(FakeServices(), "audit", "verify") == 0
+    assert f"head: {head}" in capsys.readouterr().out
 
 
 def test_provgate_error_prints_code_only(capsys: pytest.CaptureFixture[str]) -> None:

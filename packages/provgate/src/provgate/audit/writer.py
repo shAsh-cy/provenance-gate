@@ -12,7 +12,10 @@ after a checkpoint record carrying the head hash of the pruned prefix is
 written and fsynced at the end of the segment being closed, so verification of
 the remaining log still anchors. Bodies may hold only strings, integers,
 booleans, null, lists and objects: a browser re-verifies the chain with its own
-canonical JSON, and floats do not serialise identically everywhere. This
+canonical JSON, and floats do not serialise identically everywhere. With an
+anchor key, every flush also rewrites ``head.json`` (see
+:mod:`provgate.audit.anchor`) after the records it names are fsynced, so
+verification can detect a rewritten log or deleted newest records. This
 module must not decide what is recorded or format untrusted data into text.
 """
 
@@ -23,16 +26,19 @@ import os
 import re
 import threading
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import BinaryIO
 
 from mcp_relay.types import JsonObject, JsonValue
 
+from provgate.audit.anchor import AnchorError, Head, read_anchor, write_anchor
 from provgate.audit.record import GENESIS, AuditKind, AuditRecord, chain_hash, seal
 from provgate.config import AuditConfig
 from provgate.ports import Clock
 
+GENESIS_HEAD = Head(-1, GENESIS)
+"""The anchor of a keyed log before its opening record is written."""
 SEGMENT_RE = re.compile(r"^audit-(\d{8})\.jsonl$")
 FILE_MODE = 0o600
 DIR_MODE = 0o700
@@ -180,8 +186,17 @@ class AuditLog:
     ``keep_segments`` plus one segments on disk.
     """
 
-    def __init__(self, directory: Path, config: AuditConfig, clock: Clock) -> None:
+    def __init__(
+        self,
+        directory: Path,
+        config: AuditConfig,
+        clock: Clock,
+        anchor_key: bytes | None = None,
+    ) -> None:
+        """``anchor_key`` (from :func:`provgate.audit.anchor.anchor_key`) turns on
+        the keyed head anchor; production wiring always passes it."""
         self._dir = directory
+        self._anchor_key = anchor_key
         self._config = config
         self._clock = clock
         self._keep = max(2, config.keep_segments)
@@ -194,6 +209,11 @@ class AuditLog:
         tail = next((s for s in reversed(self._segments) if s.last_hash is not None), None)
         self._head = GENESIS if tail is None else str(tail.last_hash)
         self._seq = 0 if tail is None or tail.last_seq is None else tail.last_seq + 1
+        if anchor_key is not None and tail is None and read_anchor(directory, anchor_key) is None:
+            # An empty keyed log starts anchored at GENESIS: a writer killed before
+            # its opening flush is anchored still verifies, and a missing
+            # head.json then always means it was removed.
+            write_anchor(directory, anchor_key, GENESIS_HEAD)
         self._file: BinaryIO | None = None
         self._thread: threading.Thread | None = None
         self._stopping = False
@@ -256,7 +276,9 @@ class AuditLog:
         """Flush, then close the current segment (if it holds records) and prune."""
         with self._io_lock:
             self._flush_locked()
-            self._rotate_locked()
+            if self._segments[-1].size > 0:
+                self._roll()
+            self._prune()
 
     def close(self) -> None:
         """Stop the writer thread after it writes and fsyncs everything queued."""
@@ -321,7 +343,21 @@ class AuditLog:
         if not batch:
             return
         self._write(batch)
+        self._anchor()
         self._prune()
+
+    def _anchor(self) -> None:
+        """Name the newest fsynced record in ``head.json``, when keyed.
+
+        Written after each batch and, when pruning, after the checkpoint is on
+        disk and before any segment is deleted, so a crash cannot leave an
+        anchor that names a deleted record.
+        """
+        if self._anchor_key is None:
+            return
+        tail = next((s for s in reversed(self._segments) if s.last_hash is not None), None)
+        if tail is not None and tail.last_seq is not None and tail.last_hash is not None:
+            write_anchor(self._dir, self._anchor_key, Head(tail.last_seq, tail.last_hash))
 
     def _open(self) -> BinaryIO:
         if self._file is None:
@@ -361,11 +397,6 @@ class AuditLog:
 
     # ---- rotation and pruning ------------------------------------------------------
 
-    def _rotate_locked(self) -> None:
-        if self._segments[-1].size > 0:
-            self._roll()
-        self._prune()
-
     def _roll(self) -> None:
         """Close the current segment and open the next one."""
         current = self._segments[-1]
@@ -374,15 +405,18 @@ class AuditLog:
         self._open()
         _fsync_dir(self._dir)
 
-    def _prune(self) -> None:
+    def _prune(self) -> bool:
         """Prune until nothing is prunable.
 
         A checkpoint also writes records appended meanwhile, which may roll
         further segments, so one pass can leave more than ``keep_segments``.
         Each pass with nothing appended leaves at most ``keep_segments``.
+        True when anything was pruned.
         """
+        pruned = False
         while self._prune_once():
-            pass
+            pruned = True
+        return pruned
 
     def _prune_once(self) -> bool:
         """Delete the oldest closed segments after a checkpoint that anchors the rest.
@@ -395,6 +429,7 @@ class AuditLog:
             return False
         self._write_checkpoint(pruned)
         self._roll()
+        self._anchor()
         for segment in pruned:
             segment.path.unlink(missing_ok=True)
         self._segments = self._segments[len(pruned) :]
@@ -446,6 +481,10 @@ class VerifyResult:
     bad_index: int | None = None
     """0-based index of the bad record across the whole log."""
     reason: str | None = None
+    head: Head | None = None
+    """The newest complete record, for the operator to keep outside this host."""
+    anchored: bool = False
+    """A keyed ``head.json`` was checked and its record is in the log."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -474,6 +513,9 @@ class _Verifier:
     anchor: str | None = None
     torn: bool = False
     earliest: _Line | None = None
+    head: Head | None = None
+    wanted: dict[int, str] = field(default_factory=dict)
+    found: dict[int, str] = field(default_factory=dict)
 
     def bad(self, line: _Line, reason: str) -> VerifyResult:
         return VerifyResult(
@@ -496,18 +538,44 @@ class _Verifier:
             checkpoints.add(head)
         self.prev = record.hash
         self.checked += 1
+        self.head = Head(record.seq, record.hash)
+        if record.seq in self.wanted:
+            self.found[record.seq] = record.hash
         return None
 
+    def missing(self, head: Head) -> bool:
+        if head == GENESIS_HEAD:
+            return False
+        return self.found.get(head.seq) != head.hash
 
-def verify_dir(directory: Path) -> VerifyResult:
+    def fail(self, reason: str) -> VerifyResult:
+        return VerifyResult(
+            False, self.checked, self.segments, self.anchor, self.torn,
+            reason=reason, head=self.head,
+        )  # fmt: skip
+
+
+def verify_dir(
+    directory: Path, key: bytes | None = None, expected: Head | None = None
+) -> VerifyResult:
     """Verify every segment in ``directory`` as one hash chain.
 
     The earliest record must chain from GENESIS or from the head hash named by
     a checkpoint record in the log. A torn final line in the last segment is
-    the remains of a crash and is ignored.
+    the remains of a crash and is ignored. With ``key`` (the anchor key), a
+    log holding records must have a ``head.json`` whose MAC verifies and whose
+    record is in the chain. With ``expected`` (a head the operator recorded
+    elsewhere), that record must be in the chain too.
     """
     segments = list_segments(directory)
     state = _Verifier(len(segments))
+    try:
+        anchored = None if key is None else read_anchor(directory, key)
+    except AnchorError as exc:
+        return state.fail(str(exc))
+    for head in (anchored, expected):
+        if head is not None:
+            state.wanted[head.seq] = head.hash
     checkpoints: set[str] = set()
     for item in _lines(segments):
         if isinstance(item, str):
@@ -524,7 +592,22 @@ def verify_dir(directory: Path) -> VerifyResult:
             False, 0, len(segments), state.anchor, state.torn,
             state.earliest.file, state.earliest.number, 0, "earliest record is not anchored",
         )  # fmt: skip
-    return VerifyResult(True, state.checked, len(segments), state.anchor, state.torn)
+    return _check_heads(state, key, anchored, expected)
+
+
+def _check_heads(
+    state: _Verifier, key: bytes | None, anchored: Head | None, expected: Head | None
+) -> VerifyResult:
+    if key is not None and anchored is None and state.checked > 0:
+        return state.fail("head anchor missing")
+    if anchored is not None and state.missing(anchored):
+        return state.fail("head anchor names a record not in the log")
+    if expected is not None and state.missing(expected):
+        return state.fail("expected head not in the log")
+    return VerifyResult(
+        True, state.checked, state.segments, state.anchor, state.torn,
+        head=state.head, anchored=anchored is not None,
+    )  # fmt: skip
 
 
 def read_records(directory: Path) -> list[AuditRecord]:

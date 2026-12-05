@@ -30,18 +30,28 @@ class AuditVerifyResult:
     records: int
     earliest_invalid: int | None
     """Index of the earliest record that breaks the chain, None when all verify."""
+    reason: str | None = None
+    """Why verification failed, when it did."""
+    head: str | None = None
+    """``SEQ:HASH`` of the newest record, for the operator to keep elsewhere."""
 
     @property
     def ok(self) -> bool:
-        return self.earliest_invalid is None
+        return self.earliest_invalid is None and self.reason is None
 
 
 class PinAdmin(Protocol):
     def statuses(self) -> list[PinStatus]: ...
 
-    def approve(self, server_id: str) -> None: ...
+    def approve(self, server_id: str, sha256: str) -> None:
+        """Approve the observed manifest only if its SHA-256 is ``sha256``."""
+        ...
 
     def diff(self, server_id: str) -> PinStatus: ...
+
+    def diff_text(self, server_id: str) -> str:
+        """Every difference between the approved and observed manifest, as text."""
+        ...
 
     def approved_tool_names(self, server_id: str) -> list[str]: ...
 
@@ -63,7 +73,9 @@ class ApprovalAdmin(Protocol):
 
 
 class AuditAdmin(Protocol):
-    def verify(self) -> AuditVerifyResult: ...
+    def verify(self, expected_head: str | None = None) -> AuditVerifyResult:
+        """Raises ValueError when ``expected_head`` is not ``SEQ:HASH``."""
+        ...
 
     def tail(self, count: int) -> list[AuditRecord]: ...
 

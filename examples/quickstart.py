@@ -63,7 +63,12 @@ async def main() -> None:
         listed = await client.list_tools()
         print("1. tools before the server is pinned:", [t.name for t in listed.tools])
 
-        subprocess.run([*PROVGATE, "pin", "approve", "mail"], check=True)  # noqa: S603
+        diff = subprocess.run(  # noqa: S603
+            [*PROVGATE, "pin", "diff", "mail"], check=True, capture_output=True, text=True
+        ).stdout
+        digest = diff.split("observed manifest sha256: ", 1)[1].split()[0]
+        approve = [*PROVGATE, "pin", "approve", "mail", "--sha256", digest]
+        subprocess.run(approve, check=True)  # noqa: S603
         listed = await client.list_tools()
         print("2. tools after `provgate pin approve mail`:", [t.name for t in listed.tools])
 

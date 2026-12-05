@@ -195,14 +195,20 @@ class FakePins:
         self, server_id: str, identity: UpstreamIdentity, tools: list[ToolDef]
     ) -> PinStatus:
         self.observed[server_id] = list(tools)
+        digest = self.digest(server_id)
         pinned = self.approved.get(server_id)
         if pinned is None:
-            return PinStatus(server_id, "unpinned", False, ())
+            return PinStatus(server_id, "unpinned", False, (), digest)
         changes = _changes(pinned, {t.name: t.description for t in tools})
-        return PinStatus(server_id, "changed" if changes else "match", False, changes)
+        return PinStatus(server_id, "changed" if changes else "match", False, changes, digest)
 
-    def approve(self, server_id: str) -> None:
+    def approve(self, server_id: str, sha256: str) -> None:
+        if sha256 != self.digest(server_id):
+            raise ValueError("observed manifest changed")
         self.approved[server_id] = {t.name: t.description for t in self.observed[server_id]}
+
+    def digest(self, server_id: str) -> str:
+        return canonical_hash([[t.name, t.description] for t in self.observed[server_id]])
 
     def approved_tools(self, server_id: str) -> list[ToolDef]:
         return [t for t in self.observed.get(server_id, []) if t.name in self.approved[server_id]]
@@ -255,7 +261,7 @@ class Harness:
     def pin(self, server_id: str, tools: Sequence[ToolDef]) -> None:
         """Observe, approve and observe again: the server is pinned and unchanged."""
         self.list_tools(server_id, tools)
-        self.pins.approve(server_id)
+        self.pins.approve(server_id, self.pins.digest(server_id))
         self.list_tools(server_id, tools)
 
     async def call(

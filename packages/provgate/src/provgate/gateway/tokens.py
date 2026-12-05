@@ -10,8 +10,10 @@ and context resets, so an agent's token cannot approve its own calls.
 Bound: one record per issued client, held in memory and reloaded from the
 store on a miss at most once per ``reload_interval`` seconds (tokens issued
 by ``provgate client add`` in another process become valid without a
-restart). It must never log, print or return a token after ``add`` returns
-it, and never expose a stored MAC.
+restart). A match is confirmed against the stored record of that one client
+(one small read per request), so ``provgate client remove`` in another
+process revokes the token on the next request. It must never log, print or
+return a token after ``add`` returns it, and never expose a stored MAC.
 """
 
 from __future__ import annotations
@@ -128,14 +130,25 @@ class TokenStore:
         if found is None and self._clock.monotonic() - self._last_reload >= self._reload_interval:
             self._reload()
             found = self._match(mac)
-        return found
+        return None if found is None else self._confirm(found)
 
-    def _match(self, mac: str) -> Client | None:
-        found: Client | None = None
+    def _match(self, mac: str) -> _Record | None:
+        found: _Record | None = None
         for record in self._records:
             if hmac.compare_digest(record.mac, mac):
-                found = record.client
+                found = record
         return found
+
+    def _confirm(self, record: _Record) -> Client | None:
+        """Re-read the matched record so a token removed or reissued by another
+        process stops verifying on the next request, not after a restart. Both
+        MACs compared here are stored values; the presented token was already
+        compared in constant time."""
+        data = self._store.get(_PREFIX + record.client.client_id)
+        if data is None or _parse(data).mac != record.mac:
+            self._reload()
+            return None
+        return record.client
 
     def _mac(self, token: str) -> str:
         return hmac.new(self._key, token.encode("utf-8"), hashlib.sha256).hexdigest()

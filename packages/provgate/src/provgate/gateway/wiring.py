@@ -38,6 +38,7 @@ from starlette.applications import Starlette
 from starlette.requests import Request
 
 from provgate.approvals.broker import ApprovalBrokerImpl, canonical_call_hash
+from provgate.audit.anchor import Head, anchor_key
 from provgate.audit.record import AuditRecord
 from provgate.audit.writer import AuditLog, read_tail, verify_dir
 from provgate.cli.services import AuditVerifyResult, ServicesUnavailableError
@@ -192,6 +193,10 @@ class Stack:
         self.audit.close()
 
 
+def _audit_key(loaded: Loaded) -> bytes:
+    return anchor_key(load_or_create_key(loaded.state_dir / "server.key"))
+
+
 def _tokens(loaded: Loaded, clock: SystemClock) -> TokenStore:
     state = loaded.state_dir
     return TokenStore(FileStore(state / "clients"), load_or_create_key(state / "server.key"), clock)
@@ -201,7 +206,7 @@ def build_stack(loaded: Loaded) -> Stack:
     config, clock = loaded.config, SystemClock()
     secrets = loaded.secrets()
     registry = UpstreamRegistry([build_upstream(loaded, s) for s in config.servers])
-    audit = AuditLog(loaded.state_dir / "audit", config.audit, clock)
+    audit = AuditLog(loaded.state_dir / "audit", config.audit, clock, anchor_key=_audit_key(loaded))
     gateway = Gateway(
         config,
         policy=PolicyEngineImpl.from_config(config, loaded.root),
@@ -265,26 +270,34 @@ class PinAdminImpl:
     def statuses(self) -> list[PinStatus]:
         return self._pins.servers()
 
-    def approve(self, server_id: str) -> None:
-        self._pins.approve(server_id)
+    def approve(self, server_id: str, sha256: str) -> None:
+        self._pins.approve(server_id, sha256)
 
     def diff(self, server_id: str) -> PinStatus:
         return self._pins.status(server_id)
+
+    def diff_text(self, server_id: str) -> str:
+        return self._pins.diff_text(server_id)
 
     def approved_tool_names(self, server_id: str) -> list[str]:
         return sorted(tool.name for tool in self._pins.approved_tools(server_id))
 
 
 class AuditAdminImpl:
-    __slots__ = ("_dir",)
+    __slots__ = ("_dir", "_key")
 
-    def __init__(self, directory: Path) -> None:
+    def __init__(self, directory: Path, key: bytes) -> None:
         self._dir = directory
+        self._key = key
 
-    def verify(self) -> AuditVerifyResult:
-        result = verify_dir(self._dir)
+    def verify(self, expected_head: str | None = None) -> AuditVerifyResult:
+        expected = None if expected_head is None else Head.parse(expected_head)
+        result = verify_dir(self._dir, self._key, expected)
         return AuditVerifyResult(
-            result.records_checked, None if result.ok else result.bad_index or 0
+            result.records_checked,
+            result.bad_index,
+            None if result.ok else result.reason,
+            None if result.head is None else result.head.text(),
         )
 
     def tail(self, count: int) -> list[AuditRecord]:
@@ -398,7 +411,7 @@ class ConfiguredServices:
 
     @property
     def audit(self) -> AuditAdminImpl:
-        return AuditAdminImpl(self._loaded.state_dir / "audit")
+        return AuditAdminImpl(self._loaded.state_dir / "audit", _audit_key(self._loaded))
 
     @property
     def contexts(self) -> OperatorClient:

@@ -235,8 +235,8 @@ def _edited(tool: ToolDef, field: str) -> ToolDef:
 def test_pinned_tools_callable_only_when_unchanged(edits, identity_changes, attempt) -> None:
     tools = {n: ToolDef(n, f"{n} tool", {"type": "object"}) for n in NAMES}
     pins = PinStoreImpl(MemoryStore())
-    pins.observe("srv", IDENTITY, list(tools.values()))
-    pins.approve("srv")
+    observed = pins.observe("srv", IDENTITY, list(tools.values()))
+    pins.approve("srv", observed.manifest_sha256 or "")
     approved = {n: tool_hash(t) for n, t in tools.items()}
     for name, field in edits:
         tools[name] = _edited(tools[name], field)

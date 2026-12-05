@@ -19,7 +19,8 @@ from pathlib import Path
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
-from provgate.audit.record import GENESIS, AuditKind
+from provgate.audit.anchor import HEAD_FILE, AnchorError, Head, anchor_key
+from provgate.audit.record import GENESIS, AuditKind, seal
 from provgate.audit.writer import (
     AuditBodyError,
     AuditClosedError,
@@ -310,3 +311,209 @@ def test_sigkill_crash_mid_batch_leaves_a_valid_prefix(tmp_path: Path) -> None:
     log.append("context_reset", {"context": "c1"})
     log.close()
     assert_verifies(tmp_path)
+
+
+# ---- keyed head anchor (ADR 0051) ---------------------------------------------------
+
+KEY = anchor_key(b"s" * 32)
+
+
+def keyed_log(directory: Path, segment_bytes: int = 10_000, keep: int = 50) -> AuditLog:
+    return AuditLog(directory, config(segment_bytes, keep), ManualClock(), anchor_key=KEY)
+
+
+def write_records(log: AuditLog, count: int) -> None:
+    for i in range(count):
+        log.append("decision", {"i": i})
+    log.flush()
+
+
+def drop_newest_lines(directory: Path, count: int) -> None:
+    last = list_segments(directory)[-1]
+    lines = last.read_bytes().split(b"\n")[:-1]
+    last.write_bytes(b"".join(line + b"\n" for line in lines[:-count]))
+
+
+def test_deleting_the_newest_records_is_detected_with_the_key(tmp_path: Path) -> None:
+    log = keyed_log(tmp_path)
+    write_records(log, 10)
+    log.close()
+    assert verify_dir(tmp_path, KEY).ok
+    drop_newest_lines(tmp_path, 3)
+    assert verify_dir(tmp_path).ok  # the plain chain cannot see a shorter log
+    result = verify_dir(tmp_path, KEY)
+    assert not result.ok
+    assert result.reason == "head anchor names a record not in the log"
+
+
+def test_rewriting_the_whole_log_is_detected_with_the_key(tmp_path: Path) -> None:
+    log = keyed_log(tmp_path)
+    write_records(log, 5)
+    log.close()
+    records = read_records(tmp_path)
+    prev, lines = GENESIS, []
+    for record in records:
+        body = {**record.body, "i": 99} if record.seq == 2 else record.body
+        forged = seal(record.seq, record.ts_ms, record.kind, body, prev)
+        lines.append(forged.to_line() + "\n")
+        prev = forged.hash
+    list_segments(tmp_path)[0].write_text("".join(lines))
+    assert verify_dir(tmp_path).ok
+    assert verify_dir(tmp_path, KEY).reason == "head anchor names a record not in the log"
+
+
+def test_a_forged_or_missing_anchor_fails(tmp_path: Path) -> None:
+    log = keyed_log(tmp_path)
+    write_records(log, 3)
+    log.close()
+    head = json.loads((tmp_path / HEAD_FILE).read_text())
+    assert verify_dir(tmp_path, KEY).head == Head(head["seq"], head["hash"])
+    assert verify_dir(tmp_path, anchor_key(b"t" * 32)).reason == "head anchor MAC does not verify"
+    (tmp_path / HEAD_FILE).write_text(json.dumps({**head, "seq": 1}))
+    assert verify_dir(tmp_path, KEY).reason == "head anchor MAC does not verify"
+    (tmp_path / HEAD_FILE).unlink()
+    assert verify_dir(tmp_path, KEY).reason == "head anchor missing"
+    (tmp_path / HEAD_FILE).write_text("[")
+    assert verify_dir(tmp_path, KEY).reason == "head anchor is not JSON"
+
+
+def test_expected_head_detects_a_rollback_with_an_old_anchor(tmp_path: Path) -> None:
+    log = keyed_log(tmp_path)
+    write_records(log, 4)
+    old_anchor = (tmp_path / HEAD_FILE).read_bytes()
+    write_records(log, 4)
+    log.close()
+    recorded = verify_dir(tmp_path, KEY).head
+    assert recorded is not None
+    assert Head.parse(recorded.text()) == recorded
+    drop_newest_lines(tmp_path, 4)
+    (tmp_path / HEAD_FILE).write_bytes(old_anchor)
+    assert verify_dir(tmp_path, KEY).ok  # an old anchor replayed with an old log
+    assert verify_dir(tmp_path, KEY, recorded).reason == "expected head not in the log"
+    with pytest.raises(AnchorError):
+        Head.parse("12:xyz")
+
+
+def test_keyed_pruning_keeps_the_anchor_valid(tmp_path: Path) -> None:
+    log = keyed_log(tmp_path, segment_bytes=300, keep=2)
+    for _ in range(20):
+        write_records(log, 3)
+        assert verify_dir(tmp_path, KEY).ok
+        log.rotate()
+        assert verify_dir(tmp_path, KEY).ok
+    log.close()
+    assert len(list_segments(tmp_path)) <= 3
+    assert verify_dir(tmp_path, KEY).anchored
+
+
+def tear(log: AuditLog, directory: Path, fragment: bytes) -> None:
+    """A crash: queued records are lost and the open segment ends in a partial line."""
+    log.kill()
+    segments = list_segments(directory)
+    if segments:
+        with segments[-1].open("ab") as handle:
+            handle.write(fragment)
+
+
+@pytest.mark.slow
+@given(st.integers(200, 1500), st.integers(2, 4), operations, st.binary(max_size=40))
+def test_keyed_interleavings_with_crashes_verify_against_the_anchor(
+    tmp_path_factory, segment_bytes, keep, ops, fragment
+) -> None:
+    directory = tmp_path_factory.mktemp("audit")
+    clock = ManualClock()
+    cfg = config(segment_bytes, keep, days=30)
+    log = AuditLog(directory, cfg, clock, anchor_key=KEY)
+    fragment = fragment.replace(b"\n", b"x")
+    for op in ops:
+        if op[0] == "write":
+            for body in op[1]:
+                log.append("decision", body)
+            log.flush()
+        elif op[0] == "rotate":
+            log.rotate()
+        elif op[0] == "advance_days":
+            clock.advance(op[1] * 86_400)
+        else:
+            tear(log, directory, fragment)
+            result = verify_dir(directory, KEY)
+            assert result.ok, result
+            log = AuditLog(directory, cfg, clock, anchor_key=KEY)
+        result = verify_dir(directory, KEY)
+        assert result.ok, result
+        assert len(list_segments(directory)) <= max(2, keep) + 1
+    log.close()
+    assert verify_dir(directory, KEY).ok
+
+
+_KEYED_WRITER = """
+import sys, time
+from pathlib import Path
+from provgate.audit.anchor import anchor_key
+from provgate.audit.writer import AuditLog
+from provgate.clock import SystemClock
+from provgate.config import AuditConfig
+log = AuditLog(Path(sys.argv[1]), AuditConfig(segment_bytes=4096, keep_segments=3,
+               fsync_interval_ms=5), SystemClock(), anchor_key=anchor_key(b"s" * 32))
+i = 0
+while True:
+    log.append("decision", {"i": i, "pad": "p" * (i % 97)})
+    i += 1
+    if i % 64 == 0:
+        time.sleep(0.001)
+"""
+
+
+@pytest.mark.slow
+def test_sigkill_crash_keyed_writer_leaves_a_valid_anchor(tmp_path: Path) -> None:
+    proc = subprocess.Popen(
+        [sys.executable, "-c", _KEYED_WRITER, str(tmp_path)], env=dict(os.environ)
+    )
+    try:
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline and len(list_segments(tmp_path)) < 4:
+            time.sleep(0.02)
+        time.sleep(0.05)
+    finally:
+        proc.send_signal(signal.SIGKILL)
+        proc.wait()
+    result = verify_dir(tmp_path, KEY)
+    assert result.ok, result
+    assert result.anchored
+    log = AuditLog(tmp_path, config(segment_bytes=4096, keep=3), ManualClock(), anchor_key=KEY)
+    log.append("context_reset", {"context": "c1"})
+    log.close()
+    assert verify_dir(tmp_path, KEY).ok
+
+
+def test_records_appended_during_a_checkpoint_do_not_block_pruning(tmp_path: Path) -> None:
+    """A writer thread appending while a prune writes its checkpoint (the batch rolls
+    several segments past the anchored record) must not leave the log over its bound."""
+    log = keyed_log(tmp_path, segment_bytes=300, keep=2)
+    write_records(log, 6)
+    original = log._write_checkpoint
+
+    def concurrent_appends(pruned: list) -> None:  # type: ignore[type-arg]
+        log._write_checkpoint = original  # type: ignore[method-assign]
+        for i in range(6):
+            log.append("decision", {"i": i, "pad": "p" * 200})
+        original(pruned)
+
+    log._write_checkpoint = concurrent_appends  # type: ignore[method-assign]
+    write_records(log, 6)
+    assert len(list_segments(tmp_path)) <= 3
+    assert verify_dir(tmp_path, KEY).ok
+    log.close()
+
+
+def test_new_keyed_log_is_anchored_at_genesis_before_any_flush(tmp_path: Path) -> None:
+    """A writer killed after records reach disk but before its opening anchor
+    still verifies; the empty log was anchored at GENESIS when it was created."""
+    keyed_log(tmp_path).kill()
+    assert verify_dir(tmp_path, KEY).ok
+    unanchored = AuditLog(tmp_path, config(segment_bytes=10_000, keep=50), ManualClock())
+    write_records(unanchored, 3)
+    unanchored.kill()
+    assert verify_dir(tmp_path, KEY).ok
+    (tmp_path / HEAD_FILE).unlink()
+    assert verify_dir(tmp_path, KEY).reason == "head anchor missing"

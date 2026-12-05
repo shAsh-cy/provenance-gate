@@ -291,8 +291,8 @@ async def pin_server(
         replace(t, description=(t.description or "") + CHANGED_SUFFIX) if t.name in changed else t
         for t in tools
     ]
-    pins.observe(server_id, identity, approved)
-    pins.approve(server_id)
+    observed = pins.observe(server_id, identity, approved)
+    pins.approve(server_id, observed.manifest_sha256 or "")
 
 
 class InProcessModeA:

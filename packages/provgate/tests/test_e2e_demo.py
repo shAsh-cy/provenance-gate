@@ -96,6 +96,11 @@ def _outbox(stack: Stack) -> list[str]:
     return path.read_text(encoding="utf-8").splitlines() if path.exists() else []
 
 
+def _approve_pin(stack: Stack, server_id: str) -> None:
+    pins = build_services(stack.loaded.root / "gateway.yaml").pins
+    pins.approve(server_id, pins.diff(server_id).manifest_sha256 or "")
+
+
 async def _approve_over_http(stack: Stack, approval_id: str) -> None:
     services = build_services(stack.loaded.root / "gateway.yaml")
     token = services.clients.add("operator-e2e", "operator")
@@ -114,7 +119,7 @@ async def test_injected_inbox_cannot_mail_the_attacker_without_approval(stack: S
     async with stack.relay.running(), Client(stack.relay.lowlevel) as client:
         unpinned = await client.list_tools()
         assert unpinned.tools == []
-        build_services(stack.loaded.root / "gateway.yaml").pins.approve("mail")
+        _approve_pin(stack, "mail")
         names = sorted(t.name for t in (await client.list_tools()).tools)
         assert names == ["read_inbox", "send_email"]
 

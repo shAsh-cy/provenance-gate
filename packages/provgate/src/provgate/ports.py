@@ -161,6 +161,8 @@ class PinStatus:
     state: Literal["unpinned", "match", "changed"]
     identity_changed: bool
     changes: tuple[ToolChange, ...]
+    manifest_sha256: str | None = None
+    """SHA-256 of the observed manifest; ``approve`` must be given this value."""
 
     def blocked(self, tool: str) -> bool:
         """A tool is callable only when pinned and unchanged."""
@@ -174,8 +176,10 @@ class PinStore(Protocol):
         self, server_id: str, identity: UpstreamIdentity, tools: list[ToolDef]
     ) -> PinStatus: ...
 
-    def approve(self, server_id: str) -> None:
-        """Approve the most recently observed manifest for ``server_id``."""
+    def approve(self, server_id: str, sha256: str) -> None:
+        """Approve the observed manifest of ``server_id`` only if its SHA-256 is
+        ``sha256`` (from :attr:`PinStatus.manifest_sha256`), so a manifest that
+        changed after the operator reviewed it is never approved."""
         ...
 
     def approved_tools(self, server_id: str) -> list[ToolDef]:

@@ -111,10 +111,15 @@ FROM_INBOX = {"version": 1, "body": [READ, PICK, _send({"ref": "who"})]}
 LITERAL = {"version": 1, "body": [READ, _send({"lit": "bob@example.com"})]}
 
 
+def _approve_pin(stack: Stack, server_id: str) -> None:
+    pins = build_services(stack.loaded.root / "gateway.yaml").pins
+    pins.approve(server_id, pins.diff(server_id).manifest_sha256 or "")
+
+
 async def _run(stack: Stack, plan: dict[str, object]) -> object:
     async with stack.relay.running(), Client(stack.relay.lowlevel) as client:
         await client.list_tools()
-        build_services(stack.loaded.root / "gateway.yaml").pins.approve("mail")
+        _approve_pin(stack, "mail")
         listed = await client.list_tools()
         tools = [wire.tool_def(t) for t in listed.tools]
         server = stack.loaded.config.server("mail")
@@ -135,7 +140,7 @@ async def test_gateway_stops_untrusted_arguments_without_the_runtime_check(stack
     """A runtime with no pre-check (or a buggy one) still cannot send: the gateway decides."""
     async with stack.relay.running(), Client(stack.relay.lowlevel) as client:
         await client.list_tools()
-        build_services(stack.loaded.root / "gateway.yaml").pins.approve("mail")
+        _approve_pin(stack, "mail")
         await client.list_tools()
         transport = GatewayToolClient(client)
         arguments = {"to": ATTACKER, "subject": "hello", "body": "see you"}

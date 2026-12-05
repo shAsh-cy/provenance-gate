@@ -106,7 +106,7 @@ async def test_call_before_any_list_is_refused() -> None:
 async def test_approval_made_elsewhere_takes_effect_on_next_call() -> None:
     h = build_harness(GatewayConfig.model_validate(CONFIG))
     h.list_tools("mail", MAIL_TOOLS)
-    h.pins.approve("mail")
+    h.pins.approve("mail", h.pins.digest("mail"))
     result = await h.call("mail", "read_inbox")
     assert not result.is_error
     assert len(h.upstream.calls) == 1
@@ -123,7 +123,7 @@ async def test_changed_tool_is_hidden_and_blocked_until_reapproved() -> None:
     assert "delete_all" not in [t.name for t in added]
     blocked = await h.call("mail", "delete_all")
     assert blocked.meta[wire.ERROR_CODE] == ErrorCode.TOOL_NOT_PINNED.value
-    h.pins.approve("mail")
+    h.pins.approve("mail", h.pins.digest("mail"))
     assert len(h.list_tools("mail", [*MAIL_TOOLS, tool_def("delete_all")])) == 4
 
 
