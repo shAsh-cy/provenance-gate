@@ -1,0 +1,137 @@
+"""HTTP upstream: every TLS connection must present the pinned certificate, and plain
+http is refused off loopback (threat T11, ADR 0053)."""
+
+from __future__ import annotations
+
+import socket
+import ssl
+import threading
+from collections.abc import Callable
+from pathlib import Path
+
+import pytest
+from mcp_relay.transports import HttpUpstream
+from mcp_relay.transports.http import InsecureUrlError, check_url, is_loopback_host
+
+type CertFiles = tuple[object, Path, Path]
+
+SECRET_HEADER = "Bearer upstream-credential-31337"
+
+
+class SwitchingTlsServer:
+    """Serves TLS on loopback with one certificate per accepted connection, in order,
+    and records the bytes each connection received after its handshake."""
+
+    def __init__(self, certs: list[tuple[Path, Path]]) -> None:
+        self._contexts = []
+        for cert_path, key_path in certs:
+            context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            context.load_cert_chain(cert_path, key_path)
+            self._contexts.append(context)
+        self._listener = socket.create_server(("127.0.0.1", 0))
+        self._listener.settimeout(10)
+        self.port = int(self._listener.getsockname()[1])
+        self.received: list[bytes] = []
+        self._thread = threading.Thread(target=self._serve, daemon=True)
+        self._thread.start()
+
+    def _serve(self) -> None:
+        for index in range(8):
+            try:
+                conn, _ = self._listener.accept()
+            except OSError:
+                return
+            context = self._contexts[min(index, len(self._contexts) - 1)]
+            self.received.append(self._read(context, conn))
+
+    @staticmethod
+    def _read(context: ssl.SSLContext, conn: socket.socket) -> bytes:
+        data = b""
+        try:
+            with context.wrap_socket(conn, server_side=True) as tls:
+                tls.settimeout(2)
+                while chunk := tls.recv(65536):
+                    data += chunk
+                    if b"\r\n\r\n" in data:
+                        break
+        except (ssl.SSLError, OSError):
+            pass
+        return data
+
+    def close(self) -> None:
+        self._listener.close()
+        self._thread.join(timeout=10)
+
+
+async def _connect(server: SwitchingTlsServer, trust: list[Path]) -> None:
+    context = ssl.create_default_context()
+    for path in trust:
+        context.load_verify_locations(cafile=str(path))
+    upstream = HttpUpstream(
+        "web",
+        f"https://localhost:{server.port}/mcp",
+        {"Authorization": SECRET_HEADER},
+        timeout_seconds=5,
+        ssl_context=context,
+    )
+    with pytest.raises(Exception):  # noqa: B017, PT011 - the test server never answers MCP
+        async with upstream:
+            pass
+
+
+async def test_a_connection_with_another_trusted_certificate_gets_no_request(
+    tmp_path: Path, self_signed: Callable[..., CertFiles]
+) -> None:
+    _, a_cert, a_key = self_signed(tmp_path, "a")
+    _, b_cert, b_key = self_signed(tmp_path, "b")
+    server = SwitchingTlsServer([(a_cert, a_key), (b_cert, b_key)])
+    try:
+        await _connect(server, [a_cert, b_cert])
+    finally:
+        server.close()
+    assert server.received[0] == b""  # the probe sends nothing
+    assert len(server.received) >= 2
+    assert all(SECRET_HEADER.encode() not in data for data in server.received)
+
+
+async def test_the_pinned_certificate_gets_the_request(
+    tmp_path: Path, self_signed: Callable[..., CertFiles]
+) -> None:
+    _, a_cert, a_key = self_signed(tmp_path, "a")
+    server = SwitchingTlsServer([(a_cert, a_key)])
+    try:
+        await _connect(server, [a_cert])
+    finally:
+        server.close()
+    assert server.received[0] == b""
+    assert any(SECRET_HEADER.encode() in data for data in server.received[1:])
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://mail.example/mcp",
+        "http://127.0.0.1:9/mcp",
+        "http://127.8.0.1/mcp",
+        "http://localhost:8080/mcp",
+        "http://[::1]:9/mcp",
+    ],
+)
+def test_https_and_loopback_http_are_accepted(url: str) -> None:
+    check_url(url)
+    assert HttpUpstream("h", url).identity().url == url
+
+
+@pytest.mark.parametrize(
+    "url",
+    ["http://mail.example/mcp", "http://10.0.0.5/mcp", "http://localhost.evil/mcp", "ftp://x/"],
+)
+def test_plain_http_off_loopback_is_refused(url: str) -> None:
+    with pytest.raises(InsecureUrlError):
+        HttpUpstream("h", url)
+
+
+def test_loopback_hosts() -> None:
+    assert is_loopback_host("::1")
+    assert not is_loopback_host("")
+    assert not is_loopback_host("0.0.0.0")

@@ -1,24 +1,52 @@
 """Redaction of known secret values from tool results.
 
-Responsibility: compile the known secret values into one pattern at startup
-and replace every occurrence in a result with a fixed marker, reporting the
-JSONPath of each node that held one so the gateway can label it ``secret``
-(invariant I9). Runs of adjacent text content blocks are scanned as one
-string, so a value split across block boundaries is found. It must never log,
-return or raise with a secret value, and must not decide labels itself.
+Responsibility: compile the known secret values, and their common
+encodings (base64 and URL-safe base64 at each byte alignment, URL
+percent-encoding), into one pattern at startup and replace every occurrence
+in a result with a fixed marker, reporting the JSONPath of each node that held
+one so the gateway can label it ``secret`` (invariant I9). The text of every
+text content block is scanned as one string, in order, so a value split
+across blocks is found even with other blocks between them. Object keys are
+redacted as well as values. Limits: other encodings (hex, compression,
+encryption, a value spread over non-text blocks or rewritten character by
+character) are not found. It must never log, return or raise with a secret
+value, and must not decide labels itself.
 """
 
 from __future__ import annotations
 
+import base64
 import re
 from collections.abc import Iterable
 from dataclasses import dataclass, replace
+from urllib.parse import quote, quote_plus
 
 from mcp_relay.types import JsonObject, JsonValue, ToolResult
 
 from provgate.jsonpath import Path
 
 MARKER = "[REDACTED]"
+MIN_ENCODED = 8
+"""Encoded forms shorter than this are not matched: they would hit unrelated text."""
+
+
+def encoded_forms(value: str) -> set[str]:
+    """``value`` and the encodings of it that the redactor also matches."""
+    raw = value.encode("utf-8")
+    forms = {value, quote(value, safe=""), quote_plus(value, safe="")}
+    forms |= {f.lower() for f in forms if "%" in f}
+    for core in (_base64_core(raw, k) for k in range(3)):
+        forms |= {core, core.replace("+", "-").replace("/", "_")}
+    return {f for f in forms if f == value or len(f) >= MIN_ENCODED}
+
+
+def _base64_core(raw: bytes, align: int) -> str:
+    """The base64 characters fixed by ``raw`` alone when it starts ``align`` bytes
+    into a longer encoded stream (characters shared with neighbouring bytes are dropped)."""
+    encoded = base64.b64encode(b"\0" * align + raw + b"\0\0").decode("ascii")
+    start = -(-8 * align // 6)
+    last = 8 * (align + len(raw)) // 6
+    return encoded[start:last]
 
 
 @dataclass(frozen=True, slots=True)
@@ -35,7 +63,8 @@ class Redactor:
     __slots__ = ("_pattern",)
 
     def __init__(self, values: Iterable[str]) -> None:
-        unique = sorted({v for v in values if v}, key=lambda v: (-len(v), v))
+        forms = {f for v in values if v for f in encoded_forms(v)}
+        unique = sorted(forms, key=lambda v: (-len(v), v))
         self._pattern = re.compile("|".join(map(re.escape, unique))) if unique else None
 
     def __repr__(self) -> str:
@@ -77,23 +106,14 @@ def _is_text_block(block: JsonObject) -> bool:
 def _redact_text_runs(
     pattern: re.Pattern[str], blocks: list[JsonObject], hits: list[Path]
 ) -> list[JsonObject]:
-    """Redact each maximal run of adjacent text blocks as one concatenated string."""
+    """Redact the text of all text blocks as one concatenated string, in order."""
     out = list(blocks)
-    start = 0
-    while start < len(out):
-        if not _is_text_block(out[start]):
-            start += 1
-            continue
-        end = start
-        while end < len(out) and _is_text_block(out[end]):
-            end += 1
-        _redact_run(pattern, out, range(start, end), hits)
-        start = end
+    _redact_run(pattern, out, [i for i, b in enumerate(out) if _is_text_block(b)], hits)
     return out
 
 
 def _redact_run(
-    pattern: re.Pattern[str], blocks: list[JsonObject], indices: range, hits: list[Path]
+    pattern: re.Pattern[str], blocks: list[JsonObject], indices: list[int], hits: list[Path]
 ) -> None:
     texts = [str(blocks[i]["text"]) for i in indices]
     joined = "".join(texts)
@@ -143,7 +163,22 @@ class _Walk:
         return value
 
     def obj(self, value: JsonObject, path: Path) -> JsonObject:
-        return {k: self.value(v, (*path, k)) for k, v in value.items()}
+        out: JsonObject = {}
+        for key, item in value.items():
+            name = self._key(key, path, out)
+            out[name] = self.value(item, (*path, name))
+        return out
+
+    def _key(self, key: str, path: Path, taken: JsonObject) -> str:
+        """``key`` redacted and kept unique in its object; a redacted key marks the object."""
+        redacted, count = self.pattern.subn(MARKER, key)
+        if count:
+            self.hits.append(path)
+        name, n = redacted, 1
+        while name in taken:
+            n += 1
+            name = f"{redacted}#{n}"
+        return name
 
     def block(self, block: JsonObject, path: Path) -> JsonObject:
         """A content block; a text block's ``text`` was already handled by the run scan."""

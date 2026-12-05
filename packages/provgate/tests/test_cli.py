@@ -1,4 +1,4 @@
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import pytest
@@ -15,7 +15,9 @@ from provgate.clock import ManualClock
 from provgate.errors import ErrorCode, ProvgateError
 from provgate.gateway.fakes import FakeBroker, MemoryStore
 from provgate.gateway.tokens import TokenScope, TokenStore
-from provgate.ports import ApprovalRequest, Decision, PinStatus, ToolChange
+from provgate.labels import UNTRUSTED_PUBLIC, Integrity, private_to
+from provgate.ports import ApprovalRequest, Decision, FlowStep, PinStatus, ToolChange
+from provgate.secrets.redactor import Redactor
 
 
 def test_doctor_prints_table(capsys: pytest.CaptureFixture[str]) -> None:
@@ -96,11 +98,30 @@ class Contexts:
         return context_id == "client:a"
 
 
+class OperatorApprovals(FakeBroker):
+    """Approvals as the CLI receives them from the gateway's operator routes:
+    arguments redacted by the gateway's redactor (operator_api.approval_json)."""
+
+    def _redacted(self, request: ApprovalRequest) -> ApprovalRequest:
+        arguments = Redactor([SECRET]).redact_json(request.arguments)
+        assert isinstance(arguments, dict)
+        return replace(request, arguments=arguments)
+
+    def pending(self) -> list[ApprovalRequest]:
+        return [self._redacted(r) for r in super().pending()]
+
+    def approve(self, approval_id: str) -> ApprovalRequest:
+        return self._redacted(super().approve(approval_id))
+
+    def deny(self, approval_id: str) -> ApprovalRequest:
+        return self._redacted(super().deny(approval_id))
+
+
 @dataclass
 class FakeServices:
     pins: Pins = field(default_factory=Pins)
     clients: Clients = field(default_factory=Clients)
-    approvals: FakeBroker = field(default_factory=lambda: FakeBroker(ManualClock()))
+    approvals: FakeBroker = field(default_factory=lambda: OperatorApprovals(ManualClock()))
     audit: Audit = field(default_factory=Audit)
     contexts: Contexts = field(default_factory=Contexts)
     served: list[str] = field(default_factory=list)
@@ -195,9 +216,15 @@ def test_context_reset(capsys: pytest.CaptureFixture[str]) -> None:
     assert "nothing to clear" in out
 
 
+_PATH = (
+    FlowStep("read_inbox", UNTRUSTED_PUBLIC, "untrusted result in the context"),
+    FlowStep("to", private_to(Integrity.TRUSTED_USER, "alice", "bob"), "recipient\x1b[2J"),
+)
+
+
 def _pending(services: FakeServices) -> ApprovalRequest:
     call = ToolCall("mail", "send", {"to": "bob", "body": SECRET}, "ctx", "r")
-    decision = Decision(False, "kernel:P-T", ErrorCode.DENIED_TRUSTED_ACTION)
+    decision = Decision(False, "kernel:P-T", ErrorCode.DENIED_TRUSTED_ACTION, _PATH)
     return services.approvals.request("h", call, decision)
 
 
@@ -215,6 +242,18 @@ def test_approval_commands(capsys: pytest.CaptureFixture[str]) -> None:
     assert "approved" in captured.out
     assert "rule=kernel:P-T" in captured.out
     assert SECRET not in captured.out + captured.err
+
+
+def test_approvals_list_shows_arguments_and_flow_path(capsys: pytest.CaptureFixture[str]) -> None:
+    services = FakeServices()
+    _pending(services)
+    assert _run(services, "approvals", "list") == 0
+    out = capsys.readouterr().out
+    assert '  arguments: {"body": "[REDACTED]", "to": "bob"}' in out
+    assert "  path: read_inbox [untrusted, public, readers=any] untrusted result" in out
+    assert "  path: to [trusted_user, user, readers=alice,bob] recipient\\x1b[2J" in out
+    assert "\x1b" not in out
+    assert SECRET not in out
 
 
 def test_audit_commands(capsys: pytest.CaptureFixture[str]) -> None:

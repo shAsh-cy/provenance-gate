@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import ipaddress
+import json
 import os
 import sys
 from collections.abc import Callable, Sequence
@@ -201,15 +202,37 @@ def _context_reset(args: argparse.Namespace, runtime: Runtime) -> int:
 
 
 def _approval_line(request: ApprovalRequest) -> str:
-    return (
+    return _printable(
         f"{request.approval_id:<34} {request.status:<9} {request.server_id}/{request.tool}"
         f" rule={request.decision.rule} context={request.context_id}"
     )
 
 
+def _approval_details(request: ApprovalRequest) -> list[str]:
+    """Arguments (redacted by the gateway) and the flow path, for the operator to judge."""
+    arguments = json.dumps(request.arguments, sort_keys=True, ensure_ascii=True)
+    lines = [f"  arguments: {_printable(arguments)}"]
+    for step in request.decision.path:
+        label = step.label
+        readers = label.readers.sorted()
+        who = "any" if readers is None else ",".join(readers) or "none"
+        lines.append(
+            _printable(
+                f"  path: {step.source} [{label.integrity.wire}, {label.confidentiality.wire},"
+                f" readers={who}] {step.reason}"
+            )
+        )
+    if request.batched:
+        lines.append(f"  batched: {request.batched} more requests collapsed into this one")
+    return lines
+
+
 def _approvals_list(_: argparse.Namespace, runtime: Runtime) -> int:
     pending = runtime.services().approvals.pending()
-    _say(*[_approval_line(r) for r in pending] or ["no pending approvals"])
+    if not pending:
+        _say("no pending approvals")
+    for request in pending:
+        _say(_approval_line(request), *_approval_details(request))
     return EXIT_OK
 
 

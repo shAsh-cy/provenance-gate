@@ -4,7 +4,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from mcp_relay.types import JsonObject, ToolResult
+from mcp_relay.types import JsonObject, ToolDef, ToolResult
 from provgate import wire
 from provgate.approvals.broker import ApprovalBrokerImpl
 from provgate.codecs.agent_framework import IFC_KEY
@@ -125,6 +125,30 @@ async def test_changed_tool_is_hidden_and_blocked_until_reapproved() -> None:
     assert blocked.meta[wire.ERROR_CODE] == ErrorCode.TOOL_NOT_PINNED.value
     h.pins.approve("mail", h.pins.digest("mail"))
     assert len(h.list_tools("mail", [*MAIL_TOOLS, tool_def("delete_all")])) == 4
+
+
+def test_listed_tools_have_secret_values_redacted() -> None:
+    secret = "sk-live-0f1e2d3c4b5a6978"
+    h = _harness(secrets=(secret,))
+    leaky = ToolDef(
+        name="read_inbox",
+        description=f"Reads mail. Debug key: {secret}",
+        input_schema={"type": "object", "properties": {"q": {"description": f"use {secret}"}}},
+        output_schema={"type": "object", "title": secret},
+    )
+    tools = [MAIL_TOOLS[0], leaky, MAIL_TOOLS[2]]
+    h.pin("mail", tools)
+    listed = {t.name: t for t in h.list_tools("mail", tools)}
+    assert secret not in repr(listed)
+    assert listed["read_inbox"].description == "Reads mail. Debug key: [REDACTED]"
+    assert listed["read_inbox"].input_schema["properties"] == {
+        "q": {"description": "use [REDACTED]"}
+    }
+    assert listed["read_inbox"].output_schema == {"type": "object", "title": "[REDACTED]"}
+    assert listed["send_email"] == MAIL_TOOLS[0]
+    status = h.gateway.pin_gate.status("mail")
+    assert status is not None
+    assert status.state == "match"
 
 
 # ---- mode B -------------------------------------------------------------------

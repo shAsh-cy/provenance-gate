@@ -32,7 +32,7 @@ from mcp_relay.registry import UpstreamRegistry
 from mcp_relay.sandbox.spec import RLimitSpec, SandboxSpec
 from mcp_relay.server import RelayServer
 from mcp_relay.transports import HttpUpstream, StdioUpstream
-from mcp_relay.types import JsonObject, ToolCall
+from mcp_relay.types import JsonObject, JsonValue, ToolCall
 from mcp_relay.upstream import Upstream, UpstreamIdentity
 from starlette.applications import Starlette
 from starlette.requests import Request
@@ -46,13 +46,14 @@ from provgate.clock import SystemClock
 from provgate.config import GatewayConfig, HttpTransport, ServerConfig, StdioTransport
 from provgate.gateway.app import Gateway
 from provgate.gateway.events import EventBus
+from provgate.gateway.labeljson import parse_label
 from provgate.gateway.seams import RandomIds
 from provgate.gateway.tokens import TokenScope, TokenStore, load_or_create_key
 from provgate.labelers.registry import standard_labelers
 from provgate.labels import Label
 from provgate.pins.store import PinStoreImpl
 from provgate.policy.engine import PolicyEngineImpl
-from provgate.ports import ApprovalRequest, ArgLabel, Decision, PinStatus
+from provgate.ports import ApprovalRequest, ArgLabel, Decision, FlowStep, PinStatus
 from provgate.secrets.redactor import Redactor
 from provgate.secrets.store import SecretStore, is_handle
 from provgate.storage import FileStore
@@ -357,6 +358,20 @@ def _number(item: JsonObject, key: str) -> float:
     return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else 0.0
 
 
+def _path(value: JsonValue) -> tuple[FlowStep, ...]:
+    """The flow path of an approval; malformed steps are skipped."""
+    steps: list[FlowStep] = []
+    for step in value if isinstance(value, list) else []:
+        if not isinstance(step, dict):
+            continue
+        try:
+            label = parse_label(step.get("label"))
+        except ValueError:
+            continue
+        steps.append(FlowStep(_text(step, "source"), label, _text(step, "reason")))
+    return tuple(steps)
+
+
 def _approval(item: JsonObject) -> ApprovalRequest:
     """An approval as the operator routes describe it; fields not sent are left empty."""
     arguments = item.get("arguments")
@@ -368,7 +383,7 @@ def _approval(item: JsonObject) -> ApprovalRequest:
         server_id=_text(item, "server"),
         tool=_text(item, "tool"),
         arguments=arguments if isinstance(arguments, dict) else {},
-        decision=Decision(allowed=False, rule=_text(item, "rule")),
+        decision=Decision(allowed=False, rule=_text(item, "rule"), path=_path(item.get("path"))),
         created_at=_number(item, "created_at"),
         expires_at=_number(item, "expires_at"),
         status=status if status in _STATUSES else "denied",  # type: ignore[arg-type]

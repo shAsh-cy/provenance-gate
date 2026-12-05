@@ -1,23 +1,28 @@
 """Streamable HTTP upstream.
 
 Responsibility: connect an SDK ``Client`` to a Streamable HTTP endpoint with
-fixed request headers and a timeout, and for ``https`` URLs record the SHA-256
-fingerprint of the server's leaf certificate at connect time so a pin can
-notice a changed certificate (threat T11). Header values are credentials:
-they are never logged and never appear in ``identity()``. It must not follow
-redirects off the endpoint's origin (the SDK enforces this).
+fixed request headers and a timeout. For ``https`` URLs it records the SHA-256
+fingerprint of the server's leaf certificate on a probe connection that sends
+nothing, then checks every TLS connection the HTTP client opens against that
+fingerprint before any request byte is written, so the certificate a pin
+approved is the one every request talks to (threat T11, ADR 0053). Plain
+``http`` URLs are refused unless the host is a loopback address. Header values
+are credentials: they are never logged and never appear in ``identity()``. It
+must not follow redirects off the endpoint's origin (the SDK enforces this).
 """
 
 from __future__ import annotations
 
 import hashlib
+import ipaddress
 import socket
 import ssl
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from contextlib import AsyncExitStack
 from urllib.parse import urlsplit
 
 import anyio.to_thread
+import httpcore2
 import httpx2
 from mcp import Client
 from mcp.client.streamable_http import streamable_http_client
@@ -26,6 +31,34 @@ from mcp_relay.transports._client import DEFAULT_TIMEOUT_SECONDS, ClientUpstream
 from mcp_relay.upstream import UpstreamIdentity
 
 HTTPS_DEFAULT_PORT = 443
+
+
+class InsecureUrlError(ValueError):
+    """An upstream URL is plain ``http`` to a host that is not a loopback address."""
+
+
+class CertificateMismatchError(httpcore2.ConnectError):
+    """A TLS connection presented a certificate other than the pinned one."""
+
+
+def is_loopback_host(host: str) -> bool:
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+def check_url(url: str) -> None:
+    """Refuse a URL that would send credentials and results in clear text off this host."""
+    parts = urlsplit(url)
+    if parts.scheme == "https":
+        return
+    if parts.scheme != "http":
+        raise InsecureUrlError(f"unsupported URL scheme {parts.scheme!r}")
+    if not is_loopback_host(parts.hostname or ""):
+        raise InsecureUrlError("plain http is allowed to loopback hosts only; use https")
 
 
 def leaf_certificate_sha256(url: str, context: ssl.SSLContext, timeout_seconds: float) -> str:
@@ -43,6 +76,93 @@ def leaf_certificate_sha256(url: str, context: ssl.SSLContext, timeout_seconds: 
     return hashlib.sha256(der).hexdigest()
 
 
+def _fingerprint(stream: httpcore2.AsyncNetworkStream) -> str | None:
+    ssl_object = stream.get_extra_info("ssl_object")
+    if not isinstance(ssl_object, ssl.SSLObject | ssl.SSLSocket):
+        return None
+    der = ssl_object.getpeercert(binary_form=True)
+    return None if der is None else hashlib.sha256(der).hexdigest()
+
+
+class _PinnedStream(httpcore2.AsyncNetworkStream):
+    """A network stream whose TLS upgrade must present the pinned certificate."""
+
+    def __init__(self, inner: httpcore2.AsyncNetworkStream, fingerprint: str) -> None:
+        self._inner = inner
+        self._fingerprint = fingerprint
+
+    async def read(self, max_bytes: int, timeout: float | None = None) -> bytes:
+        return await self._inner.read(max_bytes, timeout)
+
+    async def write(self, buffer: bytes, timeout: float | None = None) -> None:
+        await self._inner.write(buffer, timeout)
+
+    async def aclose(self) -> None:
+        await self._inner.aclose()
+
+    def get_extra_info(self, info: str) -> object:
+        return self._inner.get_extra_info(info)
+
+    async def start_tls(
+        self,
+        ssl_context: ssl.SSLContext,
+        server_hostname: str | None = None,
+        timeout: float | None = None,
+    ) -> httpcore2.AsyncNetworkStream:
+        tls = await self._inner.start_tls(ssl_context, server_hostname, timeout)
+        if _fingerprint(tls) != self._fingerprint:
+            await tls.aclose()
+            raise CertificateMismatchError("upstream certificate does not match the pinned one")
+        return tls
+
+
+class PinnedBackend(httpcore2.AsyncNetworkBackend):
+    """Opens TCP connections whose TLS upgrade is checked against ``fingerprint``."""
+
+    def __init__(self, fingerprint: str) -> None:
+        self._inner = httpcore2.AutoBackend()
+        self._fingerprint = fingerprint
+
+    async def connect_tcp(
+        self,
+        host: str,
+        port: int,
+        timeout: float | None = None,
+        local_address: str | None = None,
+        socket_options: Iterable[httpcore2.SOCKET_OPTION] | None = None,
+    ) -> httpcore2.AsyncNetworkStream:
+        stream = await self._inner.connect_tcp(host, port, timeout, local_address, socket_options)
+        return _PinnedStream(stream, self._fingerprint)
+
+    async def connect_unix_socket(
+        self,
+        path: str,
+        timeout: float | None = None,
+        socket_options: Iterable[httpcore2.SOCKET_OPTION] | None = None,
+    ) -> httpcore2.AsyncNetworkStream:
+        stream = await self._inner.connect_unix_socket(path, timeout, socket_options)
+        return _PinnedStream(stream, self._fingerprint)
+
+    async def sleep(self, seconds: float) -> None:
+        await self._inner.sleep(seconds)
+
+
+def pinned_transport(context: ssl.SSLContext, fingerprint: str) -> httpx2.AsyncHTTPTransport:
+    """An httpx transport whose every TLS connection must present ``fingerprint``.
+
+    httpx2 has no public hook for the network backend, so the transport's
+    connection pool is replaced with one built on :class:`PinnedBackend`; a
+    test fails if httpx2 renames the attribute.
+    """
+    transport = httpx2.AsyncHTTPTransport(verify=context, trust_env=False)
+    if not hasattr(transport, "_pool"):  # pragma: no cover - httpx2 changed shape
+        raise RuntimeError("httpx2 transport has no connection pool to pin")
+    transport._pool = httpcore2.AsyncConnectionPool(
+        ssl_context=context, network_backend=PinnedBackend(fingerprint)
+    )
+    return transport
+
+
 class HttpUpstream(ClientUpstream):
     """A Streamable HTTP server at ``url``."""
 
@@ -54,6 +174,7 @@ class HttpUpstream(ClientUpstream):
         timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS,
         ssl_context: ssl.SSLContext | None = None,
     ) -> None:
+        check_url(url)
         super().__init__(server_id, timeout_seconds)
         self._url = url
         self._headers = dict(headers or {})
@@ -66,16 +187,19 @@ class HttpUpstream(ClientUpstream):
         )
 
     async def _open(self, stack: AsyncExitStack) -> Client:
+        pinned = None
         if urlsplit(self._url).scheme == "https":
             context = self._ssl_context or ssl.create_default_context()
             self._fingerprint = await anyio.to_thread.run_sync(
                 leaf_certificate_sha256, self._url, context, self._timeout
             )
+            pinned = pinned_transport(context, self._fingerprint)
         http = await stack.enter_async_context(
             httpx2.AsyncClient(
                 headers=self._headers,
                 timeout=httpx2.Timeout(self._timeout),
-                verify=self._ssl_context or True,
+                transport=pinned,
+                trust_env=False,
             )
         )
         transport = streamable_http_client(self._url, http_client=http)

@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 from provgate.canonical import canonical_hash, canonical_json
-from provgate.config import GatewayConfig, LabelSpec, RecipientArg, ToolSpec
+from provgate.config import GatewayConfig, HttpConfig, LabelSpec, RecipientArg, ToolSpec
 from provgate.labels import Confidentiality, Integrity, Readers
 from pydantic import ValidationError
 
@@ -71,3 +71,16 @@ def test_canonical_json_is_stable() -> None:
     assert canonical_hash({"a": 1}) == canonical_hash({"a": 1})
     with pytest.raises(ValueError, match="JSON compliant"):
         canonical_json(float("nan"))
+
+
+@pytest.mark.parametrize("host", ["127.0.0.1", "127.0.0.2", "::1", "[::1]", "localhost"])
+def test_http_host_accepts_loopback(host: str) -> None:
+    assert HttpConfig(host=host).host == host
+
+
+@pytest.mark.parametrize("host", ["0.0.0.0", "::", "192.168.1.4", "example.com", ""])
+def test_http_host_refuses_anything_off_loopback(host: str) -> None:
+    with pytest.raises(ValidationError, match="loopback"):
+        HttpConfig(host=host)
+    with pytest.raises(ValidationError):
+        GatewayConfig.model_validate({"servers": [], "http": {"host": host}})

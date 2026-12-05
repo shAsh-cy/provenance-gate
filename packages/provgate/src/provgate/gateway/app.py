@@ -114,7 +114,7 @@ class Gateway:
         self.config = config
         self.events = events
         self.recorder = Recorder(audit, events, redactor)
-        self.pin_gate = PinGate(pins, identities, self.recorder, ids)
+        self.pin_gate = PinGate(pins, identities, self.recorder, ids, redactor)
         self.registry = LabelerRegistry.compile(config, labelers, self.pin_gate)
         self.contexts = ContextStore(
             config.contexts.max_contexts, config.contexts.ttl_seconds, clock

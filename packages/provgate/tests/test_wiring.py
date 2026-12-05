@@ -147,3 +147,28 @@ def test_approval_json_is_read_defensively() -> None:
     assert (parsed.expires_at, parsed.status, parsed.batched) == (12.5, "pending", 2)
     odd = _approval({"status": "made-up", "expires_at": True, "arguments": []})
     assert (odd.status, odd.expires_at, odd.arguments) == ("denied", 0.0, {})
+
+
+def test_approval_flow_path_is_read_and_malformed_steps_skipped() -> None:
+    parsed = _approval(
+        {
+            "approval_id": "a1",
+            "path": [
+                {
+                    "source": "read_inbox",
+                    "label": {
+                        "integrity": "untrusted",
+                        "confidentiality": "public",
+                        "readers": None,
+                    },
+                    "reason": "untrusted result",
+                },
+                {"source": "x", "label": {"integrity": "bogus"}},
+                "not a step",
+            ],
+        }
+    )
+    assert [(s.source, s.reason) for s in parsed.decision.path] == [
+        ("read_inbox", "untrusted result")
+    ]
+    assert _approval({"path": "nope"}).decision.path == ()

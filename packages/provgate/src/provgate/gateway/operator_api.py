@@ -36,6 +36,7 @@ from provgate.gateway.events import (
     Subscription,
     TooManySubscribersError,
 )
+from provgate.gateway.http_guard import client_from_scope
 from provgate.gateway.recorder import Recorder, flow_json
 from provgate.ports import ApprovalBroker, ApprovalRequest
 from provgate.secrets.redactor import Redactor
@@ -192,7 +193,9 @@ class OperatorApi:
             return _error(409, exc.code.value)
         except ValueError:
             return _error(409, "approval_not_pending")
-        self._recorder.approval_resolved(approval_id, resolved.status, resolved.call_hash)
+        operator = client_from_scope(request.scope)
+        by = "client:unknown" if operator is None else operator.context_id
+        self._recorder.approval_resolved(approval_id, resolved.status, resolved.call_hash, by)
         return JSONResponse(approval_json(resolved, self._redactor))
 
     async def reset_context(self, request: Request) -> Response:

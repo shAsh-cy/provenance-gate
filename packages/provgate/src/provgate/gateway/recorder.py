@@ -111,10 +111,14 @@ class Recorder:
         }
         self._bus.publish("approval_requested", event)
 
-    def approval_resolved(self, approval_id: str, status: str, call_hash: str) -> None:
+    def approval_resolved(
+        self, approval_id: str, status: str, call_hash: str, by: str = "gateway"
+    ) -> None:
+        """``by`` names who resolved it: ``client:<id>`` for an operator token, or
+        ``gateway`` when the gateway itself consumed or expired it."""
         self._audit.append(
             AuditKind.APPROVAL.value,
-            {"approval_id": approval_id, "status": status, "call_hash": call_hash},
+            {"approval_id": approval_id, "status": status, "call_hash": call_hash, "by": by},
         )
         self._bus.publish("approval_resolved", {"approval_id": approval_id, "status": status})
 

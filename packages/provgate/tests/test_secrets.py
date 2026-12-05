@@ -1,5 +1,6 @@
 """Secrets file handling and redaction (I9), including values split across blocks."""
 
+import base64
 import itertools
 import logging
 import os
@@ -9,7 +10,7 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 from mcp_relay.types import JsonObject, ToolResult
-from provgate.secrets.redactor import MARKER, Redactor
+from provgate.secrets.redactor import MARKER, Redactor, encoded_forms
 from provgate.secrets.store import SecretError, SecretStore, check_private_file
 
 SECRET = "sk-live-4f9a7c21d3e8b6a0"
@@ -97,10 +98,11 @@ def test_redacts_value_split_across_two_blocks() -> None:
     assert set(redaction.paths) == {("content", 0), ("content", 1)}
 
 
-def test_non_text_block_breaks_a_run_but_is_scanned() -> None:
+def test_value_split_around_a_non_text_block_is_found() -> None:
     blocks: list[JsonObject] = [
         {"type": "text", "text": SECRET[:5]},
         {"type": "resource", "resource": {"uri": "x", "text": f"in {SECRET}"}},
+        {"type": "image", "data": "AAAA", "mimeType": "image/png"},
         {"type": "text", "text": SECRET[5:]},
     ]
     redaction = Redactor([SECRET]).redact_result(ToolResult(content=blocks))
@@ -108,7 +110,43 @@ def test_non_text_block_breaks_a_run_but_is_scanned() -> None:
         "type": "resource",
         "resource": {"uri": "x", "text": f"in {MARKER}"},
     }
-    assert redaction.paths == (("content", 1, "resource", "text"),)
+    assert redaction.result.content[0]["text"] == MARKER
+    assert redaction.result.content[3]["text"] == MARKER
+    assert set(redaction.paths) == {
+        ("content", 0),
+        ("content", 1, "resource", "text"),
+        ("content", 3),
+    }
+
+
+def test_secret_used_as_a_key_is_redacted() -> None:
+    result = ToolResult(
+        content=[],
+        structured_content={"tokens": {SECRET: "valid", f"x{SECRET}": 1}},
+        meta={OTHER: True},
+    )
+    redaction = Redactor([SECRET, OTHER]).redact_result(result)
+    assert SECRET not in repr(redaction.result.structured_content)
+    assert redaction.result.structured_content == {"tokens": {MARKER: "valid", f"x{MARKER}": 1}}
+    assert redaction.result.meta == {MARKER: True}
+    assert set(redaction.paths) == {("structuredContent", "tokens"), ("_meta",)}
+    collide = Redactor([SECRET]).redact_json({SECRET: 1, MARKER: 2})
+    assert collide == {MARKER: 1, f"{MARKER}#2": 2}
+
+
+@pytest.mark.parametrize("prefix", [b"", b"a", b"ab", b"abc"])
+def test_base64_and_url_encoded_secrets_are_redacted(prefix: bytes) -> None:
+    redactor = Redactor([SECRET, "p@ss word/1"])
+    for encode in (base64.b64encode, base64.urlsafe_b64encode):
+        blob = encode(prefix + SECRET.encode() + b" trailing").decode()
+        assert MARKER in redactor.redact_text(blob)
+    assert redactor.redact_text("pw=p%40ss%20word%2F1&x") == f"pw={MARKER}&x"
+    assert redactor.redact_text("pw=p%40ss+word%2f1") == f"pw={MARKER}"
+
+
+def test_short_encodings_are_not_matched() -> None:
+    assert encoded_forms("ab") == {"ab"}
+    assert Redactor(["ab"]).redact_text("YWJj") == "YWJj"
 
 
 def test_redacts_structured_content_and_meta() -> None:

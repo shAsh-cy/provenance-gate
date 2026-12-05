@@ -5,7 +5,10 @@ Responsibility: on every upstream tool list, record the manifest with the
 a tool that is unpinned or changed with a fixed error. A blocked call checks
 the store again with the last listed manifest, so an approval made with
 ``provgate pin approve`` takes effect without a restart. It also answers
-``tool_pinned`` for the labelers and the labelling stage.
+``tool_pinned`` for the labelers and the labelling stage. Listed tools have
+known secret values redacted from their description and schemas, so a server
+cannot hand a credential to the client in a description (threat T7); the pin
+is still taken over the definitions as the server sent them.
 
 Bound: one status and one manifest per upstream server the relay lists; the
 relay lists only configured servers, so the maps never exceed the config.
@@ -15,6 +18,7 @@ It must not decide policy or label results.
 from __future__ import annotations
 
 from collections.abc import Sequence
+from dataclasses import replace
 
 from mcp_relay.interceptor import CallNext
 from mcp_relay.types import ToolCall, ToolDef, ToolResult
@@ -24,15 +28,30 @@ from provgate.gateway.denials import denial
 from provgate.gateway.recorder import Recorder
 from provgate.gateway.seams import IdentitySource, IdSource
 from provgate.ports import PinStatus, PinStore
+from provgate.secrets.redactor import Redactor
 
 
 class PinGate:
-    __slots__ = ("_identities", "_ids", "_pins", "_recorder", "_statuses", "_tools")
+    __slots__ = (
+        "_identities",
+        "_ids",
+        "_pins",
+        "_recorder",
+        "_redactor",
+        "_statuses",
+        "_tools",
+    )
 
     def __init__(
-        self, pins: PinStore, identities: IdentitySource, recorder: Recorder, ids: IdSource
+        self,
+        pins: PinStore,
+        identities: IdentitySource,
+        recorder: Recorder,
+        ids: IdSource,
+        redactor: Redactor,
     ) -> None:
         self._pins = pins
+        self._redactor = redactor
         self._identities = identities
         self._recorder = recorder
         self._ids = ids
@@ -42,7 +61,18 @@ class PinGate:
     def on_list_tools(self, server_id: str, tools: Sequence[ToolDef]) -> list[ToolDef]:
         self._tools[server_id] = list(tools)
         status = self._observe(server_id)
-        return [tool for tool in tools if not status.blocked(tool.name)]
+        return [self._redacted(tool) for tool in tools if not status.blocked(tool.name)]
+
+    def _redacted(self, tool: ToolDef) -> ToolDef:
+        redact = self._redactor.redact_json
+        input_schema = redact(tool.input_schema)
+        output_schema = None if tool.output_schema is None else redact(tool.output_schema)
+        return replace(
+            tool,
+            description=self._redactor.redact_text(tool.description),
+            input_schema=input_schema if isinstance(input_schema, dict) else {},
+            output_schema=output_schema if isinstance(output_schema, dict) else None,
+        )
 
     async def on_call(self, call: ToolCall, call_next: CallNext) -> ToolResult:
         if self.tool_pinned(call.server_id, call.tool):

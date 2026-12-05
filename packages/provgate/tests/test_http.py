@@ -238,6 +238,8 @@ def test_approvals_routes(env: tuple[Harness, TestClient, str, str]) -> None:
     assert client.post("/approvals/nope/approve", headers=_auth(ops)).status_code == 404
     assert subscription.pending() == 1
     assert "approval" in h.audit.kinds()
+    resolved = [b for k, b in h.audit.records if k == "approval" and b.get("status") == "approved"]
+    assert [b["by"] for b in resolved] == ["client:ops"]
 
 
 def test_deny_route(env: tuple[Harness, TestClient, str, str]) -> None:

@@ -9,6 +9,7 @@ the modules that use it. It must not perform I/O beyond reading the config file.
 
 from __future__ import annotations
 
+import ipaddress
 from pathlib import Path
 from typing import Annotated, Literal
 
@@ -162,11 +163,24 @@ class PolicyConfig(_Frozen):
 
 class HttpConfig(_Frozen):
     host: str = "127.0.0.1"
+    """The HTTP endpoint and the operator API bind here; loopback only (threat T9)."""
     port: int = 8787
     max_body_bytes: int = 1024 * 1024
     max_json_depth: int = 64
     allowed_origins: tuple[str, ...] = ()
     upstream_timeout_seconds: float = 30.0
+
+    @field_validator("host")
+    @classmethod
+    def _loopback_only(cls, host: str) -> str:
+        bare = host.strip("[]")
+        try:
+            loopback = ipaddress.ip_address(bare).is_loopback
+        except ValueError:
+            loopback = bare == "localhost"
+        if not loopback:
+            raise ValueError("http.host must be a loopback address")
+        return host
 
 
 DEFAULT_PATH_ARGS = ("path", "paths", "source", "destination")
