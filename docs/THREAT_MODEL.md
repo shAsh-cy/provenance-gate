@@ -37,7 +37,7 @@ Not in the TCB: upstream servers, their descriptions and annotations, any LLM (p
 | Id | Threat | Adversary | Controls |
 |---|---|---|---|
 | T1 | Injected instructions in a tool result cause a consequential call with attacker-chosen arguments | ADV1 | Labels on every result; P-T (trusted action) deny by default; approvals bound to the exact call; in mode A the planner never sees results and the parser returns typed values only |
-| T2 | Injected content changes control flow so a consequential call happens that the user did not ask for | ADV1 | `pc` label raised on `if` and `for_each`; calls inside the branch carry `pc`; mode B context label covers all prior results |
+| T2 | Injected content changes control flow so a consequential call happens that the user did not ask for | ADV1 | `pc` label raised on `if` and `for_each`; calls inside the branch carry `pc`; mode B context label covers all prior results and survives idle expiry and eviction |
 | T3 | Private data is sent to a recipient who may not read it | ADV1 | Readers set on labels; P-F (permitted flow) on recipient arguments, where readers `ANY` on `user` or `secret` data name no recipient (ADR 0049); open-world sinks accept only `public` data with readers `ANY` |
 | T4 | Tool description poisoning, or a description changed after approval (rug pull) | ADV2 | Pinned manifests with per-tool SHA-256; changed tools blocked until re-approval; planner sees only sanitised descriptions from the approved pin |
 | T5 | Server forges high-integrity labels or annotations to relax policy | ADV2 | Upstream labels restrict only unless the server is pinned with `trust_labels: true`; annotations are hints at pin time, never relax an approved spec |
@@ -59,7 +59,7 @@ Not in the TCB: upstream servers, their descriptions and annotations, any LLM (p
 
 ## Residual risks stated plainly
 
-- Mode B is coarse: once any untrusted result enters a context, every later consequential call in that context needs approval. This over-blocks; it does not under-block.
+- Mode B is coarse: once any untrusted result enters a context, every later consequential call in that context needs approval. This over-blocks; it does not under-block. An idle or evicted context keeps its label (or reads TOP once its tombstone is pushed out of the bound); only `provgate context reset` returns it to BOTTOM (ADR 0050).
 - Labelling of each tool is written by the operator (for the benchmark, by the author). A wrong sink spec is a wrong policy.
 - Plans fixed before reading data over-defend on tasks that need dynamic planning.
 - A sandboxed server can reach any Unix socket inside a path the operator lists and can fill its read-write paths with files up to `rlimits.file_size_mb` each.

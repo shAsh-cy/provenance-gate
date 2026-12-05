@@ -27,7 +27,9 @@ def test_context_store_lru_bound() -> None:
     store.observe("c", UNTRUSTED)
     assert len(store) == 2
     assert store.context_ids() == ["a", "c"]
-    assert store.label("b") == BOTTOM
+    # Eviction fails closed (ADR 0050): b keeps its label in a tombstone.
+    assert store.label("b") == UNTRUSTED
+    assert len(store) == 2
 
 
 def test_context_store_idle_ttl() -> None:
@@ -36,9 +38,13 @@ def test_context_store_idle_ttl() -> None:
     store.observe("a", UNTRUSTED)
     clock.advance(10.0)
     assert store.label("a") == UNTRUSTED
-    clock.advance(0.5)
+    clock.advance(10.5)
+    store.observe("b", UNTRUSTED)
+    assert store.label("a") == UNTRUSTED
+    assert store.context_ids() == ["a", "b"]
+    # Expiry fails closed (ADR 0050): only a reset returns a context to BOTTOM.
+    assert store.reset("a") is True
     assert store.label("a") == BOTTOM
-    assert len(store) == 0
     with pytest.raises(ValueError, match="at least 1"):
         ContextStore(0, 1.0, clock)
 

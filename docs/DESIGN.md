@@ -33,7 +33,7 @@ JSON, validated by `schemas/plan.schema.json`. Node types: `call`, `extract`, `l
 
 | Map | Bound | Eviction |
 |---|---|---|
-| Mode B contexts | `contexts.max` (config) | LRU plus TTL |
+| Mode B contexts | `contexts.max_contexts` (config), tombstones 4 times that, a 64 Kibit filter | LRU plus TTL into tombstones, then the filter; never back to BOTTOM without a reset (ADR 0050) |
 | Pending approvals | `max_pending` 1024 | oldest evicted; an expired entry is dropped one TTL (120 s default) after expiry |
 | Approval rate windows | 1024 contexts | LRU |
 | Policy decision cache | `policy.cache_size` (config) | LRU |

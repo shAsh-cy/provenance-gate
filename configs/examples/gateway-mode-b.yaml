@@ -95,7 +95,7 @@ approvals:
 
 contexts:
   max_contexts: 1024          # LRU bound on mode B contexts
-  ttl_seconds: 3600           # idle time after which a context is forgotten
+  ttl_seconds: 3600           # idle time after which a context moves to a tombstone (ADR 0050)
 
 http:
   host: 127.0.0.1             # loopback only
