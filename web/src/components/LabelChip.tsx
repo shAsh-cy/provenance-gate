@@ -11,7 +11,7 @@ const INTEGRITY_TEXT = {
 const CONF_TEXT = { public: "public", user: "private", secret: "secret" } as const;
 
 export function readersText(label: Label): string {
-  return label.readers === null ? "Readers: anyone" : `Readers: ${label.readers.length === 0 ? "nobody" : label.readers.join(", ")}`;
+  return label.readers === null ? "Readers: anyone" : `Readers: ${label.readers.length === 0 ? "none named, so no recipient may receive it" : label.readers.join(", ")}`;
 }
 
 /**

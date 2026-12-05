@@ -29,6 +29,7 @@ const scenario = (pick: (s: ShippedScenario) => boolean): ShippedScenario => {
 const OPENING = scenario(() => true);
 const MIDWAY = scenario((s) => s.id !== OPENING.id && s.kind === "agentdojo");
 const APPROVAL = scenario((s) => s.kind === "approval");
+const BENCH_MODELS = [...new Set((shipped("bench") as { rows: { model: string }[] }).rows.map((r) => r.model))];
 const AUDIT_COUNT = (shipped("audit") as { records: unknown[] }).records.length;
 const exact = (t: string) => new RegExp(`^${t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`);
 
@@ -116,6 +117,15 @@ const SHOTS: Shot[] = [
     }),
   },
   { view: "bench", state: "pending", setup: open("#bench", { bench: pendingBench() }, text("No rows measured yet")) },
+  // One state per model tab the site ships beyond the opening one, named after the model.
+  ...BENCH_MODELS.slice(1).map((model) => ({
+    view: "bench",
+    state: `model-${model.replace(/[^a-zA-Z0-9.-]+/g, "-")}`,
+    setup: open("#bench", "shipped", async (page) => {
+      await page.getByRole("button", { name: model, exact: true }).click();
+      await expect(page.getByRole("button", { name: model, exact: true })).toHaveAttribute("aria-pressed", "true");
+    }),
+  })),
   { view: "bench", state: "loading", setup: open("#bench", "loading", text(/./)) },
   { view: "bench", state: "nodata", setup: open("#bench", "nodata", text("Benchmark results: no data yet")) },
   { view: "bench", state: "error", setup: open("#bench", { bench: "error" }, text("Could not load /data/bench.json")) },

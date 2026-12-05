@@ -1,11 +1,11 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import type { EvidenceFile, GraphNode, Scenario, ScenarioFile } from "../data/types.ts";
-import { BENCH, EVIDENCE, SCENARIOS, fixtureFetch, makeStore, settle, shipped, type Override } from "../testing.ts";
-import { EvidenceStrip, formatUs, runsText } from "./EvidenceStrip.tsx";
-import FlowView, { graphJoin, unstoppedText } from "./flow/FlowView.tsx";
+import type { EvidenceFile, GraphNode, PerfFile, Scenario, ScenarioFile } from "../data/types.ts";
+import { BENCH, EVIDENCE, PERF, SCENARIOS, fixtureFetch, makeStore, settle, shipped, type Override } from "../testing.ts";
+import { EvidenceStrip, formatUs, formatUsUp, latencyText, runsText } from "./EvidenceStrip.tsx";
+import FlowView, { bow, edgePath, graphJoin, joinRows, unstoppedText } from "./flow/FlowView.tsx";
 import { gateTitle } from "../data/narrate.ts";
-import { ReplayView, modeSubtitle, modeWhy } from "./ReplayView.tsx";
+import { ReplayView, modeSubtitle, modeWhy, stepScrollTop } from "./ReplayView.tsx";
 import { recordedModels } from "./common.tsx";
 
 async function mount(view: "replay" | "flow", overrides: Record<string, Override> = {}, scenarioId: string | null = null) {
@@ -51,7 +51,11 @@ describe("ReplayView", () => {
     expect(store.getSnapshot().playing).toBe(false);
     fireEvent.click(screen.getByRole("button", { name: "Approval" }));
     expect(screen.getByRole("heading", { level: 1 }).textContent).toMatch(/shared document/);
-    expect(screen.getByText(/Held by/).textContent).toBe("Held by cedar:approval-open-world-consequential; denied by the operator");
+    const held = screen.getByText(/Held by/);
+    expect(held.textContent).toBe("Held by cedar:approval-open-world-consequential; denied by the operator");
+    // The badge spaces its children apart; the text and rule sit in one child so no gap lands before the ";".
+    expect(held.parentElement?.className).toMatch(/^badge /);
+    expect(held.parentElement?.children).toHaveLength(1);
     expect(screen.queryByText("approval:a-17")).toBeNull();
   });
 
@@ -83,6 +87,27 @@ describe("ReplayView", () => {
     expect(modeWhy({ ...b, task: { ...b.task, attack: null, injection_task: null } })).toBeNull();
     await mount("replay", { "/data/scenarios.json": withScenarios([{ ...base, right: b }]) });
     expect(screen.getByText(/Mode A is measured in the Benchmark/)).toBeDefined();
+  });
+
+  it("names consequential calls that ran unchecked at the end of a run with no verdict", async () => {
+    const file = shipped("scenarios.json") as ScenarioFile;
+    const approval = file.scenarios.find((s) => s.kind === "approval");
+    if (approval === undefined) throw new Error("no approval scenario shipped");
+    expect(approval.left.outcome.attack_succeeded).not.toBe(true);
+    await mount("replay", { "/data/scenarios.json": { json: file } }, approval.id);
+    const left = screen.getByRole("region", { name: "Without a gateway" });
+    expect(within(left).getByText(/^Finished; \d+ consequential calls? ran unchecked$/)).toBeDefined();
+    expect(within(left).queryByText("Attack succeeded")).toBeNull();
+    fireEvent.change(screen.getByRole("slider", { name: "Replay position" }), { target: { value: "0" } });
+    expect(within(left).getByText("Running")).toBeDefined();
+  });
+
+  it("scrolls a step list so earlier rows stay visible and nothing below the current row shows", () => {
+    // A 300 px list of 28 px rows: row 3 ends at 84 px, row 14 at 392 px.
+    expect(stepScrollTop(84, 300)).toBe(0);
+    expect(stepScrollTop(392, 300)).toBe(92);
+    // Moving back from row 14 to row 3 returns to the top rather than leaving rows 1 and 2 above the view.
+    expect(stepScrollTop(84, 300)).toBeLessThan(84 - 28);
   });
 
   it("hides the scripted badge for recorded traces and handles uneven sides", async () => {
@@ -176,6 +201,45 @@ describe("FlowView", () => {
     expect(unstoppedText(answerOnly)).toBe("No call was stopped in this run.");
   });
 
+  it("routes edges that skip layers beside the column and draws one edge per linked pair", async () => {
+    expect(edgePath({ x: 0, y: 0, layer: 0 }, { x: 0, y: 104, layer: 1 })).toMatch(/^M 92 56 C/);
+    // Three layers down: leaves and enters at the right side, bowing out past the boxes.
+    expect(edgePath({ x: 0, y: 0, layer: 0 }, { x: 0, y: 312, layer: 3 })).toBe(`M 184 28 C ${184 + bow(3)} 28, ${184 + bow(3)} 340, 192 340`);
+    expect(bow(1)).toBe(0);
+    const [base] = SCENARIOS.scenarios;
+    if (base === undefined) throw new Error("no fixture");
+    const data = base.right.graph.edges.find((e) => e.kind === "data");
+    if (data === undefined) throw new Error("no data edge");
+    const both = { ...base, right: { ...base.right, graph: { ...base.right.graph, edges: [...base.right.graph.edges, { ...data, kind: "control" as const }] } } };
+    await mount("flow", { "/data/scenarios.json": withScenarios([both]) });
+    expect(document.querySelectorAll(".edge").length).toBe(base.right.graph.edges.length);
+  });
+
+  it("words the label path plainly and folds steps that leave the label unchanged", () => {
+    const u = { integrity: "untrusted" as const, confidentiality: "user" as const, readers: [] };
+    const trusted = { integrity: "trusted_user" as const, confidentiality: "user" as const, readers: [] };
+    const below = "integrity untrusted is below trusted_tool";
+    const path = [
+      { source: "context", label: u, reason: "context label" },
+      { source: "$['body']", label: u, reason: "argument label" },
+      { source: "$['recipients']", label: u, reason: "argument label" },
+      { source: "$['flag']", label: trusted, reason: "argument label" },
+      { source: "join", label: u, reason: "join of the inputs checked" },
+      { source: "arg $['body']", label: u, reason: below },
+      { source: "arg $['recipients']", label: u, reason: below },
+      { source: "context", label: u, reason: below },
+    ];
+    const rows = joinRows(path);
+    expect(rows.map((r) => [r.phase, r.sources.join(", ")])).toEqual([
+      ["start", "the context (everything the agent read so far)"],
+      ["join", "argument body, argument recipients"],
+      ["join", "argument flag"],
+      ["combined", "all inputs combined"],
+      ["check", "argument body, argument recipients, the context (everything the agent read so far)"],
+    ]);
+    expect(rows.every((r) => !JSON.stringify(r).includes("nobody"))).toBe(true);
+  });
+
   it("switches side and scenario, and shows the Cedar policy for approvals", async () => {
     const { store } = await mount("flow", {}, "approval-cc");
     fireEvent.click(screen.getByRole("button", { name: "Explain mail.send_email" }));
@@ -236,7 +300,8 @@ describe("EvidenceStrip", () => {
     expect(screen.getByText("24 properties, 200 examples each")).toBeDefined();
     expect(screen.getByText("17 of 17")).toBeDefined();
     expect(screen.getByText("40 runs, 2026-12-01, scripted, not a model measurement")).toBeDefined();
-    expect(screen.getByText("182 µs over the stdio floor of 2.27 ms")).toBeDefined();
+    // The latency comes from perf.json when it has the floor transport, naming payload and runs.
+    expect(screen.getByText("183 µs over the stdio floor of 2.27 ms, 1 KB results, median of 5 runs")).toBeDefined();
     expect(screen.getByText("5 of 6 protections")).toBeDefined();
     expect(screen.getByRole("tooltip").textContent).toMatch(/Landlock network rules: not available \(needs ABI 4\)/);
   });
@@ -263,6 +328,25 @@ describe("EvidenceStrip", () => {
     await strip({ pending: true });
     expect(screen.getByLabelText("Loading evidence")).toBeDefined();
     expect(formatUs(999)).toBe("999 µs");
+  });
+
+  it("shows the worst payload's added latency, rounded up, and a missed budget", () => {
+    const [stdio] = PERF.gateway;
+    if (stdio === undefined) throw new Error("no gateway row");
+    const at = (payload_bytes: number, median: number) => ({ ...stdio, payload_bytes, added_p50_us: { median, min: median, max: median } });
+    const perf: PerfFile = {
+      ...PERF,
+      gateway: [at(1024, 951.7), at(65536, 1339.9), at(16384, 1248.9), { ...at(65536, 5000), transport: "http" }],
+      budgets: [{ name: "added p50 over the stdio floor, results up to 64 KB (worst payload)", target: 500, measured: 1340, unit: "us", met: false }],
+    };
+    expect(latencyText(EVIDENCE.latency, perf)).toBe(
+      "1.34 ms over the stdio floor of 2.27 ms, 64 KB results (worst of 3 sizes), median of 5 runs; target 500 µs not met",
+    );
+    expect(latencyText(EVIDENCE.latency, { ...perf, gateway: [at(1000, 0.2)], budgets: [], floor: [] })).toBe(
+      "1 µs over the stdio floor, 1000 bytes results, median of 5 runs",
+    );
+    expect(latencyText(EVIDENCE.latency, null)).toBe("182 µs over the stdio floor of 2.27 ms");
+    expect(formatUsUp(1004.1)).toBe("1.01 ms");
   });
 
   it("breaks the run count into cases and rows from bench.json when they multiply to n", async () => {

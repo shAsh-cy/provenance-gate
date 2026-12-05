@@ -67,7 +67,7 @@ export function Gallery() {
           <EmptyState title="No rows measured yet" body="Run make bench-smoke to record the smoke tier." />
         </Panel>
         <Panel title="Error state">
-          <ErrorState title="Could not load bench.json" body="The file is missing from this build." action={<Button>Retry</Button>} />
+          <ErrorState title="Could not load bench.json" body="The file is missing from this build." action={<Button>Try again</Button>} />
         </Panel>
         <Panel title="Loading">
           <Skeleton lines={4} />

@@ -483,6 +483,16 @@
   }
   .step__tail {
     grid-column: 2;
+    flex-wrap: wrap;
+  }
+  /* Phones: tool names and the injected marker wrap rather than being cut. */
+  .step__text {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .step__injected {
+    display: inline-block;
+    white-space: nowrap;
   }
   /* The page scrolls on phones, so rows not reached yet take no space. */
   .step--future {

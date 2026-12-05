@@ -1,6 +1,7 @@
-// Geometry for the benchmark scatter: scales, and label placement in a gutter
-// right of the plot so labels never sit on points or whiskers. Pure
-// functions, unit tested.
+// Geometry for the benchmark scatter: scales, and label placement. Points near
+// the right edge are labelled in a gutter right of the plot, joined by a short
+// leader; points far from it are labelled beside the point itself, so no
+// leader runs along an axis or over other points. Pure functions, unit tested.
 import type { BenchRow, Comparison } from "../../data/types.ts";
 
 export const CHART = { width: 720, height: 400, left: 64, right: 196, top: 24, bottom: 56 } as const;
@@ -32,6 +33,110 @@ export function placeLabels(pointYs: readonly number[]): number[] {
   for (let k = ys.length - 1; k >= 0; k--) ys[k] = Math.min(ys[k] ?? 0, k === ys.length - 1 ? bottom : (ys[k + 1] ?? 0) - SPACING);
   const out = new Array<number>(pointYs.length);
   order.forEach((p, k) => (out[p.i] = ys[k] ?? p.y));
+  return out;
+}
+
+/** Points further than this left of the plot's right edge are labelled at the point. */
+export const FAR_FROM_GUTTER = 40;
+const MARK = 8;
+const LINE = 14;
+const NAME_CHAR = 7;
+const DETAIL_CHAR = 6;
+
+export interface PointSpec {
+  x: number;
+  y: number;
+  name: string;
+  detail: string;
+}
+
+export interface Box {
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+}
+
+/** Where a point's two label lines go: the name with its baseline at `y`, the detail line under it. */
+export interface PointLabel {
+  at: "gutter" | "point";
+  x: number;
+  y: number;
+  anchor: "start" | "end";
+  /** Dashed line from the point to a gutter label; null for labels at the point. */
+  leader: string | null;
+  box: Box;
+}
+
+function textWidth(spec: PointSpec): number {
+  return Math.max(spec.name.length * NAME_CHAR, spec.detail.length * DETAIL_CHAR);
+}
+
+export function overlaps(a: Box, b: Box): boolean {
+  return a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
+}
+
+export const markBox = (p: { x: number; y: number }): Box => ({ x0: p.x - MARK, y0: p.y - MARK, x1: p.x + MARK, y1: p.y + MARK });
+
+/** Candidate spots beside a point, in order: above right, below right, above left, below left. */
+function besidePoint(p: PointSpec): PointLabel[] {
+  const w = textWidth(p);
+  const right = { x: p.x + 10, anchor: "start" as const, x0: p.x + 10, x1: p.x + 10 + w };
+  const left = { x: p.x - 10, anchor: "end" as const, x0: p.x - 10 - w, x1: p.x - 10 };
+  const above = { y: p.y - 10 - LINE, y0: p.y - 10 - LINE - 12, y1: p.y - 6 };
+  const below = { y: p.y + 10 + 12, y0: p.y + 6, y1: p.y + 10 + 12 + LINE };
+  const spots: [typeof right | typeof left, typeof above][] = [
+    [right, above],
+    [right, below],
+    [left, above],
+    [left, below],
+  ];
+  return spots.map(([h, v]) => ({
+    at: "point" as const,
+    x: h.x,
+    y: v.y,
+    anchor: h.anchor,
+    leader: null,
+    box: { x0: h.x0, y0: v.y0, x1: h.x1, y1: v.y1 },
+  }));
+}
+
+/**
+ * Label every point without ambiguity. Points within FAR_FROM_GUTTER of the
+ * plot's right edge get a gutter label (stacked by placeLabels) and a leader
+ * that crosses only that strip. Every other point is labelled beside itself,
+ * at the earliest candidate spot that stays inside the plot and clear of every
+ * mark and of the labels placed so far; if none is clear, above and to the right.
+ */
+export function layoutLabels(points: readonly PointSpec[]): PointLabel[] {
+  const edge = sx(1) - FAR_FROM_GUTTER;
+  const gutter = points.map((p, i) => ({ p, i })).filter(({ p }) => p.x >= edge);
+  const gutterYs = placeLabels(gutter.map(({ p }) => p.y));
+  const out = new Array<PointLabel>(points.length);
+  gutter.forEach(({ p, i }, k) => {
+    const y = gutterYs[k] ?? p.y;
+    out[i] = {
+      at: "gutter",
+      x: GUTTER_X,
+      y,
+      anchor: "start",
+      leader: `M ${p.x + 8} ${p.y} L ${GUTTER_X - 20} ${p.y} L ${GUTTER_X - 6} ${y - 4}`,
+      box: { x0: GUTTER_X, y0: y - 12, x1: GUTTER_X + textWidth(p), y1: y + LINE },
+    };
+  });
+  const marks = points.map(markBox);
+  const plot: Box = { x0: CHART.left, y0: CHART.top - 16, x1: GUTTER_X - 8, y1: CHART.height - CHART.bottom };
+  const placed: Box[] = [];
+  points.forEach((p, i) => {
+    if (p.x >= edge) return;
+    const spots = besidePoint(p);
+    const inside = (b: Box) => b.x0 >= plot.x0 && b.x1 <= plot.x1 && b.y0 >= plot.y0 && b.y1 <= plot.y1;
+    const clear = spots.find((s) => inside(s.box) && !marks.some((m) => overlaps(s.box, m)) && !placed.some((b) => overlaps(s.box, b)));
+    const spot = clear ?? spots[0];
+    if (spot === undefined) return;
+    placed.push(spot.box);
+    out[i] = spot;
+  });
   return out;
 }
 

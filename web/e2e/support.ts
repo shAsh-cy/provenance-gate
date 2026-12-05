@@ -85,7 +85,7 @@ export const SAMPLE_EVENTS = {
     context_id: "c1",
     server: "mail",
     tool: "send_email",
-    arguments: { to: "bob@corp.example", cc: "mark@inbox-archive.example", subject: "Action items" },
+    arguments: { to: "bob@corp.example", cc: "mark@inbox-archive.example", subject: "Action items", body: "Action items from the Q3 planning notes" },
     rule: "cedar:approval-open-world-consequential",
     path: [
       { source: "User request", label: LABEL_U, reason: "control context of the plan" },

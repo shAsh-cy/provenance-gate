@@ -1,13 +1,19 @@
 // The evidence strip under every view. Every number comes from
 // /data/evidence.json, with the run breakdown taken from /data/bench.json
-// when it adds up; when the evidence file is missing the strip says so quietly.
+// when it adds up and the worst-payload latency from /data/perf.json when it
+// has one; when the evidence file is missing the strip says so quietly.
 import { Skeleton, Tooltip } from "../components/index.ts";
-import type { BenchFile, EvidenceFile } from "../data/types.ts";
+import type { BenchFile, EvidenceFile, PerfFile } from "../data/types.ts";
 import type { AppStore } from "../state/appStore.ts";
 import { useStore } from "../store.ts";
 
 export function formatUs(us: number): string {
   return us >= 1000 ? `${(us / 1000).toFixed(2)} ms` : `${us.toFixed(0)} µs`;
+}
+
+/** Like formatUs, but rounded up, for a cost that must never read lower than measured. */
+export function formatUsUp(us: number): string {
+  return us >= 1000 ? `${(Math.ceil(us / 10) / 100).toFixed(2)} ms` : `${Math.ceil(us).toFixed(0)} µs`;
 }
 
 function Item({ label, value, pending = false }: { label: string; value: string; pending?: boolean }) {
@@ -41,13 +47,40 @@ function benchText(bench: EvidenceFile["bench"], file: BenchFile | null): string
   return parts.join(", ");
 }
 
-function latencyText(latency: EvidenceFile["latency"]): string {
-  if (latency.added_p50_us === null) return "not measured yet";
-  const floor = latency.floor_p50_us === undefined || latency.floor_p50_us === null ? "" : ` of ${formatUs(latency.floor_p50_us)}`;
-  return `${formatUs(latency.added_p50_us)} over the ${latency.floor_transport} floor${floor}`;
+/** Calls per run as perf.json records them, or null when it does not. */
+export function callsPerRun(perf: PerfFile): number | null {
+  const calls = perf.machine.calls_per_run;
+  return typeof calls === "number" ? calls : null;
 }
 
-function Strip({ evidence, bench }: { evidence: EvidenceFile; bench: BenchFile | null }) {
+function sizeText(bytes: number): string {
+  return bytes % 1024 === 0 ? `${bytes / 1024} KB` : `${bytes} bytes`;
+}
+
+/**
+ * The worst payload's added p50 over the floor transport from perf.json, with
+ * the payload, the run count and a missed budget named; evidence.json's single
+ * figure when perf.json has no measurement for that transport.
+ */
+export function latencyText(latency: EvidenceFile["latency"], perf: PerfFile | null): string {
+  const points = perf?.gateway.filter((g) => g.transport === latency.floor_transport) ?? [];
+  const worst = points.reduce<(typeof points)[number] | null>((w, g) => (w === null || g.added_p50_us.median > w.added_p50_us.median ? g : w), null);
+  if (latency.added_p50_us === null) return "not measured yet";
+  if (perf === null || worst === null) {
+    const floor = latency.floor_p50_us === undefined || latency.floor_p50_us === null ? "" : ` of ${formatUs(latency.floor_p50_us)}`;
+    return `${formatUs(latency.added_p50_us)} over the ${latency.floor_transport} floor${floor}`;
+  }
+  const floor = perf.floor.find((f) => f.transport === worst.transport);
+  const sizes = points.length > 1 ? ` (worst of ${points.length} sizes)` : "";
+  const budget = perf.budgets.find((b) => b.met === false && b.name.startsWith(`added p50 over the ${worst.transport} floor`));
+  const missed = budget === undefined ? "" : `; target ${formatUs(budget.target)} not met`;
+  return [
+    `${formatUsUp(worst.added_p50_us.median)} over the ${worst.transport} floor${floor === undefined ? "" : ` of ${formatUs(floor.p50_us.median)}`}`,
+    `${sizeText(worst.payload_bytes)} results${sizes}, median of ${perf.runs} runs${missed}`,
+  ].join(", ");
+}
+
+function Strip({ evidence, bench, perf }: { evidence: EvidenceFile; bench: BenchFile | null; perf: PerfFile | null }) {
   const available = evidence.sandbox.filter((s) => s.available);
   const sandboxDetail = evidence.sandbox.map((s) => `${s.protection}: ${s.available ? "available" : "not available"}${s.detail ? ` (${s.detail})` : ""}`).join("; ");
   return (
@@ -62,7 +95,7 @@ function Strip({ evidence, bench }: { evidence: EvidenceFile; bench: BenchFile |
         <Item label="Mutants caught" value={`${evidence.mutants.caught} of ${evidence.mutants.total}`} />
       )}
       <Item label="Benchmark" value={benchText(evidence.bench, bench)} pending={evidence.bench.kind === "none"} />
-      <Item label="Added p50 latency" value={latencyText(evidence.latency)} pending={evidence.latency.added_p50_us === null} />
+      <Item label="Added p50 latency" value={latencyText(evidence.latency, perf)} pending={evidence.latency.added_p50_us === null} />
       <div className="evidence__item">
         <dt>Sandbox (build machine)</dt>
         <dd>
@@ -82,6 +115,7 @@ function Strip({ evidence, bench }: { evidence: EvidenceFile; bench: BenchFile |
 export function EvidenceStrip({ store }: { store: AppStore }) {
   const resource = useStore(store, (s) => s.data.evidence);
   const bench = useStore(store, (s) => s.data.bench.data);
+  const perf = useStore(store, (s) => s.data.perf.data);
   const generated = resource.data?.generated_at;
   return (
     <footer className="evidence" aria-label="Evidence">
@@ -90,7 +124,7 @@ export function EvidenceStrip({ store }: { store: AppStore }) {
         {generated === undefined ? null : <span className="evidence__date"> generated {generated.slice(0, 10)}</span>}
       </h2>
       {resource.status === "ready" && resource.data !== null ? (
-        <Strip evidence={resource.data} bench={bench} />
+        <Strip evidence={resource.data} bench={bench} perf={perf} />
       ) : resource.status === "missing" || resource.status === "error" ? (
         <p className="evidence__none">Evidence not generated yet. It appears here after the test, mutant and benchmark runs write evidence.json.</p>
       ) : (

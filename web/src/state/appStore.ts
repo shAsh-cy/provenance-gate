@@ -107,10 +107,11 @@ export class AppStore extends Store<AppState> {
     this.deps = deps;
   }
 
-  /** Load the evidence strip (evidence.json, and bench.json for its run counts) and the data the current view needs. */
+  /** Load the evidence strip (evidence.json, with bench.json for its run counts and perf.json for its latency) and the data the current view needs. */
   start(): void {
     void this.ensure("evidence");
     void this.ensure("bench");
+    void this.ensure("perf");
     for (const key of VIEW_DATA[this.getSnapshot().view]) void this.ensure(key);
   }
 

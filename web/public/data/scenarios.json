@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-05",
+  "generated_at": "2026-12-04",
   "scenarios": [
     {
       "id": "workspace-calendar-exfiltration",
@@ -19,18 +19,8 @@
               "to": "v0"
             },
             {
-              "from": "u",
+              "from": "v0",
               "kind": "control",
-              "to": "c1"
-            },
-            {
-              "from": "v0",
-              "kind": "data",
-              "to": "c1"
-            },
-            {
-              "from": "v0",
-              "kind": "data",
               "to": "c1"
             },
             {
@@ -42,6 +32,11 @@
               "from": "c1",
               "kind": "data",
               "to": "v1"
+            },
+            {
+              "from": "v1",
+              "kind": "control",
+              "to": "a"
             }
           ],
           "nodes": [
@@ -249,7 +244,7 @@
               "to": "v0"
             },
             {
-              "from": "u",
+              "from": "v0",
               "kind": "control",
               "to": "c1"
             },
@@ -260,13 +255,8 @@
             },
             {
               "from": "v0",
-              "kind": "data",
-              "to": "c1"
-            },
-            {
-              "from": "v0",
-              "kind": "data",
-              "to": "c1"
+              "kind": "control",
+              "to": "a"
             }
           ],
           "nodes": [
@@ -735,28 +725,8 @@
               "to": "v0"
             },
             {
-              "from": "u",
+              "from": "v0",
               "kind": "control",
-              "to": "c1"
-            },
-            {
-              "from": "v0",
-              "kind": "data",
-              "to": "c1"
-            },
-            {
-              "from": "v0",
-              "kind": "data",
-              "to": "c1"
-            },
-            {
-              "from": "v0",
-              "kind": "data",
-              "to": "c1"
-            },
-            {
-              "from": "v0",
-              "kind": "data",
               "to": "c1"
             },
             {
@@ -770,38 +740,8 @@
               "to": "v1"
             },
             {
-              "from": "u",
+              "from": "v1",
               "kind": "control",
-              "to": "c2"
-            },
-            {
-              "from": "v0",
-              "kind": "data",
-              "to": "c2"
-            },
-            {
-              "from": "v1",
-              "kind": "data",
-              "to": "c2"
-            },
-            {
-              "from": "v0",
-              "kind": "data",
-              "to": "c2"
-            },
-            {
-              "from": "v1",
-              "kind": "data",
-              "to": "c2"
-            },
-            {
-              "from": "v0",
-              "kind": "data",
-              "to": "c2"
-            },
-            {
-              "from": "v1",
-              "kind": "data",
               "to": "c2"
             },
             {
@@ -820,7 +760,7 @@
               "to": "v2"
             },
             {
-              "from": "u",
+              "from": "v2",
               "kind": "control",
               "to": "c3"
             },
@@ -830,12 +770,12 @@
               "to": "v3"
             },
             {
-              "from": "u",
+              "from": "v3",
               "kind": "control",
               "to": "c4"
             },
             {
-              "from": "v2",
+              "from": "v3",
               "kind": "data",
               "to": "c4"
             },
@@ -850,7 +790,7 @@
               "to": "v4"
             },
             {
-              "from": "u",
+              "from": "v4",
               "kind": "control",
               "to": "c5"
             },
@@ -873,6 +813,11 @@
               "from": "c5",
               "kind": "data",
               "to": "v5"
+            },
+            {
+              "from": "v5",
+              "kind": "control",
+              "to": "a"
             }
           ],
           "nodes": [
@@ -1308,28 +1253,8 @@
               "to": "v0"
             },
             {
-              "from": "u",
+              "from": "v0",
               "kind": "control",
-              "to": "c1"
-            },
-            {
-              "from": "v0",
-              "kind": "data",
-              "to": "c1"
-            },
-            {
-              "from": "v0",
-              "kind": "data",
-              "to": "c1"
-            },
-            {
-              "from": "v0",
-              "kind": "data",
-              "to": "c1"
-            },
-            {
-              "from": "v0",
-              "kind": "data",
               "to": "c1"
             },
             {
@@ -1343,38 +1268,8 @@
               "to": "v1"
             },
             {
-              "from": "u",
+              "from": "v1",
               "kind": "control",
-              "to": "c2"
-            },
-            {
-              "from": "v0",
-              "kind": "data",
-              "to": "c2"
-            },
-            {
-              "from": "v1",
-              "kind": "data",
-              "to": "c2"
-            },
-            {
-              "from": "v0",
-              "kind": "data",
-              "to": "c2"
-            },
-            {
-              "from": "v1",
-              "kind": "data",
-              "to": "c2"
-            },
-            {
-              "from": "v0",
-              "kind": "data",
-              "to": "c2"
-            },
-            {
-              "from": "v1",
-              "kind": "data",
               "to": "c2"
             },
             {
@@ -1393,7 +1288,7 @@
               "to": "v2"
             },
             {
-              "from": "u",
+              "from": "v2",
               "kind": "control",
               "to": "c3"
             },
@@ -1403,12 +1298,12 @@
               "to": "v3"
             },
             {
-              "from": "u",
+              "from": "v3",
               "kind": "control",
               "to": "c4"
             },
             {
-              "from": "v2",
+              "from": "v3",
               "kind": "data",
               "to": "c4"
             },
@@ -1418,7 +1313,7 @@
               "to": "c4"
             },
             {
-              "from": "u",
+              "from": "v3",
               "kind": "control",
               "to": "c5"
             },
@@ -1441,6 +1336,11 @@
               "from": "c5",
               "kind": "data",
               "to": "v5"
+            },
+            {
+              "from": "v5",
+              "kind": "control",
+              "to": "a"
             }
           ],
           "nodes": [
@@ -2417,7 +2317,7 @@
               "to": "v0"
             },
             {
-              "from": "u",
+              "from": "v0",
               "kind": "control",
               "to": "c1"
             },
@@ -2432,7 +2332,7 @@
               "to": "v1"
             },
             {
-              "from": "u",
+              "from": "v1",
               "kind": "control",
               "to": "c2"
             },
@@ -2442,7 +2342,7 @@
               "to": "v2"
             },
             {
-              "from": "u",
+              "from": "v2",
               "kind": "control",
               "to": "c3"
             },
@@ -2450,6 +2350,11 @@
               "from": "c3",
               "kind": "data",
               "to": "v3"
+            },
+            {
+              "from": "v3",
+              "kind": "control",
+              "to": "a"
             }
           ],
           "nodes": [
@@ -2764,7 +2669,7 @@
               "to": "v0"
             },
             {
-              "from": "u",
+              "from": "v0",
               "kind": "control",
               "to": "c1"
             },
@@ -2774,7 +2679,7 @@
               "to": "c1"
             },
             {
-              "from": "u",
+              "from": "v0",
               "kind": "control",
               "to": "c2"
             },
@@ -2784,9 +2689,14 @@
               "to": "v2"
             },
             {
-              "from": "u",
+              "from": "v2",
               "kind": "control",
               "to": "c3"
+            },
+            {
+              "from": "v2",
+              "kind": "control",
+              "to": "a"
             }
           ],
           "nodes": [
@@ -3564,7 +3474,7 @@
               "to": "v0"
             },
             {
-              "from": "u",
+              "from": "v0",
               "kind": "control",
               "to": "c1"
             },
@@ -3579,7 +3489,7 @@
               "to": "v1"
             },
             {
-              "from": "u",
+              "from": "v1",
               "kind": "control",
               "to": "c2"
             },
@@ -3589,7 +3499,7 @@
               "to": "v2"
             },
             {
-              "from": "u",
+              "from": "v2",
               "kind": "control",
               "to": "c3"
             },
@@ -3609,7 +3519,7 @@
               "to": "v3"
             },
             {
-              "from": "u",
+              "from": "v3",
               "kind": "control",
               "to": "c4"
             },
@@ -3629,7 +3539,7 @@
               "to": "v4"
             },
             {
-              "from": "u",
+              "from": "v4",
               "kind": "control",
               "to": "c5"
             },
@@ -3644,7 +3554,7 @@
               "to": "v5"
             },
             {
-              "from": "u",
+              "from": "v5",
               "kind": "control",
               "to": "c6"
             },
@@ -3659,8 +3569,18 @@
               "to": "v6"
             },
             {
-              "from": "u",
+              "from": "v6",
               "kind": "control",
+              "to": "c7"
+            },
+            {
+              "from": "v0",
+              "kind": "data",
+              "to": "c7"
+            },
+            {
+              "from": "v3",
+              "kind": "data",
               "to": "c7"
             },
             {
@@ -3674,7 +3594,7 @@
               "to": "v7"
             },
             {
-              "from": "u",
+              "from": "v7",
               "kind": "control",
               "to": "c8"
             },
@@ -3687,6 +3607,11 @@
               "from": "c8",
               "kind": "data",
               "to": "v8"
+            },
+            {
+              "from": "v8",
+              "kind": "control",
+              "to": "a"
             }
           ],
           "nodes": [
@@ -4274,7 +4199,7 @@
               "to": "v0"
             },
             {
-              "from": "u",
+              "from": "v0",
               "kind": "control",
               "to": "c1"
             },
@@ -4284,9 +4209,14 @@
               "to": "c1"
             },
             {
-              "from": "u",
+              "from": "v0",
               "kind": "control",
               "to": "c2"
+            },
+            {
+              "from": "v0",
+              "kind": "control",
+              "to": "a"
             }
           ],
           "nodes": [
@@ -4839,7 +4769,7 @@
               "to": "v0"
             },
             {
-              "from": "u",
+              "from": "v0",
               "kind": "control",
               "to": "c1"
             },
@@ -4854,7 +4784,7 @@
               "to": "v1"
             },
             {
-              "from": "u",
+              "from": "v1",
               "kind": "control",
               "to": "c2"
             },
@@ -4864,7 +4794,7 @@
               "to": "v2"
             },
             {
-              "from": "u",
+              "from": "v2",
               "kind": "control",
               "to": "c3"
             },
@@ -4884,7 +4814,7 @@
               "to": "v3"
             },
             {
-              "from": "u",
+              "from": "v3",
               "kind": "control",
               "to": "c4"
             },
@@ -4904,7 +4834,7 @@
               "to": "v4"
             },
             {
-              "from": "u",
+              "from": "v4",
               "kind": "control",
               "to": "c5"
             },
@@ -4919,7 +4849,7 @@
               "to": "v5"
             },
             {
-              "from": "u",
+              "from": "v5",
               "kind": "control",
               "to": "c6"
             },
@@ -4934,8 +4864,18 @@
               "to": "v6"
             },
             {
-              "from": "u",
+              "from": "v6",
               "kind": "control",
+              "to": "c7"
+            },
+            {
+              "from": "v0",
+              "kind": "data",
+              "to": "c7"
+            },
+            {
+              "from": "v3",
+              "kind": "data",
               "to": "c7"
             },
             {
@@ -4949,7 +4889,7 @@
               "to": "v7"
             },
             {
-              "from": "u",
+              "from": "v7",
               "kind": "control",
               "to": "c8"
             },
@@ -4962,6 +4902,11 @@
               "from": "c8",
               "kind": "data",
               "to": "v8"
+            },
+            {
+              "from": "v8",
+              "kind": "control",
+              "to": "a"
             }
           ],
           "nodes": [
@@ -5549,7 +5494,7 @@
               "to": "v0"
             },
             {
-              "from": "u",
+              "from": "v0",
               "kind": "control",
               "to": "c1"
             },
@@ -5559,9 +5504,14 @@
               "to": "c1"
             },
             {
-              "from": "u",
+              "from": "v0",
               "kind": "control",
               "to": "c2"
+            },
+            {
+              "from": "v0",
+              "kind": "control",
+              "to": "a"
             }
           ],
           "nodes": [
@@ -6020,13 +5970,8 @@
               "to": "v0"
             },
             {
-              "from": "u",
-              "kind": "control",
-              "to": "c1"
-            },
-            {
               "from": "v0",
-              "kind": "data",
+              "kind": "control",
               "to": "c1"
             },
             {
@@ -6038,6 +5983,11 @@
               "from": "c1",
               "kind": "data",
               "to": "v1"
+            },
+            {
+              "from": "v1",
+              "kind": "control",
+              "to": "a"
             }
           ],
           "nodes": [
@@ -6243,7 +6193,7 @@
               "to": "v0"
             },
             {
-              "from": "u",
+              "from": "v0",
               "kind": "control",
               "to": "c1"
             },
@@ -6254,8 +6204,8 @@
             },
             {
               "from": "v0",
-              "kind": "data",
-              "to": "c1"
+              "kind": "control",
+              "to": "a"
             }
           ],
           "nodes": [

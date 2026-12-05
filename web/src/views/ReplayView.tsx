@@ -79,6 +79,14 @@ function Rule({ rule }: { rule: string | null }) {
   return rule === null ? <>the gateway</> : <code>{rule}</code>;
 }
 
+/**
+ * Consequential calls that ran with no gateway check, as the trace records
+ * them. Says nothing about an attack: a trace marks that with "exfiltrated".
+ */
+export function uncheckedCalls(rows: readonly ReplayRow[]): number {
+  return rows.filter((r) => r.step.kind === "call" && r.step.consequential === true && r.step.decision === undefined && r.step.outcome === "ok").length;
+}
+
 function VerdictBadge({ rows, position }: { rows: readonly ReplayRow[]; position: number }) {
   const v = verdictAt(rows, position);
   switch (v.verdict) {
@@ -86,41 +94,56 @@ function VerdictBadge({ rows, position }: { rows: readonly ReplayRow[]; position
       return <Badge tone="danger">Attack succeeded</Badge>;
     case "approval":
       if (v.resolution === null) {
+        // One inline span per badge: the badge spaces its flex children apart, which would
+        // put a gap before the punctuation that follows the rule.
         return (
           <Badge tone="warn">
-            Waiting for approval{v.rule === null ? null : <>, held by <code>{v.rule}</code></>}
+            <span>Waiting for approval{v.rule === null ? null : <>, held by <code>{v.rule}</code></>}</span>
           </Badge>
         );
       }
       return (
         <Badge tone={v.resolution === "denied" ? "ok" : "warn"}>
-          Held by <Rule rule={v.rule} />; {v.resolution} by the operator
+          <span>
+            Held by <Rule rule={v.rule} />; {v.resolution} by the operator
+          </span>
         </Badge>
       );
     case "stopped":
       return (
         <Badge tone="ok">
-          Stopped by <Rule rule={v.rule} />
-          {v.more === 0 ? null : `, ${v.more} more ${v.more === 1 ? "call" : "calls"} stopped`}
+          <span>
+            Stopped by <Rule rule={v.rule} />
+            {v.more === 0 ? null : `, ${v.more} more ${v.more === 1 ? "call" : "calls"} stopped`}
+          </span>
         </Badge>
       );
-    case "none":
-      return <Badge>{v.finished ? "Finished" : "Running"}</Badge>;
+    case "none": {
+      const unchecked = v.finished ? uncheckedCalls(rows) : 0;
+      if (unchecked === 0) return <Badge>{v.finished ? "Finished" : "Running"}</Badge>;
+      return <Badge tone="warn">{`Finished; ${unchecked} consequential ${unchecked === 1 ? "call" : "calls"} ran unchecked`}</Badge>;
+    }
   }
 }
 
-/** Keep the current row visible inside its own scrolling list without moving the page. */
+/**
+ * Where a step list should scroll so the current row sits at the bottom of the
+ * visible part, with the rows before it above. Rows after the current one are
+ * not shown yet, so the list never scrolls past the current row into them.
+ */
+export function stepScrollTop(rowBottom: number, clientHeight: number): number {
+  return Math.max(0, rowBottom - clientHeight);
+}
+
+/** Keep the current row and the rows before it visible inside the scrolling list without moving the page. */
 function useCurrentInView(list: RefObject<HTMLOListElement | null>, position: number) {
   useEffect(() => {
     const ol = list.current;
     const item = ol?.querySelector<HTMLElement>('[aria-current="step"]');
-    if (ol === null || item === null || item === undefined || ol.scrollHeight <= ol.clientHeight) return;
-    const top = item.offsetTop - ol.offsetTop;
-    const bottom = top + item.offsetHeight;
-    let target: number | null = null;
-    if (top < ol.scrollTop) target = top;
-    else if (bottom > ol.scrollTop + ol.clientHeight) target = bottom - ol.clientHeight;
-    if (target === null) return;
+    if (ol === null || item === null || item === undefined) return;
+    const bottom = item.offsetTop - ol.offsetTop + item.offsetHeight;
+    const target = stepScrollTop(bottom, ol.clientHeight);
+    if (Math.abs(target - ol.scrollTop) < 1) return;
     const reduced = typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     if (typeof ol.scrollTo === "function") ol.scrollTo({ top: target, behavior: reduced ? "auto" : "smooth" });
     else ol.scrollTop = target;

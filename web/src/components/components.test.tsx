@@ -66,7 +66,7 @@ describe("components", () => {
     render(<LabelChip label={{ integrity: "trusted_tool", confidentiality: "secret", readers: [] }} />);
     expect(screen.getByRole("button", { name: "Trusted tool, secret" })).toBeDefined();
     expect(readersText({ integrity: "untrusted", confidentiality: "public", readers: null })).toBe("Readers: anyone");
-    expect(readersText({ integrity: "untrusted", confidentiality: "secret", readers: [] })).toBe("Readers: nobody");
+    expect(readersText({ integrity: "untrusted", confidentiality: "secret", readers: [] })).toBe("Readers: none named, so no recipient may receive it");
   });
 
   it("Panel collapses and expands", () => {
@@ -88,7 +88,7 @@ describe("components", () => {
     render(<StatTile label="Mutants" value="17/17" detail="caught" />);
     render(<StatTile label="Bare" value="1" />);
     expect(screen.getByText("17/17")).toBeDefined();
-    render(<EmptyState title="Nothing yet" body="Run the bench" action={<Button>Retry</Button>} />);
+    render(<EmptyState title="Nothing yet" body="Run the bench" action={<Button>Try again</Button>} />);
     render(<EmptyState title="Bare empty" />);
     expect(screen.getAllByRole("status")).toHaveLength(2);
     render(<ErrorState title="Failed" body="detail" />);

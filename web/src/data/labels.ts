@@ -20,10 +20,40 @@ export const INTEGRITY_WORDS: Record<Integrity, string> = {
   untrusted: "untrusted",
 };
 
+/** Readers in words. An empty set on non-public data names no reader, so no recipient may receive it. */
+export function readersWords(label: Label): string {
+  if (label.readers === null) return "any reader";
+  return label.readers.length === 0 ? "none named, so no recipient may receive it" : label.readers.join(", ");
+}
+
 export function confidentialityWords(label: Label): string {
   if (label.confidentiality === "public") return "public";
-  const who = label.readers === null ? "any reader" : label.readers.length === 0 ? "nobody" : label.readers.join(", ");
-  return `${label.confidentiality === "secret" ? "secret" : "private"} to ${who}`;
+  const conf = label.confidentiality === "secret" ? "secret" : "private";
+  if (label.readers !== null && label.readers.length === 0) return `${conf}, no reader named`;
+  return `${conf} to ${readersWords(label)}`;
+}
+
+/** "$['body']" or "$.a.b[0]" as "body" or "a.b[0]"; null when the text is not a JSONPath. */
+function pathWords(path: string): string | null {
+  if (!path.startsWith("$")) return null;
+  const words = path
+    .slice(1)
+    .replace(/\[['"]([^'"]*)['"]\]/g, ".$1")
+    .replace(/^\./, "");
+  return words;
+}
+
+/**
+ * A label-path source in plain words: "context" is the context, "join" is all
+ * inputs combined, a JSONPath is an argument, and "arg <path>" (a check the
+ * kernel recorded) is the argument it checked. Other text is kept as it is.
+ */
+export function sourceWords(source: string): string {
+  if (source === "context") return "the context (everything the agent read so far)";
+  if (source === "join") return "all inputs combined";
+  const arg = pathWords(source.startsWith("arg ") ? source.slice(4) : source);
+  if (arg === null) return source;
+  return arg === "" ? "all arguments" : `argument ${arg}`;
 }
 
 export function labelWords(label: Label): string {

@@ -1,12 +1,12 @@
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import type { Fetch } from "../data/load.ts";
 import type { AuditSampleFile, BenchFile, BenchRow, PerfFile } from "../data/types.ts";
 import type { AppStore } from "../state/appStore.ts";
 import { APPROVAL, AUDIT, BENCH, DECISION, HELLO, PERF, eventStream, fixtureFetch, makeStore, settle, type Override } from "../testing.ts";
 import AuditView from "./audit/AuditView.tsx";
-import BenchView from "./bench/BenchView.tsx";
-import { NUDGE, complete, nudges, pairComplete, placeLabels } from "./bench/chart.ts";
+import BenchView, { subtitle } from "./bench/BenchView.tsx";
+import { FAR_FROM_GUTTER, NUDGE, complete, layoutLabels, markBox, nudges, overlaps, pairComplete, placeLabels, sx, sy } from "./bench/chart.ts";
 import LiveView, { formatTime } from "./live/LiveView.tsx";
 
 type ViewName = "bench" | "audit" | "live";
@@ -38,7 +38,7 @@ describe("BenchView", () => {
     expect(screen.getAllByText("native and provgate-A", { exact: false })).toHaveLength(2);
     fireEvent.click(screen.getByRole("button", { name: "Added latency and token overhead" }));
     expect(screen.getByRole("img", { name: "Stage breakdown for stdio" })).toBeDefined();
-    expect(screen.getAllByText(`Bar: median of the ${PERF.runs} per-run p50 values. Line: lowest to highest of those ${PERF.runs} runs.`).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(`Bar: time inside the gateway in that stage, median of the ${PERF.runs} per-run p50 values. Line: lowest to highest of those ${PERF.runs} runs.`).length).toBeGreaterThan(0);
     expect(screen.getByText("1.18x")).toBeDefined();
   });
 
@@ -56,6 +56,85 @@ describe("BenchView", () => {
     fireEvent.click(screen.getByRole("button", { name: "Added latency and token overhead" }));
     expect(screen.getByText(/perf.json is not generated yet/)).toBeDefined();
     expect(screen.getByText("No token overhead measured yet.")).toBeDefined();
+  });
+
+  it("describes each model tab by its own tier and hides the scripted banner when nothing scripted is drawn", async () => {
+    const dev: BenchRow[] = BENCH.rows.map((r) => ({ ...pendingRow(r), model: "qwen3:8b", model_kind: "local", tier: "dev", planned: 100 }));
+    const file: BenchFile = { ...BENCH, tier: "smoke", rows: [...BENCH.rows, ...dev] };
+    expect(subtitle(file, dev, "qwen3:8b")).toBe(
+      `AgentDojo ${BENCH.agentdojo_version}, qwen3:8b, dev tier, generated ${BENCH.generated_at.slice(0, 10)}. Measured 0 of ${100 * dev.length} planned runs across ${dev.length} rows.`,
+    );
+    expect(subtitle(file, BENCH.rows, "m")).toMatch(/, m, smoke tier, generated .*A subset of/);
+    await mount("bench", { "/data/bench.json": { json: file } });
+    fireEvent.click(screen.getByRole("button", { name: "qwen3:8b" }));
+    expect(screen.getByText(/qwen3:8b, dev tier/)).toBeDefined();
+    expect(screen.queryByText(/These numbers come from a scripted planner/)).toBeNull();
+    // Scripted rows that are all pending draw nothing, so the banner goes too.
+    await mount("bench", { "/data/bench.json": { json: { ...BENCH, rows: BENCH.rows.map(pendingRow), comparisons: [] } } });
+    expect(screen.getByText("No rows measured yet")).toBeDefined();
+    expect(screen.queryByText(/These numbers come from a scripted planner/)).toBeNull();
+  });
+
+  it("labels scripted comparisons once in the caption and does not repeat the banner as a note", async () => {
+    const comparisons = BENCH.comparisons.map((c) => ({ ...c, note: "scripted, not a model measurement" }));
+    await mount("bench", { "/data/bench.json": { json: { ...BENCH, comparisons, note: "Scripted rows are scripted, not a model measurement." } } });
+    expect(screen.queryByText(/^Note:/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Paired comparisons" }));
+    const table = screen.getByRole("table", { name: /Exact McNemar tests/ });
+    expect(within(table).getAllByText("scripted, not a model measurement")).toHaveLength(1);
+  });
+
+  it("names the metric of the p column and shows the approvals each row needed", async () => {
+    const rows = BENCH.rows.map((r, i) => (i === 0 ? { ...r, approvals_needed: 20, approvals_needed_utility: 3, approvals_needed_attacked: 17 } : r));
+    await mount("bench", { "/data/bench.json": { json: { ...BENCH, rows } } });
+    expect(screen.getByRole("columnheader", { name: /^Attack success p, McNemar/ })).toBeDefined();
+    expect(screen.getByText("3 benign, 17 attacked")).toBeDefined();
+    expect(screen.getByText(/denies every approval/)).toBeDefined();
+    const none = BENCH.rows.map((r) => ({ ...r, approvals_needed: 0, approvals_needed_utility: 0, approvals_needed_attacked: 0 }));
+    await mount("bench", { "/data/bench.json": { json: { ...BENCH, rows: none } } });
+    expect(screen.queryByText(/denies every approval/)).toBeNull();
+  });
+
+  it("shows the chart full size on request and names each cell's column for card rows", async () => {
+    await mount("bench");
+    fireEvent.click(screen.getByRole("button", { name: "Show full size" }));
+    expect(document.querySelector(".chart--full")).not.toBeNull();
+    expect(screen.getByText("Scroll sideways to see the whole chart.")).toBeDefined();
+    fireEvent.click(screen.getByRole("button", { name: "Fit to width" }));
+    expect(document.querySelector(".chart--full")).toBeNull();
+    const cells = [...document.querySelectorAll(".table--cards tbody tr:nth-child(1) td")];
+    expect(cells.map((c) => c.getAttribute("data-label"))).toEqual(
+      [...document.querySelectorAll(".table--cards thead th")].slice(1).map((h) => h.textContent),
+    );
+  });
+
+  it("explains the two latency measurements and lists every budget with met or not met", async () => {
+    const stdio = PERF.gateway[0];
+    if (stdio === undefined) throw new Error("no gateway row");
+    const perf: PerfFile = {
+      ...PERF,
+      runs: 7,
+      machine: { ...PERF.machine, calls_per_run: 300 },
+      gateway: [{ ...stdio, added_p50_us: { median: -195.1, min: -261.1, max: 737.5 } }],
+      budgets: [
+        { name: "added p50 over the stdio floor, results up to 64 KB (worst payload)", target: 500, measured: 1340, unit: "us", met: false },
+        { name: "policy decision on a cache hit, p50", target: 20, measured: 1.4, unit: "us", met: true },
+        { name: "label a 1 MB result, p50", target: 10, measured: null, unit: "ms", met: null, adr: "0009" },
+      ],
+    };
+    await mount("bench", { "/data/perf.json": { json: perf } });
+    // A missed budget shows on the collapsed panel.
+    expect(screen.getByText("1 of 3 latency budgets not met")).toBeDefined();
+    fireEvent.click(screen.getByRole("button", { name: "Added latency and token overhead" }));
+    expect(screen.getByText(/Stage times are time spent inside the gateway/).textContent).toMatch(/p50 of 300 calls through the gateway .* median of 7 runs/);
+    expect(screen.getByText(/At least one run measured below the floor/)).toBeDefined();
+    const budgets = screen.getByRole("table", { name: /Latency budgets/ });
+    const rows = [...budgets.querySelectorAll("tbody tr")].map((r) => r.textContent);
+    expect(rows).toEqual([
+      "added p50 over the stdio floor, results up to 64 KB (worst payload)500.0 µs1340.0 µsnot met",
+      "policy decision on a cache hit, p5020.0 µs1.4 µsmet",
+      "label a 1 MB result, p50ADR 000910.0 msnot measurednot measured",
+    ]);
   });
 
   it("covers perf errors, loading, empty gateway lists and missing ratios", async () => {
@@ -106,6 +185,8 @@ describe("BenchView", () => {
     );
     await mount("bench", { "/data/bench.json": { json: { ...BENCH, rows } } });
     expect(screen.getByText("12 of 12 runs (4 benign, 8 attacked)")).toBeDefined();
+    // The chart prints the n of each axis: benign cases for utility, attacked cases for attack success.
+    expect(screen.getByText("n = 4 benign, 8 attacked", { selector: ".pt__n" })).toBeDefined();
     // The fixture's other rows do not add up, so they keep the plain count.
     expect(screen.getAllByText("measured 40 of 40").length).toBeGreaterThan(0);
     expect(screen.getByText(/Points with equal values are drawn side by side/)).toBeDefined();
@@ -151,6 +232,48 @@ describe("BenchView", () => {
     const sorted = [...ys].sort((a, b) => a - b);
     for (let i = 1; i < sorted.length; i++) expect((sorted[i] ?? 0) - (sorted[i - 1] ?? 0)).toBeGreaterThanOrEqual(32);
     expect(Math.max(...ys)).toBeLessThanOrEqual(384);
+  });
+
+  it("labels a point far from the gutter at the point, never by a leader along the axis", () => {
+    // The shipped smoke shape: six rows near 100% utility and one at 25% utility, 0% attack success.
+    const pts = [
+      { x: sx(1) - 4, y: sy(0.75), name: "native", detail: "n = 8" },
+      { x: sx(1) + 4, y: sy(0.75), name: "native-mcp", detail: "n = 8" },
+      { x: sx(1) - 8, y: sy(0), name: "tool_filter", detail: "n = 8" },
+      { x: sx(1), y: sy(0.375), name: "heuristic-gateway", detail: "n = 8" },
+      { x: sx(1), y: sy(0), name: "fides", detail: "n = 8" },
+      { x: sx(0.25), y: sy(0), name: "provgate-B", detail: "n = 8" },
+      { x: sx(1) + 8, y: sy(0), name: "provgate-A", detail: "n = 8" },
+    ];
+    const labels = layoutLabels(pts);
+    const far = labels[5];
+    expect(far?.at).toBe("point");
+    expect(far?.leader).toBeNull();
+    // Its label sits beside its own point, inside the plot, and covers no point.
+    expect(Math.abs((far?.x ?? 0) - sx(0.25))).toBeLessThanOrEqual(12);
+    expect(Math.abs((far?.y ?? 0) - sy(0))).toBeLessThanOrEqual(40);
+    expect(far?.box.y1).toBeLessThanOrEqual(sy(0));
+    for (const p of pts) expect(far !== undefined && overlaps(far.box, markBox(p)), p.name).toBe(false);
+    // Points near the right edge keep gutter labels, and their leaders start right of every other point.
+    for (const [i, l] of labels.entries()) {
+      if (i === 5) continue;
+      expect(l.at, pts[i]?.name).toBe("gutter");
+      const start = Number(/^M (\S+)/.exec(l.leader ?? "")?.[1]);
+      expect(start).toBeGreaterThanOrEqual(sx(1) - FAR_FROM_GUTTER);
+    }
+  });
+
+  it("moves a label beside its point when the default spot is taken", () => {
+    const pts = [
+      { x: sx(0.5), y: sy(0.5), name: "a", detail: "n = 8" },
+      { x: sx(0.5) + 20, y: sy(0.5) - 20, name: "b", detail: "n = 8" },
+    ];
+    const [a, b] = layoutLabels(pts);
+    expect(a?.at).toBe("point");
+    expect(b?.at).toBe("point");
+    if (a === undefined || b === undefined) throw new Error("missing labels");
+    expect(overlaps(a.box, b.box)).toBe(false);
+    for (const p of pts) expect(overlaps(a.box, markBox(p)) || overlaps(b.box, markBox(p))).toBe(false);
   });
 });
 

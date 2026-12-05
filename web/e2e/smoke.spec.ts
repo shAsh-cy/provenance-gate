@@ -177,6 +177,35 @@ test("Replay fits 1366 by 768 without scrolling and keeps the current step in vi
   }
 });
 
+test("stepping back in Replay keeps the earlier steps visible above the current one", async ({ page }) => {
+  await page.setViewportSize({ width: 1366, height: 768 });
+  await serveData(page, "shipped");
+  const { scenarios } = shipped("scenarios") as { scenarios: { id: string; right: { steps: unknown[] } }[] };
+  const longest = [...scenarios].sort((a, b) => b.right.steps.length - a.right.steps.length)[0];
+  if (longest === undefined) throw new Error("web/public/data/scenarios.json lists no scenarios");
+  await page.goto(`/#replay/${longest.id}`);
+  const slider = page.getByRole("slider", { name: "Replay position" });
+  await slider.focus();
+  await page.keyboard.press("End");
+  await slider.fill("2");
+  await expect(page.getByText(/^Step 3 of/)).toBeVisible();
+  for (const name of ["Without a gateway", "With Provenance Gate"]) {
+    const list = page.getByRole("region", { name, exact: true }).getByRole("list");
+    // The current row is fully in view with the row before it above it, and
+    // the list is either at its top or scrolled no further than the current row.
+    const visible = async () => {
+      const box = await list.boundingBox();
+      const before = await list.locator(".step").nth(1).boundingBox();
+      const current = await list.locator('[aria-current="step"]').boundingBox();
+      const top = await list.evaluate((el) => el.scrollTop);
+      if (box === null || before === null || current === null) return false;
+      const end = box.y + box.height;
+      return before.y >= box.y - 1 && current.y + current.height <= end + 1 && (top === 0 || current.y + current.height >= end - 12);
+    };
+    await expect.poll(visible, { message: `${name}: rows 2 and 3 in view, nothing below them` }).toBe(true);
+  }
+});
+
 test("no view scrolls sideways at 390 by 844, with shipped data and with the test fixtures", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   const { scenarios } = shipped("scenarios") as { scenarios: { id: string }[] };
@@ -192,6 +221,9 @@ test("no view scrolls sideways at 390 by 844, with shipped data and with the tes
       await page.goto(`/#replay/${id}`);
       await expect(page.getByRole("slider", { name: "Replay position" })).toBeVisible();
       await fits(`${data} replay ${id}`);
+      // Step text wraps on phones: no tool name or injected marker is cut.
+      const cut = await page.locator(".step__text").evaluateAll((els) => els.filter((el) => el.scrollWidth > el.clientWidth + 1).map((el) => el.textContent));
+      expect(cut, `${data} replay ${id} cut step text`).toEqual([]);
       await page.goto(`/#flow/${id}`);
       await expect(page.getByRole("heading", { level: 1, name: "Flow inspector" })).toBeVisible();
       await fits(`${data} flow ${id}`);

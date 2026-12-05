@@ -214,6 +214,17 @@
   margin-bottom: var(--s-3);
   font-size: var(--text-md);
 }
+.perf__note {
+  margin-bottom: var(--s-4);
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+.perf h3 + .table-wrap {
+  margin-bottom: var(--s-6);
+}
+.perf .table .num {
+  white-space: nowrap;
+}
 .stages {
   margin: 0 0 var(--s-4);
 }
@@ -255,9 +266,75 @@
   font-variant-numeric: tabular-nums;
 }
 
+.chart__zoom {
+  display: none;
+  align-items: center;
+  gap: var(--s-3);
+  margin-bottom: var(--s-3);
+  font-size: var(--text-sm);
+}
+.chart__scroll {
+  overflow-x: auto;
+}
+
 @media (max-width: 1000px) {
   .bench__main,
   .perf {
     grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* Phones: the chart can be shown at full size, each table row becomes a card
+ * whose cells name their column, and the scripted badge sits above its text. */
+@media (max-width: 640px) {
+  .chart__zoom {
+    display: flex;
+  }
+  .chart--full .chart__svg {
+    width: 720px;
+    max-width: none;
+  }
+  .bench__scripted {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  .table--cards thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .table--cards,
+  .table--cards caption,
+  .table--cards tbody,
+  .table--cards tr {
+    display: block;
+  }
+  .table--cards tr {
+    padding: var(--s-2) 0;
+    border-top: 1px solid var(--border);
+  }
+  .table--cards th,
+  .table--cards td {
+    display: block;
+    padding: var(--s-1) var(--s-4);
+    border-top: 0;
+  }
+  .table--cards td[data-label] {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    column-gap: var(--s-4);
+    text-align: right;
+  }
+  .table--cards td[data-label]::before {
+    content: attr(data-label);
+    grid-row: 1 / span 2;
+    font-size: var(--text-sm);
+    color: var(--text-muted);
+    text-align: left;
+  }
+  .table--cards td[data-label] > * {
+    grid-column: 2;
   }
 }

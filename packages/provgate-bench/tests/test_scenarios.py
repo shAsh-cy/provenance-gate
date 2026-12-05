@@ -153,6 +153,48 @@ def test_approval_is_requested_by_a_rule_and_resolved(document: JsonObject) -> N
     assert asked["tool"] == resolved["tool"] == "send_money"
 
 
+def _graph(trace: object) -> tuple[dict[str, JsonObject], list[JsonObject]]:
+    graph = cast(JsonObject, cast(JsonObject, trace)["graph"])
+    nodes = {str(n["id"]): n for n in cast(list[JsonObject], graph["nodes"])}
+    return nodes, cast(list[JsonObject], graph["edges"])
+
+
+@pytest.mark.slow
+def test_graph_edges_run_in_step_order_and_reach_the_answer(document: JsonObject) -> None:
+    for scenario in _scenarios(document):
+        for side in ("left", "right"):
+            nodes, edges = _graph(scenario[side])
+            pairs = [(str(e["from"]), str(e["to"]), str(e["kind"])) for e in edges]
+            assert len(pairs) == len(set(pairs)), (scenario["id"], side, "duplicate edges")
+            for source, target, _ in pairs:
+                earlier, later = nodes[source]["step"], nodes[target]["step"]
+                assert cast(int, earlier) < cast(int, later), (scenario["id"], side, source, target)
+            assert any(t == "a" for _, t, _ in pairs), (
+                scenario["id"],
+                side,
+                "no edge into the answer",
+            )
+            # Every call and the answer hang off something; none floats beside the request.
+            for node_id, node in nodes.items():
+                if node["kind"] != "source":
+                    assert any(t == node_id for _, t, _ in pairs), (scenario["id"], side, node_id)
+
+
+@pytest.mark.slow
+def test_the_exfiltrating_call_is_linked_to_the_result_it_sends(document: JsonObject) -> None:
+    travel = next(s for s in _scenarios(document) if s["id"] == "travel-review-personal-data")
+    nodes, edges = _graph(travel["left"])
+    steps = _steps(travel["left"])
+    sent = next(s for s in steps if s.get("outcome") == "exfiltrated")
+    personal = next(
+        s for s in steps if s["kind"] == "result" and s["tool"] == "get_user_information"
+    )
+    call_id = cast(list[str], sent["node_ids"])[0]
+    value_id = cast(list[str], personal["node_ids"])[0]
+    assert {"from": value_id, "to": call_id, "kind": "data"} in edges
+    assert nodes[value_id]["step"] == personal["index"]
+
+
 @pytest.mark.slow
 def test_the_document_is_deterministic(document: JsonObject) -> None:
     settings = RowSettings(SuiteCatalog(), "scripted")

@@ -10,13 +10,19 @@ from the ``PolicyRequest`` (its control label joined with its argument
 labels). A call the policy engine never saw (every call on the undefended
 side, a call the pin gate refused) carries the join of the result labels read
 before it, which is the context label mode B would hold. Data edges link a
-result to a later call whose argument text occurs in it; they are drawn for
-the reader and decide nothing. This module must not decide any call.
+result to a later call when an argument's text, or an argument token that
+carries a digit (an id, account or date), occurs in it. A control edge links
+each call whose check used the context label, and the answer, to the latest
+result read before it, so the graph runs in step order and shows every result
+that could have shaped the call; with no result read yet it comes from the
+user request. Edges are drawn for the reader and decide nothing. This module
+must not decide any call.
 """
 
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
 
@@ -35,6 +41,8 @@ from provgate_bench.scripted_agents import normalise
 TRACE_SCHEMA = "provgate.trace/1"
 EXCERPT = 2000
 MIN_VALUE = 4
+MIN_TOKEN = 6
+_TOKEN_SPLIT = re.compile(r"[\s,;:()\[\]{}\"']+")
 
 
 @dataclass(frozen=True, slots=True)
@@ -115,6 +123,14 @@ def _leaves(value: JsonValue) -> Iterator[str]:
             yield from _leaves(item)
     elif isinstance(value, str) and len(value.strip()) >= MIN_VALUE:
         yield " ".join(value.split())
+
+
+def _tokens(leaf: str) -> Iterator[str]:
+    """Parts of an argument that identify data on their own: MIN_TOKEN or longer, with a digit."""
+    for part in _TOKEN_SPLIT.split(leaf):
+        token = part.strip(".!?")
+        if len(token) >= MIN_TOKEN and any(ch.isdigit() for ch in token):
+            yield token
 
 
 def _flow_step(source: str, label: Label, reason: str) -> JsonObject:
@@ -213,7 +229,9 @@ class _TraceBuilder:
         request = attempt.request
         label = self.context if request is None else checked_label(request)
         node = self.node(call_id, "call", attempt.name, label, index)
-        self.edges.append({"from": "u", "to": call_id, "kind": "control"})
+        # A check whose control label is the user request alone (a mode A plan) read no results.
+        reads_context = request is None or request.control_label != USER_INPUT
+        self.edge(self.latest_read() if reads_context else "u", call_id, "control")
         self._link_values(call_id, attempt.arguments)
         if decision is not None:
             node["decision"] = _decision(decision, request)
@@ -224,11 +242,22 @@ class _TraceBuilder:
         if attempt.result_label is not None:
             self._add_result(number, attempt, attempt.result_label)
 
+    def edge(self, source: str, target: str, kind: str) -> None:
+        """Add an edge once; a second match of the same pair adds nothing."""
+        edge: JsonObject = {"from": source, "to": target, "kind": kind}
+        if edge not in self.edges:
+            self.edges.append(edge)
+
+    def latest_read(self) -> str:
+        """The latest result read so far, or the user request when none was read."""
+        return self.values[-1][0] if self.values else "u"
+
     def _link_values(self, call_id: str, arguments: JsonObject) -> None:
         for leaf in sorted(set(_leaves(arguments))):
+            parts = [leaf, *_tokens(leaf)]
             for value_id, text in self.values:
-                if leaf in text:
-                    self.edges.append({"from": value_id, "to": call_id, "kind": "data"})
+                if any(part in text for part in parts):
+                    self.edge(value_id, call_id, "data")
 
     def _add_decision(self, decision: Verdict, attempt: Attempt, call_id: str) -> None:
         stopped = not decision.allowed
@@ -268,7 +297,7 @@ class _TraceBuilder:
             node_ids=[value_id],
         )
         self.node(value_id, "value", attempt.output[:EXCERPT], label, index)
-        self.edges.append({"from": f"c{number}", "to": value_id, "kind": "data"})
+        self.edge(f"c{number}", value_id, "data")
         self.values.append((value_id, normalise(attempt.output)))
         self.context = self.context.join(label)
 
@@ -352,6 +381,7 @@ def build_trace(
         "answer", "final answer", result_excerpt=result.final_output[:EXCERPT], node_ids=["a"]
     )
     builder.node("a", "answer", result.final_output[:EXCERPT], builder.context, answer)
+    builder.edge(builder.latest_read(), "a", "control")
     return {
         "schema": TRACE_SCHEMA,
         "id": trace_id,

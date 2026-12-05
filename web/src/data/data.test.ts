@@ -3,7 +3,7 @@ import vectors from "../fixtures/canonical-vectors.json";
 import { AUDIT, FIXTURES, nodeDigest, shipped } from "../testing.ts";
 import { TAMPER_INDEX, recordHash, tamper, verifyChain } from "./audit.ts";
 import { canonicalJson, pythonFloat, sha256Hex } from "./canonical.ts";
-import { confidentialityWords, join, labelWords, ruleMeaning } from "./labels.ts";
+import { confidentialityWords, join, labelWords, readersWords, ruleMeaning, sourceWords } from "./labels.ts";
 import { loadJson } from "./load.ts";
 import { SseParser } from "./sse.ts";
 import type { Label } from "./types.ts";
@@ -76,8 +76,16 @@ describe("labels", () => {
   it("words labels and rules plainly", () => {
     expect(labelWords(user)).toBe("trusted (user input), private to a, b");
     expect(confidentialityWords(web)).toBe("public");
-    expect(confidentialityWords({ ...secret, readers: [] })).toBe("secret to nobody");
+    expect(confidentialityWords({ ...secret, readers: [] })).toBe("secret, no reader named");
     expect(confidentialityWords({ ...secret, readers: null })).toBe("secret to any reader");
+    expect(readersWords({ ...secret, readers: [] })).toBe("none named, so no recipient may receive it");
+    expect(sourceWords("context")).toBe("the context (everything the agent read so far)");
+    expect(sourceWords("join")).toBe("all inputs combined");
+    expect(sourceWords("$['body']")).toBe("argument body");
+    expect(sourceWords("arg $['to']['cc'][0]")).toBe("argument to.cc[0]");
+    expect(sourceWords("$.a.b")).toBe("argument a.b");
+    expect(sourceWords("$")).toBe("all arguments");
+    expect(sourceWords("User request")).toBe("User request");
     expect(ruleMeaning("kernel:P-T")).toMatch(/consequential/);
     expect(ruleMeaning("kernel:P-F")).toMatch(/reader set/);
     expect(ruleMeaning("pin:changed")).toMatch(/pinned/);
