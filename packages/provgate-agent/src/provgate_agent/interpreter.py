@@ -6,13 +6,16 @@ joins ``pc`` with the condition's label; a ``for_each`` joins it with the list's
 label; every value produced and every call made under it is joined with it),
 check each consequential call against P-T and P-F before sending it, route
 violations and gateway denials to the injected :class:`Approver`, enforce a
-hard cap on executed steps, and record a provenance graph. Integrity rises
-only through an approval (``Label.endorsed``), which creates new values that
-carry the approval id.
+hard cap on executed steps, and record a provenance graph. A call is always
+sent with its own labels and ``pc``, plus the approval id when approved.
+Integrity rises only through an approval that the gateway reports it consumed
+for that call (``Label.endorsed``), which creates new values that carry the
+approval id.
 
 It must not: show anything to the planner (errors carry a fixed code and a
 node path only), combine labels other than with ``Label.join``, or retry a
-denied call without an approval.
+denied call without an approval, or report where inside a branch or loop
+whose ``pc`` is above BOTTOM a fault happened (see :func:`_concealed`).
 
 Known limitations (not prevented here): text-to-text attacks, where untrusted
 content misleads the final answer or chooses among values the policy already
@@ -23,8 +26,8 @@ need it).
 
 from __future__ import annotations
 
-from collections.abc import Mapping
-from dataclasses import dataclass, field
+from collections.abc import Awaitable, Mapping
+from dataclasses import dataclass, field, replace
 from typing import Literal
 
 from provgate.canonical import JsonObject, JsonValue
@@ -48,10 +51,10 @@ from provgate_agent.dsl.ast import (
     Ref,
     Where,
 )
-from provgate_agent.errors import ExecutionError, pointer
+from provgate_agent.errors import ConcealedFaultError, ExecutionError, pointer
 from provgate_agent.outcomes import Completed, Denied, classify
 from provgate_agent.parser import ExtractParser, NotEnoughInformation
-from provgate_agent.policy import Violation, recipients_of, violations
+from provgate_agent.policy import CallLabels, Violation, recipients_of, violations
 from provgate_agent.ports import LabeledResult, ToolTransport, Usage
 from provgate_agent.provenance import (
     USER_NODE,
@@ -292,18 +295,29 @@ class Interpreter:
     async def _if(self, state: RunState, node: IfNode, scope: Scope, ctx: Ctx) -> None:
         where = (*node.where, "cond")
         cond, edge = self._eval(scope, node.cond, ctx, where)
-        holds = _condition(cond.data, node.equals, where)
         inner = Ctx(ctx.pc.join(cond.label), (*ctx.controls, Edge(edge.source, cond.label)))
-        await self._block(state, node.then if holds else node.orelse, scope, inner)
+        try:
+            holds = _condition(cond.data, node.equals, where)
+        except ExecutionError as fault:
+            raise _fault(fault, ctx, inner) from None
+        branch = node.then if holds else node.orelse
+        await _concealed(node.where, ctx, inner, self._block(state, branch, scope, inner))
 
     async def _for_each(self, state: RunState, node: ForEachNode, scope: Scope, ctx: Ctx) -> None:
         where = (*node.where, "over")
         listed, edge = self._eval(scope, node.over, ctx, where)
-        if not isinstance(listed.data, list):
-            raise ExecutionError(ErrorCode.PLAN_TYPE_MISMATCH, pointer(*where))
-        if len(listed.data) > node.max_iterations:
-            raise ExecutionError(ErrorCode.PLAN_LOOP_BOUND, pointer(*where))
         inner = Ctx(ctx.pc.join(listed.label), (*ctx.controls, Edge(edge.source, listed.label)))
+        if not isinstance(listed.data, list):
+            raise _fault(ExecutionError(ErrorCode.PLAN_TYPE_MISMATCH, pointer(*where)), ctx, inner)
+        if len(listed.data) > node.max_iterations:
+            raise _fault(ExecutionError(ErrorCode.PLAN_LOOP_BOUND, pointer(*where)), ctx, inner)
+        await _concealed(node.where, ctx, inner, self._loop(state, node, scope, listed, inner))
+
+    async def _loop(
+        self, state: RunState, node: ForEachNode, scope: Scope, listed: Value, inner: Ctx
+    ) -> None:
+        assert isinstance(listed.data, list)
+        where = (*node.where, "over")
         source = self._slot(scope, node.over, where)
         for index in range(len(listed.data)):
             self._tick(state, node.where)
@@ -337,28 +351,38 @@ class Interpreter:
             {name: edge for name, (_, edge) in pairs.items()},
         )
         found = violations(
-            entry.spec, prepared.labels, ctx.pc, recipients_of(entry.spec, arguments)
+            entry.spec,
+            entry.sink,
+            CallLabels(prepared.labels, ctx.pc),
+            recipients_of(entry.sink, arguments),
         )
         if found:
-            prepared = await self._approve(state, prepared, ctx, _denial(found[0]), None)
+            approval_id = await self._approve(state, prepared, ctx, _denial(found[0]), None)
+            prepared = replace(prepared, approval_id=approval_id)
         prepared, result = await self._send(state, prepared, ctx)
         self._bind(state, prepared, result, scope, ctx)
 
     async def _send(
         self, state: RunState, prepared: _Prepared, ctx: Ctx
     ) -> tuple[_Prepared, LabeledResult]:
-        """Send the call, asking for approval once if the gateway opens a request."""
+        """Send the call, asking for approval once if the gateway opens a request.
+
+        The call always carries its own labels and ``pc``; an approval travels
+        only as its id. The labels are endorsed after the call completes, and
+        only when the gateway reports that it consumed that approval for it.
+        """
         outcome = classify(await self._transmit(prepared))
-        if (
-            isinstance(outcome, Denied)
-            and prepared.approval_id is None
-            and outcome.approval_request
-        ):
+        if isinstance(outcome, Denied) and outcome.approval_request:
             gateway = Decision(False, GATEWAY_RULE, outcome.code)
-            prepared = await self._approve(state, prepared, ctx, gateway, outcome.approval_request)
+            unused = replace(prepared, approval_id=None)
+            granted = await self._approve(state, unused, ctx, gateway, outcome.approval_request)
+            prepared = replace(prepared, approval_id=granted)
             outcome = classify(await self._transmit(prepared))
         if isinstance(outcome, Completed):
-            return prepared, outcome.result
+            used = outcome.approval_used
+            if used is not None and used == prepared.approval_id:
+                return self._endorse(state, prepared, ctx, used), outcome.result
+            return replace(prepared, approval_id=None), outcome.result
         where = pointer(*prepared.node.where)
         if isinstance(outcome, Denied):
             decision = Decision(False, GATEWAY_RULE, outcome.code)
@@ -383,8 +407,8 @@ class Interpreter:
         ctx: Ctx,
         cause: Decision,
         gateway_request: str | None,
-    ) -> _Prepared:
-        """Ask the approver. Returns the call with endorsed labels, or raises CallBlockedError."""
+    ) -> str:
+        """Ask the approver. Returns the approval id, or raises CallBlockedError."""
         state.approvals_needed += 1
         request = ApprovalRequest(
             tool=prepared.entry.name,
@@ -404,12 +428,12 @@ class Interpreter:
         if approval_id is None:
             self._record_call(state, prepared, ctx, "blocked", cause)
             raise CallBlockedError(request.code, request.node_path)
-        return self._endorse(state, prepared, ctx, approval_id)
+        return approval_id
 
     def _endorse(
         self, state: RunState, prepared: _Prepared, ctx: Ctx, approval_id: str
     ) -> _Prepared:
-        """New argument values labelled by the approval; the only place integrity rises."""
+        """New argument values labelled by a used approval; the only place integrity rises."""
         decision = Decision(True, f"approval:{approval_id}")
         recorder = state.recorder
         edges: dict[str, Edge] = {}
@@ -554,6 +578,36 @@ class Interpreter:
             old.outcome,
             (*old.node_ids, *node_ids),
         )
+
+
+async def _concealed(where: Where, outer: Ctx, inner: Ctx, body: Awaitable[None]) -> None:
+    """Run the body of a control node, concealing where a fault under its ``pc`` happened.
+
+    Whether and where a node inside a branch or loop faults depends on the data
+    that raised ``pc``. At the outermost node that raises ``pc`` above BOTTOM, a
+    fault inside is reported at that node with its code only, as a
+    :class:`ConcealedFaultError`, which ends the run without a re-plan.
+    """
+    if not _raises(outer, inner):
+        await body
+        return
+    try:
+        await body
+    except ExecutionError as fault:
+        raise ConcealedFaultError(fault.code, pointer(*where)) from None
+
+
+def _raises(outer: Ctx, inner: Ctx) -> bool:
+    """Whether this control node is the outermost one that raises ``pc`` above BOTTOM."""
+    return outer.pc == BOTTOM and inner.pc != BOTTOM
+
+
+def _fault(fault: ExecutionError, outer: Ctx, inner: Ctx) -> ExecutionError:
+    """A fault of the control node itself (its condition or list), which depends on the
+    data that raises ``pc``: concealed from the planner, at the node's own path."""
+    if _raises(outer, inner):
+        return ConcealedFaultError(fault.code, fault.node_path)
+    return fault
 
 
 def _denial(violation: Violation) -> Decision:

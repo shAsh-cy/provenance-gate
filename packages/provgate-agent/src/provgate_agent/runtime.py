@@ -6,8 +6,9 @@ runtime.run(user_request)``. The planner writes a plan before any tool result
 exists; the plan is validated and statically checked before any tool call; on
 a plan fault the planner may write a new plan up to ``max_replans`` times,
 seeing only the fault's fixed code and node path. A call that is denied and
-not approved stops the run. This module must not pass anything from a tool
-result or the parser to the planner.
+not approved stops the run, and so does a fault inside a branch or loop whose
+``pc`` is above BOTTOM (reported at that branch or loop, not re-planned). This
+module must not pass anything from a tool result or the parser to the planner.
 
 Known limitations: text-to-text attacks (untrusted content that misleads the
 final answer, or chooses among values the policy already permits) are not
@@ -62,7 +63,7 @@ from provgate_agent.catalog import ToolCatalog
 from provgate_agent.dsl.ast import Plan
 from provgate_agent.dsl.checker import CheckLimits, PlanChecker
 from provgate_agent.dsl.schema import PlanLoader
-from provgate_agent.errors import PlanFault
+from provgate_agent.errors import ConcealedFaultError, PlanFault
 from provgate_agent.interpreter import (
     CallBlockedError,
     CallRecord,
@@ -160,6 +161,8 @@ class Runtime:
                 draft_text = await self._attempt(session, user_request, history)
             except CallBlockedError as blocked:
                 return _result(session, "blocked", (blocked.code, blocked.node_path))
+            except ConcealedFaultError as concealed:
+                return _result(session, "failed", (concealed.code, concealed.node_path))
             if draft_text is None:
                 return _result(session, _done_status(session), None)
             assert session.fault is not None
@@ -188,6 +191,8 @@ class Runtime:
             recorder.add_step(
                 Step(recorder.next_step(), "error", fault.feedback(), outcome="error")
             )
+            if isinstance(fault, ConcealedFaultError):
+                raise
             return draft.text
         return None
 

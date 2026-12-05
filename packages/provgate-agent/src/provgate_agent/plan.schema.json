@@ -45,7 +45,8 @@
             "type": [
               "string",
               "integer"
-            ]
+            ],
+            "minimum": 0
           },
           "maxItems": 8
         }

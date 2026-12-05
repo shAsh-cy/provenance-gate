@@ -17,6 +17,7 @@ from provgate.config import ToolSpec
 from provgate.jsonpath import Path
 from provgate.labelmap import LabelMap
 from provgate.labels import Integrity, Label
+from provgate.policy.kernel import CompiledSink, compile_sink
 
 from provgate_agent.schema_check import SchemaValidator
 
@@ -31,6 +32,8 @@ class ToolEntry:
     validator: SchemaValidator
     spec_labels: LabelMap
     """Labels the gateway applies by spec: a lower bound on any result's labels."""
+    sink: CompiledSink
+    """The spec compiled by the gateway kernel, for the runtime's P-T and P-F pre-check."""
 
     @property
     def name(self) -> str:
@@ -75,4 +78,5 @@ def _entry(signature: ToolDef, spec: ToolSpec) -> ToolEntry:
         spec=spec,
         validator=SchemaValidator.checked(signature.input_schema),
         spec_labels=LabelMap.from_strings(paths, spec.result.to_label()),
+        sink=compile_sink(spec),
     )

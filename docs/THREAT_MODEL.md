@@ -63,3 +63,4 @@ Not in the TCB: upstream servers, their descriptions and annotations, any LLM (p
 - Labelling of each tool is written by the operator (for the benchmark, by the author). A wrong sink spec is a wrong policy.
 - Plans fixed before reading data over-defend on tasks that need dynamic planning.
 - A sandboxed server can reach any Unix socket inside a path the operator lists and can fill its read-write paths with files up to `rlimits.file_size_mb` each.
+- Mode A termination channel: a fault (a tool error, a parser that finds no value, a loop bound) inside an `if` or `for_each` whose `pc` is above the bottom label ends the run, while the branch not taken lets the plan run on. Whether the calls after that node are made therefore reveals at most one bit about the data behind `pc` per run. The planner learns nothing more: the fault is reported at the outermost such node with its code only and is not re-planned (ADR 0047).

@@ -28,7 +28,7 @@ from provgate.gateway.labeljson import label_json
 from provgate.gateway.policy_stage import APPROVED_RULE
 from provgate.gateway.tokens import TokenStore
 from provgate.labelers.fetch import FetchLabeler
-from provgate.labels import Integrity
+from provgate.labels import Integrity, Label
 from provgate.ports import (
     ApprovalRequest,
     ArgLabel,
@@ -88,7 +88,7 @@ class StaticIdentities:
         return UpstreamIdentity(kind="memory", argv=(server_id,))
 
 
-def hash_call(call: ToolCall, arg_labels: tuple[ArgLabel, ...], /) -> str:
+def hash_call(call: ToolCall, arg_labels: tuple[ArgLabel, ...], control: Label, /) -> str:
     labels: list[JsonValue] = [{"path": a.path, "label": label_json(a.label)} for a in arg_labels]
     return canonical_hash(
         {
@@ -96,6 +96,8 @@ def hash_call(call: ToolCall, arg_labels: tuple[ArgLabel, ...], /) -> str:
             "tool": call.tool,
             "arguments": call.arguments,
             "labels": labels,
+            "control": label_json(control),
+            "meta": call.meta,
             "context": call.context_id,
         }
     )
@@ -150,6 +152,7 @@ class FakeBroker:
             created_at=now,
             expires_at=now + self.ttl,
             status="denied" if self.auto_deny else "pending",
+            auto_denied=self.auto_deny,
         )
         self.items[item.approval_id] = item
         return item

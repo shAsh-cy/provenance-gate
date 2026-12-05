@@ -27,7 +27,13 @@ POLICY_ID = f"{NS}/policy"
 ERROR_CODE = f"{NS}/error"
 """Set on a denied result: one of provgate.errors.ErrorCode."""
 APPROVAL_REQUEST = f"{NS}/approval-request"
-"""Set on a denied result when an approval was requested: the approval id to wait for."""
+"""Set on a denied result when an approval was requested: the approval id to wait for,
+or to send under ``APPROVAL_ID`` when it is already approved."""
+APPROVAL_USED = f"{NS}/approval-used"
+"""Set on a forwarded result when the gateway consumed the call's approval: its id.
+
+The mode A runtime endorses the call's labels only when this names the approval
+it sent, so its endorsement is always backed by a used gateway approval."""
 APPROVAL_AUTO_DENIED = f"{NS}/approval-auto-denied"
 """On a denial: the id of an approval request that ``approvals.auto_deny`` refused at once.
 

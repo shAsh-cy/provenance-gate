@@ -48,6 +48,7 @@ from provgate.gateway.events import EventBus
 from provgate.gateway.seams import RandomIds
 from provgate.gateway.tokens import TokenScope, TokenStore, load_or_create_key
 from provgate.labelers.registry import standard_labelers
+from provgate.labels import Label
 from provgate.pins.store import PinStoreImpl
 from provgate.policy.engine import PolicyEngineImpl
 from provgate.ports import ApprovalRequest, ArgLabel, Decision, PinStatus
@@ -156,8 +157,8 @@ class RegistryIdentities:
         return self._registry.get(server_id).identity()
 
 
-def call_hasher(call: ToolCall, arg_labels: tuple[ArgLabel, ...], /) -> str:
-    return canonical_call_hash(call, arg_labels)
+def call_hasher(call: ToolCall, arg_labels: tuple[ArgLabel, ...], control: Label, /) -> str:
+    return canonical_call_hash(call, arg_labels, control)
 
 
 class GatewayContexts:

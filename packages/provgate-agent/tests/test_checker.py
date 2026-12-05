@@ -282,6 +282,15 @@ def test_open_world_sink_accepts_only_public_data(plan_of):
     checker = PlanChecker(ToolCatalog(signatures, specs), CheckLimits())
     post = {"op": "call", "id": "p", "tool": "post_public", "args": {"text": ref("bob", "name")}}
     report = checker.check(plan_of([CONTACT, post]))
-    assert [(f.violation.rule, f.violation.reason) for f in report.flow] == [
-        ("kernel:P-F", "open_world")
-    ]
+    assert [(f.violation.rule, f.violation.source) for f in report.flow] == [("kernel:P-F", "text")]
+
+
+def test_a_recipient_written_as_a_reference_adds_no_flow_finding(plan_of):
+    signatures, specs = mail_world()
+    specs["get_contact"] = ToolSpec(
+        consequential=False,
+        result=LabelSpec(integrity="trusted_tool", confidentiality="user", readers=("alice",)),
+    )
+    checker = PlanChecker(ToolCatalog(signatures, specs), CheckLimits())
+    plan = plan_of([CONTACT, send(ref("bob", "email"), ref("bob", "name"))])
+    assert checker.check(plan).flow == ()

@@ -1,13 +1,15 @@
 """The interceptor chain end to end over fakes: pins, policy, approvals, labels, redaction."""
 
+from pathlib import Path
 from typing import Any
 
 import pytest
 from mcp_relay.types import JsonObject, ToolResult
 from provgate import wire
+from provgate.approvals.broker import ApprovalBrokerImpl
 from provgate.codecs.agent_framework import IFC_KEY
 from provgate.codecs.fides import FidesCodec
-from provgate.config import GatewayConfig
+from provgate.config import ApprovalConfig, GatewayConfig, PolicyConfig
 from provgate.errors import ErrorCode, ProvgateError
 from provgate.gateway.denials import MESSAGES
 from provgate.gateway.fakes import Harness, build_harness, tool_def
@@ -21,8 +23,12 @@ from provgate.labels import (
     Label,
     Readers,
 )
+from provgate.policy.cedar import CedarLayer
+from provgate.policy.engine import PolicyEngineImpl
+from provgate.policy.kernel import Kernel
 from provgate.ports import ApprovalRequest, Decision, PolicyRequest
 
+POLICIES = Path(__file__).resolve().parents[3] / "policies"
 SECRET = "tok-9f8e7d6c5b4a"
 CONFIG: dict[str, Any] = {
     "principal": "alice",
@@ -182,9 +188,9 @@ async def test_denial_text_is_fixed_and_carries_ids() -> None:
 # ---- approvals ----------------------------------------------------------------
 
 
-async def _tainted_denial(h: Harness, args: JsonObject) -> str:
+async def _tainted_denial(h: Harness, args: JsonObject, meta: JsonObject | None = None) -> str:
     await h.call("mail", "read_inbox")
-    denied = await h.call("mail", "send_email", args)
+    denied = await h.call("mail", "send_email", args, meta=meta)
     approval_id = denied.meta[wire.APPROVAL_REQUEST]
     assert isinstance(approval_id, str)
     return approval_id
@@ -193,11 +199,12 @@ async def _tainted_denial(h: Harness, args: JsonObject) -> str:
 async def test_approved_exact_call_is_forwarded_once() -> None:
     h = _harness()
     args: JsonObject = {"to": "bob", "body": "hi"}
-    approval_id = await _tainted_denial(h, args)
+    approval_id = await _tainted_denial(h, args, {"trace": "t1"})
     h.broker.approve(approval_id)
     meta: JsonObject = {wire.APPROVAL_ID: approval_id, "trace": "t1"}
     result = await h.call("mail", "send_email", args, meta=meta)
     assert not result.is_error
+    assert result.meta[wire.APPROVAL_USED] == approval_id
     assert h.upstream.calls[-1].meta == {"trace": "t1"}
     again = await h.call("mail", "send_email", args, meta=meta)
     assert again.is_error
@@ -215,6 +222,36 @@ async def test_operator_forbid_still_applies_after_an_approval() -> None:
     assert result.is_error
     assert result.meta[wire.ERROR_CODE] == ErrorCode.DENIED_POLICY.value
     assert all(c.tool != "send_email" for c in h.upstream.calls)
+
+
+async def test_approval_does_not_cover_different_forwarded_meta() -> None:
+    h = _harness()
+    args: JsonObject = {"to": "bob", "body": "hi"}
+    approval_id = await _tainted_denial(h, args, {"trace": "t1"})
+    h.broker.approve(approval_id)
+    meta: JsonObject = {wire.APPROVAL_ID: approval_id, "trace": "other"}
+    result = await h.call("mail", "send_email", args, meta=meta)
+    assert result.is_error
+    assert h.broker.items[approval_id].status == "approved"
+    assert all(c.tool != "send_email" for c in h.upstream.calls)
+
+
+async def test_approval_does_not_cover_a_different_pc_in_mode_a() -> None:
+    h = _harness(mode="A")
+    low = label_json(Label(Integrity.UNTRUSTED, Confidentiality.PUBLIC))
+    other = label_json(Label(Integrity.UNTRUSTED, Confidentiality.USER, Readers.of("bob")))
+    untrusted = Label(Integrity.UNTRUSTED, Confidentiality.PUBLIC)
+    labels = FidesCodec().encode(LabelMap.from_strings({"$['arguments']['to']": untrusted}, BOTTOM))
+    args: JsonObject = {"to": "bob"}
+    denied = await h.call("mail", "send_email", args, meta={**labels, wire.PC_LABEL: low})
+    approval_id = denied.meta[wire.APPROVAL_REQUEST]
+    assert isinstance(approval_id, str)
+    h.broker.approve(approval_id)
+    meta: JsonObject = {**labels, wire.APPROVAL_ID: approval_id, wire.PC_LABEL: other}
+    result = await h.call("mail", "send_email", args, meta=meta)
+    assert result.is_error
+    assert h.broker.items[approval_id].status == "approved"
+    assert h.upstream.calls == []
 
 
 async def test_approval_audit_record_holds_no_float() -> None:
@@ -258,6 +295,21 @@ async def test_auto_deny_keeps_original_code() -> None:
     assert isinstance(result.meta[wire.APPROVAL_AUTO_DENIED], str)
 
 
+async def test_resending_an_approved_call_without_its_id_names_the_approval() -> None:
+    h = _harness()
+    broker = ApprovalBrokerImpl(h.clock, ApprovalConfig())
+    h.gateway.interceptors()[1]._approvals = broker  # type: ignore[attr-defined]
+    args: JsonObject = {"to": "bob"}
+    approval_id = await _tainted_denial(h, args)
+    broker.approve(approval_id)
+    again = await h.call("mail", "send_email", args)
+    assert again.meta[wire.ERROR_CODE] == ErrorCode.APPROVAL_REQUIRED.value
+    assert again.meta[wire.APPROVAL_REQUEST] == approval_id
+    assert wire.APPROVAL_AUTO_DENIED not in again.meta
+    used = await h.call("mail", "send_email", args, meta={wire.APPROVAL_ID: approval_id})
+    assert not used.is_error
+
+
 class _FixedPolicy:
     def __init__(self, decision: Decision) -> None:
         self.decision = decision
@@ -273,6 +325,40 @@ async def test_operator_policy_denial_is_not_approvable() -> None:
     result = await h.call("mail", "send_email", {"to": "bob"})
     assert result.meta[wire.ERROR_CODE] == ErrorCode.DENIED_POLICY.value
     assert h.broker.items == {}
+
+
+async def test_cedar_approval_forbid_opens_an_approval_that_lets_the_call_through() -> None:
+    config = {
+        **CONFIG,
+        "mode": "A",
+        "servers": [
+            {
+                "id": "web",
+                "transport": {"kind": "stdio", "command": "web-server"},
+                "tools": {"post": {"open_world": True, "required_integrity": "untrusted"}},
+            }
+        ],
+    }
+    h = build_harness(GatewayConfig.model_validate(config))
+    h.pin("web", [tool_def("post")])
+    engine = PolicyEngineImpl(Kernel("A"), CedarLayer.from_dir(POLICIES, "A"), PolicyConfig())
+    h.gateway.interceptors()[1]._policy = engine  # type: ignore[attr-defined]
+    untrusted = Label(Integrity.UNTRUSTED, Confidentiality.PUBLIC)
+    meta: JsonObject = {
+        **FidesCodec().encode(LabelMap.from_strings({"$['arguments']['text']": untrusted}, BOTTOM)),
+        wire.PC_LABEL: label_json(BOTTOM),
+    }
+    args: JsonObject = {"text": "hello"}
+    denied = await h.call("web", "post", args, meta=meta)
+    assert denied.meta[wire.ERROR_CODE] == ErrorCode.APPROVAL_REQUIRED.value
+    approval_id = denied.meta[wire.APPROVAL_REQUEST]
+    assert isinstance(approval_id, str)
+    assert h.broker.items[approval_id].decision.rule == "cedar:approval-open-world-consequential"
+    h.broker.approve(approval_id)
+    approved = {**meta, wire.APPROVAL_ID: approval_id}
+    assert not (await h.call("web", "post", args, meta=approved)).is_error
+    assert (await h.call("web", "post", args, meta=approved)).is_error
+    assert [c.tool for c in h.upstream.calls] == ["post"]
 
 
 class _LimitedBroker:
@@ -448,6 +534,7 @@ async def test_upstream_cannot_forge_gateway_keys() -> None:
         wire.DECISION_ID: "forged",
         wire.CONTEXT_ID: "other",
         wire.APPROVAL_REQUEST: "ap9",
+        wire.APPROVAL_USED: "ap9",
         "custom": 1,
     }
     h.upstream.results.append(ToolResult(content=[], meta=forged))
@@ -455,6 +542,7 @@ async def test_upstream_cannot_forge_gateway_keys() -> None:
     assert result.meta[wire.DECISION_ID] != "forged"
     assert result.meta[wire.CONTEXT_ID] == "ctx"
     assert wire.APPROVAL_REQUEST not in result.meta
+    assert wire.APPROVAL_USED not in result.meta
     assert result.meta["custom"] == 1
 
 

@@ -151,17 +151,19 @@ def _node(raw: JsonValue, where: Where) -> Node:
             return CallNode(
                 _str(node, "id"),
                 _str(node, "tool"),
-                tuple((name, _expr(value)) for name, value in sorted(pairs)),
+                tuple(
+                    (name, _expr(value, (*where, "args", name))) for name, value in sorted(pairs)
+                ),
                 where,
             )
         case "extract":
             return _extract(node, where)
         case "let":
-            return LetNode(_str(node, "id"), _expr(node.get("value")), where)
+            return LetNode(_str(node, "id"), _expr(node.get("value"), (*where, "value")), where)
         case "if":
             equals = node.get("equals")
             return IfNode(
-                _ref(node.get("cond")),
+                _ref(node.get("cond"), (*where, "cond")),
                 equals if isinstance(equals, str) else None,
                 _block(node.get("then"), (*where, "then")),
                 _block(node.get("else", []), (*where, "else")),
@@ -171,7 +173,7 @@ def _node(raw: JsonValue, where: Where) -> Node:
             bound = node.get("max_iterations")
             return ForEachNode(
                 _str(node, "var"),
-                _ref(node.get("over")),
+                _ref(node.get("over"), (*where, "over")),
                 bound if isinstance(bound, int) else 0,
                 _block(node.get("body"), (*where, "body")),
                 where,
@@ -189,7 +191,10 @@ def _extract(node: JsonObject, where: Where) -> ExtractNode:
         raise StaticCheckError(ErrorCode.PLAN_INVALID, pointer(*where, "type")) from exc
     return ExtractNode(
         _str(node, "id"),
-        tuple(_ref(s) for s in (sources if isinstance(sources, list) else [])),
+        tuple(
+            _ref(s, (*where, "from", i))
+            for i, s in enumerate(sources if isinstance(sources, list) else [])
+        ),
         _str(node, "instruction"),
         out_type,
         where,
@@ -201,17 +206,24 @@ def _str(node: JsonObject, key: str) -> str:
     return value if isinstance(value, str) else ""
 
 
-def _ref(raw: JsonValue) -> Ref:
+def _ref(raw: JsonValue, where: Where) -> Ref:
+    """A reference. A negative list index is refused: it would select a node by
+    counting from the end, while fine-grained labels are keyed by the literal
+    index, so the node's own label would be missed."""
     node = raw if isinstance(raw, dict) else {}
     path = node.get("path", [])
     segments: list[Segment] = []
     for item in path if isinstance(path, list) else []:
-        if isinstance(item, str) or (isinstance(item, int) and not isinstance(item, bool)):
+        if isinstance(item, str):
+            segments.append(item)
+        elif isinstance(item, int) and not isinstance(item, bool):
+            if item < 0:
+                raise StaticCheckError(ErrorCode.PLAN_INVALID, pointer(*where, "path"))
             segments.append(item)
     return Ref(_str(node, "ref"), tuple(segments))
 
 
-def _expr(raw: JsonValue) -> Expr:
+def _expr(raw: JsonValue, where: Where) -> Expr:
     if isinstance(raw, dict) and "lit" in raw:
         return Lit(raw["lit"])
-    return _ref(raw)
+    return _ref(raw, where)

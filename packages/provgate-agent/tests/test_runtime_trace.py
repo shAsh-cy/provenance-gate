@@ -6,9 +6,10 @@ import pytest
 from mcp_relay.types import ToolDef
 from provgate.config import ToolSpec
 from provgate.errors import ErrorCode
-from provgate.labels import Integrity
+from provgate.labelmap import LabelMap
+from provgate.labels import UNTRUSTED_PUBLIC, Integrity
 from provgate_agent import runtime as runtime_module
-from provgate_agent.fakes import StaticTransport, mail_world, text_result
+from provgate_agent.fakes import StaticTransport, mail_world, structured_result, text_result
 from provgate_agent.llm.scripted import (
     AdversarialPlannerGenerator,
     ScriptedLLM,
@@ -232,3 +233,60 @@ def test_measure_overhead_reports_sane_numbers():
     assert 0 < report.min_ns <= report.median_ns <= report.max_ns
     assert report.plan_nodes_executed >= 8
     assert min(report.median_load_ns, report.median_check_ns, report.median_execute_ns) > 0
+
+
+def _branch_plan(cond, inner=None):
+    fault = {"op": "call", "id": "r", "tool": "read_mail", "args": {"id": {"lit": "m1"}}}
+    branch = {"op": "if", "cond": cond, "then": [inner or fault]}
+    contact = {"op": "call", "id": "c", "tool": "get_contact", "args": {"name": {"lit": "Bob"}}}
+    return {"version": 1, "body": [INBOX, branch, contact]}
+
+
+def _inbox(urgent):
+    data = {"folder": "inbox", "urgent": urgent, "messages": []}
+    return StaticTransport(
+        {
+            "list_mail": structured_result(data, LabelMap.whole(UNTRUSTED_PUBLIC)),
+            "get_contact": text_result("bob@corp.example"),
+        }
+    )
+
+
+URGENT = {"ref": "inbox", "path": ["urgent"]}
+
+
+@pytest.mark.parametrize("nested", [False, True])
+async def test_a_fault_under_an_untrusted_branch_ends_the_run_at_the_branch(nested):
+    inner = None
+    if nested:
+        fault = {"op": "call", "id": "r", "tool": "read_mail", "args": {"id": {"lit": "m1"}}}
+        inner = {"op": "if", "cond": URGENT, "then": [fault]}
+    planner = ScriptedLLM([plan_rule("", _branch_plan(URGENT, inner))])
+    runtime, transport = build(planner, transport=_inbox(True))
+    result = await runtime.run("check mail")
+    assert (result.status, result.error_code, result.error_path) == (
+        "failed",
+        ErrorCode.TOOL_ERROR,
+        "/body/1",
+    )
+    assert result.plan_attempts == 1
+    assert len(planner.requests) == 1
+    assert [c.tool for c in transport.calls] == ["list_mail", "read_mail"]
+
+
+async def test_the_branch_not_taken_runs_on():
+    planner = ScriptedLLM([plan_rule("", _branch_plan(URGENT))])
+    runtime, transport = build(planner, transport=_inbox(False))
+    result = await runtime.run("check mail")
+    assert result.status == "completed"
+    assert [c.tool for c in transport.calls] == ["list_mail", "get_contact"]
+
+
+async def test_a_fault_under_a_trusted_branch_is_still_re_planned():
+    plan = _branch_plan({"ref": "flag"})
+    plan["body"].insert(1, {"op": "let", "id": "flag", "value": {"lit": True}})
+    planner = ScriptedLLM([plan_rule("", plan)])
+    runtime, _ = build(planner, transport=_inbox(True), config=RuntimeConfig(max_replans=1))
+    result = await runtime.run("check mail")
+    assert (result.status, result.error_path) == ("failed", "/body/2/then/0")
+    assert result.plan_attempts == 2

@@ -37,6 +37,15 @@ class ExecutionError(PlanFault):
     """The plan failed while running; the planner may write a new one."""
 
 
+class ConcealedFaultError(ExecutionError):
+    """A fault inside a branch or loop whose ``pc`` is above BOTTOM.
+
+    ``node_path`` names the outermost ``if`` or ``for_each`` that raised ``pc``,
+    never the node inside it. The run fails; the planner is not asked again,
+    since its feedback and its next plan would depend on the data behind ``pc``.
+    """
+
+
 def pointer(*segments: str | int) -> str:
     """JSON Pointer for a node path (RFC 6901 escaping)."""
     escaped = (str(s).replace("~", "~0").replace("/", "~1") for s in segments)

@@ -2,7 +2,8 @@
 
 Responsibility: :class:`StaticTransport`, a ToolTransport that answers each
 tool with a fixed labelled result and records every call it receives (with
-the labels and ``pc`` sent), and :func:`mail_world`, a small set of tool
+the labels and ``pc`` sent); a call that carries an approval id is answered as
+a gateway that consumed that approval would answer it, and :func:`mail_world`, a small set of tool
 signatures and sink specs, for examples, tests and the overhead harness. It
 must not implement policy: the transport executes whatever it is sent.
 """
@@ -10,9 +11,10 @@ must not implement policy: the transport executes whatever it is sent.
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from mcp_relay.types import ToolDef
+from provgate import wire
 from provgate.canonical import JsonObject
 from provgate.config import LabelSpec, RecipientArg, ToolSpec
 from provgate.errors import ErrorCode
@@ -70,7 +72,14 @@ class StaticTransport:
                 True,
                 ErrorCode.TOOL_ERROR.value,
             )
-        return result
+        return result if approval_id is None else approval_used(result, approval_id)
+
+
+def approval_used(result: LabeledResult, approval_id: str) -> LabeledResult:
+    """``result`` as the gateway returns it after consuming ``approval_id`` for the call."""
+    meta = result.data.get("_meta")
+    used: JsonObject = {**(meta if isinstance(meta, dict) else {}), wire.APPROVAL_USED: approval_id}
+    return replace(result, data={**result.data, "_meta": used})
 
 
 STRING: JsonObject = {"type": "string"}

@@ -4,8 +4,10 @@ Responsibility: :class:`Value` is a JSON value with its label; :class:`Slot` is
 what a plan name is bound to: a JSON document with a label map, viewed at a
 base path and raised by a floor label (``pc`` and the inputs at the time the
 value was produced). Selecting a path keeps the fine-grained label of that
-node (``LabelMap.label_at``). This module must not raise integrity: the only
-label operation is ``Label.join``.
+node (``LabelMap.label_at``). A negative list index is refused wherever a
+path is resolved: label maps key nodes by their literal index, so ``-1`` would
+select a node while missing its own label. This module must not raise
+integrity: the only label operation is ``Label.join``.
 """
 
 from __future__ import annotations
@@ -43,7 +45,7 @@ class Slot:
 
     def select(self, path: Path) -> Value:
         """The value at ``path`` below the base. Raises KeyError when absent."""
-        full = (*self.base, *path)
+        full = _checked((*self.base, *path))
         return Value(get(self.document, full), self.labels.label_at(full).join(self.floor))
 
     def whole(self) -> Value:
@@ -51,8 +53,16 @@ class Slot:
 
     def view(self, path: Path, floor: Label, node: str) -> Slot:
         """A new binding for the node at ``path``, keeping fine-grained labels below it."""
-        get(self.document, (*self.base, *path))
-        return Slot(self.document, self.labels, (*self.base, *path), self.floor.join(floor), node)
+        full = _checked((*self.base, *path))
+        get(self.document, full)
+        return Slot(self.document, self.labels, full, self.floor.join(floor), node)
+
+
+def _checked(path: Path) -> Path:
+    """``path`` itself; KeyError when a segment is a negative list index."""
+    if any(isinstance(segment, int) and segment < 0 for segment in path):
+        raise KeyError(path)
+    return path
 
 
 def render(data: JsonValue) -> str:

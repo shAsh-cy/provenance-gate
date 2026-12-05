@@ -46,6 +46,7 @@ from provgate.gateway.seams import RandomIds
 from provgate.gateway.tokens import TokenStore
 from provgate.gateway.wiring import GatewayContexts, RegistryIdentities
 from provgate.labelers.registry import standard_labelers
+from provgate.labels import Label
 from provgate.pins.store import PinStoreImpl
 from provgate.policy.engine import PolicyEngineImpl
 from provgate.ports import ArgLabel, AuditSink, Decision, PolicyEngine, PolicyRequest
@@ -75,8 +76,8 @@ class Session:
     gateway: Gateway | None
 
 
-def _call_hash(call: ToolCall, arg_labels: tuple[ArgLabel, ...], /) -> str:
-    return canonical_call_hash(call, arg_labels)
+def _call_hash(call: ToolCall, arg_labels: tuple[ArgLabel, ...], control: Label, /) -> str:
+    return canonical_call_hash(call, arg_labels, control)
 
 
 @dataclass(frozen=True, slots=True)

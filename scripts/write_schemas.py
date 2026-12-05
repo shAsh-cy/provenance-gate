@@ -72,7 +72,11 @@ plan = {
             "required": ["ref"],
             "properties": {
                 "ref": {"$ref": "#/$defs/ident"},
-                "path": {"type": "array", "items": {"type": ["string", "integer"]}, "maxItems": 8},
+                "path": {
+                    "type": "array",
+                    "items": {"type": ["string", "integer"], "minimum": 0},
+                    "maxItems": 8,
+                },
             },
         },
         "literal": {

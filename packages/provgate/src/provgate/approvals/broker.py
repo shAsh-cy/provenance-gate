@@ -3,7 +3,8 @@
 Responsibility: create approval requests for denied calls, record a human's
 approve or deny, and let the gateway consume an approval exactly once for the
 exact call it was granted for (SHA-256 of the canonical server id, tool,
-arguments, argument labels and context id). Approvals expire after
+arguments, argument labels, control label, forwarded request ``_meta`` and
+context id). Approvals expire after
 ``ttl_seconds``. Each context may raise at most ``per_minute`` prompts in any
 60-second window; further requests in that window are collapsed into one batch
 summary request per context whose ``batched`` count grows instead of new
@@ -24,6 +25,7 @@ from mcp_relay.types import ToolCall
 from provgate.canonical import JsonValue, canonical_hash
 from provgate.config import ApprovalConfig
 from provgate.errors import ErrorCode
+from provgate.labels import Label
 from provgate.ports import ApprovalRequest, ArgLabel, Clock, Decision
 
 WINDOW_SECONDS = 60.0
@@ -44,25 +46,35 @@ class ApprovalStateError(ValueError):
         self.status = status
 
 
-def _label_json(arg: ArgLabel) -> JsonValue:
-    readers = arg.label.readers.sorted()
+def _label_json(label: Label) -> list[JsonValue]:
+    readers = label.readers.sorted()
     return [
-        arg.path,
-        arg.label.integrity.wire,
-        arg.label.confidentiality.wire,
+        label.integrity.wire,
+        label.confidentiality.wire,
         None if readers is None else list(readers),
     ]
 
 
-def canonical_call_hash(call: ToolCall, arg_labels: Iterable[ArgLabel]) -> str:
-    """SHA-256 of canonical (server id, tool, arguments, argument labels, context id)."""
-    labels = sorted((_label_json(a) for a in arg_labels), key=canonical_hash)
+def canonical_call_hash(call: ToolCall, arg_labels: Iterable[ArgLabel], control: Label) -> str:
+    """SHA-256 of canonical (server id, tool, arguments, argument labels, control label,
+    ``_meta``, context id).
+
+    ``call.meta`` must be the ``_meta`` that is forwarded upstream (the gateway's
+    own keys removed), so an approval covers exactly what the server receives.
+    The control label is ``pc`` in mode A: the same arguments sent under a
+    different branch are a different call.
+    """
+    labels: list[JsonValue] = sorted(
+        ([a.path, *_label_json(a.label)] for a in arg_labels), key=canonical_hash
+    )
     return canonical_hash(
         {
             "server_id": call.server_id,
             "tool": call.tool,
             "arguments": call.arguments,
             "arg_labels": labels,
+            "control_label": _label_json(control),
+            "meta": call.meta,
             "context_id": call.context_id,
         }
     )
@@ -113,7 +125,7 @@ class ApprovalBrokerImpl:
         self._sweep()
         if self._config.auto_deny:
             self._auto_denied += 1
-            return replace(self._new(call_hash, call, decision), status="denied")
+            return replace(self._new(call_hash, call, decision), status="denied", auto_denied=True)
         existing = self._live_for(call_hash, call.context_id)
         if existing is not None:
             return existing.request

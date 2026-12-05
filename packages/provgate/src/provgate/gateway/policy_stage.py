@@ -5,10 +5,16 @@ control label from the mode strategy, recipients from the compiled table),
 ask the ``PolicyEngine``, record the decision, and either forward the call
 or answer with a fixed denial. An approvable denial asks the
 ``ApprovalBroker`` for an approval and names it in
-``_meta[wire.APPROVAL_REQUEST]``. A call that carries
+``_meta[wire.APPROVAL_REQUEST]``, also when the broker already holds an
+approved request for the same call (the client resent it without the id). A
+request the broker refused at once (``auto_deny``) keeps the original code
+and is named in ``_meta[wire.APPROVAL_AUTO_DENIED]``. A call that carries
 ``_meta[wire.APPROVAL_ID]`` is forwarded without a policy check only when
 ``ApprovalBroker.consume`` accepts that id for this exact call hash and
-context; otherwise it is decided as usual. Gateway keys are removed from the
+context; otherwise it is decided as usual. A forwarded call whose approval
+was consumed carries the approval id in ``_meta[wire.APPROVAL_USED]``. The call hash covers the
+argument labels, the control label and the ``_meta`` that is forwarded
+upstream, so an approval covers exactly what the server receives. Gateway keys are removed from the
 request ``_meta`` before it goes upstream, and the decision and context ids
 are added to the result. It must never approve anything itself.
 """
@@ -33,6 +39,8 @@ from provgate.ports import ApprovalBroker, Decision, PolicyEngine, PolicyRequest
 
 APPROVED_RULE = "approval"
 _GATEWAY_KEYS = (wire.FIDES_LABELS, wire.PROVGATE_CONFIDENTIALITY)
+_OPEN = ("pending", "approved")
+"""Request statuses a client is told to wait for or to use."""
 
 
 def upstream_meta(meta: JsonObject) -> JsonObject:
@@ -81,20 +89,25 @@ class PolicyStage:
 
     async def on_call(self, call: ToolCall, call_next: CallNext) -> ToolResult:
         labels = self._control.labels_for(call)
-        call_hash = self._hasher(call, labels.args)
+        call_hash = self._hasher(
+            replace(call, meta=upstream_meta(call.meta)), labels.args, labels.control
+        )
         decision_id = self._ids.new_id()
         approval_id = call.meta.get(wire.APPROVAL_ID)
         request = self._request(call, labels)
+        used: JsonObject = {}
         if isinstance(approval_id, str) and self._approvals.consume(
             approval_id, call_hash, call.context_id
         ):
             self._recorder.approval_resolved(approval_id, "used", call_hash)
             decision = self._policy.decide_approved(request)
+            used = {wire.APPROVAL_USED: approval_id}
         else:
             decision = self._policy.decide(request)
         self._record(call, labels, decision, decision_id, call_hash)
         if decision.allowed:
-            return await self._forward(call, call_next, decision_id)
+            result = await self._forward(call, call_next, decision_id)
+            return result.with_meta(used)
         return self._deny(call, decision, decision_id, call_hash)
 
     def _request(self, call: ToolCall, labels: CallLabels) -> PolicyRequest:
@@ -144,8 +157,10 @@ class PolicyStage:
         except ProvgateError as exc:
             return denial(exc.code, decision_id, call.context_id)
         self._recorder.approval_requested(request)
-        if request.status != "pending":
+        if request.auto_denied:
             refused = denial(code, decision_id, call.context_id)
             return refused.with_meta({wire.APPROVAL_AUTO_DENIED: request.approval_id})
+        if request.status not in _OPEN:
+            return denial(code, decision_id, call.context_id)
         result = denial(ErrorCode.APPROVAL_REQUIRED, decision_id, call.context_id)
         return result.with_meta({wire.APPROVAL_REQUEST: request.approval_id})

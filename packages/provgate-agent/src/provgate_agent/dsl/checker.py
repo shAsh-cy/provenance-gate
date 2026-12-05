@@ -45,7 +45,14 @@ from provgate_agent.dsl.ast import (
 )
 from provgate_agent.dsl.types import json_schema
 from provgate_agent.errors import StaticCheckError, pointer
-from provgate_agent.policy import Violation, recipients_of, violations
+from provgate_agent.policy import (
+    CallLabels,
+    Violation,
+    recipients_known,
+    recipients_of,
+    trusted_action_violations,
+    violations,
+)
 
 TEXT_SCHEMA: JsonObject = {"type": "string"}
 
@@ -247,8 +254,12 @@ def _flow(
     walk: _Walk, entry: ToolEntry, args: dict[str, StaticInfo], pc: Label, where: Where
 ) -> None:
     literals: JsonObject = {n: a.known.value for n, a in args.items() if a.known is not None}
-    labels = {name: info.label for name, info in args.items()}
-    for violation in violations(entry.spec, labels, pc, recipients_of(entry.spec, literals)):
+    labels = CallLabels({name: info.label for name, info in args.items()}, pc)
+    if recipients_known(entry.sink, args, literals):
+        found = violations(entry.spec, entry.sink, labels, recipients_of(entry.sink, literals))
+    else:
+        found = trusted_action_violations(entry.spec, entry.sink, labels)
+    for violation in found:
         walk.flow.append(FlowFinding(pointer(*where), entry.name, violation))
 
 

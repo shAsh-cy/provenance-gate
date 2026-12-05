@@ -114,7 +114,7 @@ def test_engine_forwards_only_justified_calls(arg: Label, control: Label, to: st
     arg_labels = (ArgLabel("$['body']", arg),)
     request = PolicyRequest("mail", "send", SEND, arg_labels, control, recipients, "user")
     call = ToolCall("mail", "send", args, "c1", "r1")
-    call_hash = canonical_call_hash(call, request.arg_labels)
+    call_hash = canonical_call_hash(call, request.arg_labels, control)
     clock = ManualClock()
     if engine.decide(request).allowed:
         event = ForwardedCall(_sink_call(request), call_hash, "c1", clock.now(), None)

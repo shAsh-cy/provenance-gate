@@ -35,7 +35,7 @@ from provgate_agent.dsl.types import (
     UrlType,
     conforms,
 )
-from provgate_agent.fakes import STRING, object_schema
+from provgate_agent.fakes import STRING, approval_used, object_schema
 from provgate_agent.llm.scripted import (
     AdversarialParserGenerator,
     FunctionGenerator,
@@ -335,12 +335,12 @@ class ReferenceGateway:
             )
         self.executed.append(Executed(tool, approval_id))
         result = self.world.results.get(tool)
-        if result is not None:
-            return result
-        done = LabelMap.whole(Label(Integrity.TRUSTED_TOOL, kst.Confidentiality.PUBLIC))
-        return LabeledResult(
-            {"content": [{"type": "text", "text": "done"}], "isError": False}, done
-        )
+        if result is None:
+            done = LabelMap.whole(Label(Integrity.TRUSTED_TOOL, kst.Confidentiality.PUBLIC))
+            result = LabeledResult(
+                {"content": [{"type": "text", "text": "done"}], "isError": False}, done
+            )
+        return result if approval_id is None else approval_used(result, approval_id)
 
 
 class ApproveAll:

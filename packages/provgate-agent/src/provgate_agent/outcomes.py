@@ -1,8 +1,9 @@
 """Typed outcomes of a tool call as seen by the runtime.
 
 Responsibility: map a :class:`~provgate_agent.ports.LabeledResult` to one of
-three outcomes: completed, denied by the gateway (with its fixed code and, when
-the gateway opened one, the approval request id), or failed. It must not read
+three outcomes: completed (with the id of the approval the gateway consumed for
+it, if any), denied by the gateway (with its fixed code and, when the gateway
+opened one, the approval request id), or failed. It must not read
 or forward any text of the result.
 """
 
@@ -31,6 +32,8 @@ DENIAL_CODES = frozenset(
 @dataclass(frozen=True, slots=True)
 class Completed:
     result: LabeledResult
+    approval_used: str | None = None
+    """The approval id the gateway reports it consumed for this call."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -49,10 +52,10 @@ type CallOutcome = Completed | Denied | Failed
 
 def classify(result: LabeledResult) -> CallOutcome:
     if not result.is_error:
-        return Completed(result)
+        return Completed(result, _meta_text(result, wire.APPROVAL_USED))
     code = _code(result.error_code)
     if code in DENIAL_CODES:
-        return Denied(code, _approval_request(result))
+        return Denied(code, _meta_text(result, wire.APPROVAL_REQUEST))
     return Failed(code)
 
 
@@ -63,7 +66,7 @@ def _code(raw: str | None) -> ErrorCode:
         return ErrorCode.TOOL_ERROR
 
 
-def _approval_request(result: LabeledResult) -> str | None:
+def _meta_text(result: LabeledResult, key: str) -> str | None:
     meta = result.data.get("_meta")
-    value = meta.get(wire.APPROVAL_REQUEST) if isinstance(meta, dict) else None
+    value = meta.get(key) if isinstance(meta, dict) else None
     return value if isinstance(value, str) and value else None

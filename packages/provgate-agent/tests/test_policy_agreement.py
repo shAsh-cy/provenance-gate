@@ -1,0 +1,97 @@
+"""The runtime's pre-check decides P-T and P-F exactly as the mode A gateway does.
+
+The gateway side is built from its own parts: the request ``_meta`` the
+runtime's transport would send, decoded by the gateway's mode A strategy,
+recipients from the gateway's recipient table, and the kernel's decision.
+"""
+
+from hypothesis import given
+from hypothesis import strategies as st
+from mcp_relay.types import ToolCall, ToolDef
+from provgate import testing as kst
+from provgate.codecs.fides import FidesCodec
+from provgate.config import RecipientArg, ToolSpec
+from provgate.errors import ErrorCode
+from provgate.gateway.modes import ModeA
+from provgate.gateway.recipients import RecipientTable
+from provgate.labels import BOTTOM, USER_INPUT, Integrity, private_to
+from provgate.policy.kernel import Kernel, compile_sink
+from provgate.ports import Decision, PolicyRequest
+from provgate_agent.catalog import ToolCatalog
+from provgate_agent.policy import CallLabels, Violation, recipients_of, violations
+from provgate_agent.transport import request_meta
+
+NAMES = ("to", "url", "cc", "body")
+SELECTORS = (
+    RecipientArg(path="$.to"),
+    RecipientArg(path="$.to", extract="email_domain"),
+    RecipientArg(path="$.url", extract="url_host"),
+    RecipientArg(path="$.cc"),
+    RecipientArg(path="$.cc[0]", extract="email_domain"),
+)
+TEXT = st.sampled_from(
+    [
+        "alice",
+        "bob@mail.example",
+        "https://bank.example/pay",
+        "http://[::1",
+        "no-at-sign",
+        "",
+        "mallory@",
+    ]
+)
+VALUES = st.one_of(TEXT, st.lists(TEXT, max_size=3), kst.json_values)
+SPECS = st.builds(
+    ToolSpec,
+    consequential=st.booleans(),
+    required_integrity=st.sampled_from([i.wire for i in Integrity]),
+    recipient_args=st.lists(st.sampled_from(SELECTORS), max_size=3, unique=True).map(tuple),
+    open_world=st.booleans(),
+)
+
+
+def runtime_check(spec, arguments, labels, pc) -> tuple[Violation, ...]:
+    entry = ToolCatalog([ToolDef("t", "", {"type": "object"})], {"t": spec}).get("t")
+    assert entry is not None
+    return violations(
+        spec, entry.sink, CallLabels(labels, pc), recipients_of(entry.sink, arguments)
+    )
+
+
+def gateway_check(spec, arguments, labels, pc) -> Decision:
+    meta = request_meta(FidesCodec(), labels, pc, None)
+    call = ToolCall("s", "t", arguments, "ctx", "1", meta)
+    found = ModeA(FidesCodec()).labels_for(call)
+    recipients = RecipientTable({("s", "t"): compile_sink(spec)}, {}).recipients(call)
+    request = PolicyRequest("s", "t", spec, found.args, found.control, recipients, "user")
+    return Kernel("A").check(request)
+
+
+@given(
+    SPECS,
+    st.dictionaries(st.sampled_from(NAMES), VALUES, max_size=4),
+    st.data(),
+    kst.labels,
+)
+def test_runtime_pre_check_agrees_with_the_gateway_kernel(spec, arguments, data, pc):
+    labels = {name: data.draw(kst.labels) for name in arguments}
+    found = runtime_check(spec, arguments, labels, pc)
+    decision = gateway_check(spec, arguments, labels, pc)
+    assert bool(found) == (not decision.allowed)
+    if found:
+        assert (found[0].rule, found[0].code) == (decision.rule, decision.code)
+
+
+def test_a_recipient_that_is_not_a_string_is_a_violation():
+    spec = ToolSpec(recipient_args=(RecipientArg(path="$.to"),))
+    private = private_to(Integrity.TRUSTED_USER, "alice")
+    found = runtime_check(spec, {"to": 42, "body": "hi"}, {"to": private, "body": private}, BOTTOM)
+    assert [(v.rule, v.code) for v in found] == [("kernel:P-F", ErrorCode.DENIED_FLOW)] * 2
+
+
+def test_pc_takes_part_in_permitted_flow():
+    spec = ToolSpec(recipient_args=(RecipientArg(path="$.to"),))
+    labels = {"to": USER_INPUT}
+    pc = private_to(Integrity.TRUSTED_USER, "alice")
+    found = runtime_check(spec, {"to": "bob"}, labels, pc)
+    assert [(v.rule, v.source) for v in found] == [("kernel:P-F", "pc")]

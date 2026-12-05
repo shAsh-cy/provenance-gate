@@ -13,6 +13,7 @@ from typing import Protocol
 from mcp_relay.types import ToolCall
 from mcp_relay.upstream import UpstreamIdentity
 
+from provgate.labels import Label
 from provgate.ports import ArgLabel
 
 
@@ -32,8 +33,9 @@ class RandomIds:
 
 
 class CallHasher(Protocol):
-    def __call__(self, call: ToolCall, arg_labels: tuple[ArgLabel, ...], /) -> str:
-        """SHA-256 of canonical (server id, tool, arguments, arg labels, context id)."""
+    def __call__(self, call: ToolCall, arg_labels: tuple[ArgLabel, ...], control: Label, /) -> str:
+        """SHA-256 of canonical (server id, tool, arguments, arg labels, control label,
+        ``call.meta``, context id). The gateway passes the call as it is forwarded."""
         ...
 
 

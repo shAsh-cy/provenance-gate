@@ -27,8 +27,12 @@ MESSAGES: dict[ErrorCode, str] = {
 }
 DEFAULT_MESSAGE = "blocked"
 
-APPROVABLE = frozenset({ErrorCode.DENIED_TRUSTED_ACTION, ErrorCode.DENIED_FLOW})
-"""Denials a person may override for one exact call. Operator policy denials are final."""
+APPROVABLE = frozenset(
+    {ErrorCode.DENIED_TRUSTED_ACTION, ErrorCode.DENIED_FLOW, ErrorCode.APPROVAL_REQUIRED}
+)
+"""Denials a person may override for one exact call: the kernel's P-T and P-F, and an
+operator forbid marked ``@approval("required")`` (ADR 0015). Other operator policy
+denials are final."""
 
 
 def denial(code: ErrorCode, decision_id: str, context_id: str) -> ToolResult:

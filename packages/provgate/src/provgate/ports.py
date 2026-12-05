@@ -109,7 +109,8 @@ class PolicyEngine(Protocol):
 class ApprovalRequest:
     approval_id: str
     call_hash: str
-    """SHA-256 of canonical (server id, tool, arguments, arg labels, context id)."""
+    """SHA-256 of canonical (server id, tool, arguments, arg labels, control label,
+    forwarded ``_meta``, context id); see ADR 0045."""
     context_id: str
     server_id: str
     tool: str
@@ -120,10 +121,17 @@ class ApprovalRequest:
     status: Literal["pending", "approved", "denied", "expired", "used"]
     batched: int = 0
     """Further requests collapsed into this one by the per-context rate limit."""
+    auto_denied: bool = False
+    """True only on a request that ``ApprovalBroker.request`` refused at once
+    (``approvals.auto_deny``). It can never be approved."""
 
 
 class ApprovalBroker(Protocol):
-    def request(self, call_hash: str, call: ToolCall, decision: Decision) -> ApprovalRequest: ...
+    def request(self, call_hash: str, call: ToolCall, decision: Decision) -> ApprovalRequest:
+        """A request for this call: a live one (pending or approved) for the same call
+        hash and context if held, else a new pending one, a batch summary when rate
+        limited, or one marked ``auto_denied``."""
+        ...
 
     def approve(self, approval_id: str) -> ApprovalRequest: ...
 

@@ -25,7 +25,7 @@ from provgate.canonical import canonical_json
 from provgate.clock import ManualClock
 from provgate.config import ApprovalConfig
 from provgate.errors import ErrorCode
-from provgate.labels import BOTTOM, UNTRUSTED_PUBLIC, private_to
+from provgate.labels import BOTTOM, UNTRUSTED_PUBLIC, Label, private_to
 from provgate.ports import ArgLabel, Decision, FlowStep
 from provgate.testing import json_values, labels
 
@@ -45,7 +45,7 @@ CALLS = (
 def call_of(index: int, context: str) -> tuple[ToolCall, str]:
     server, tool, args, arg_labels = CALLS[index]
     call = ToolCall(server, tool, dict(args), context, f"r{index}")
-    return call, canonical_call_hash(call, arg_labels)
+    return call, canonical_call_hash(call, arg_labels, BOTTOM)
 
 
 # ---- binding --------------------------------------------------------------------------
@@ -57,6 +57,7 @@ calls = st.builds(
     arguments=st.dictionaries(st.sampled_from(["to", "amount", "body"]), json_values, max_size=3),
     context_id=st.sampled_from(CONTEXTS),
     request_id=st.text(max_size=3),
+    meta=st.dictionaries(st.sampled_from(["trace", "progressToken"]), json_values, max_size=2),
 )
 arg_label_sets = st.lists(
     st.builds(ArgLabel, st.sampled_from(["$['to']", "$['body']"]), labels),
@@ -65,27 +66,39 @@ arg_label_sets = st.lists(
 ).map(tuple)
 
 
-def bound(call: ToolCall, arg_labels: tuple[ArgLabel, ...]) -> object:
+def bound(call: ToolCall, arg_labels: tuple[ArgLabel, ...], control: Label) -> object:
     return (
         call.server_id,
         call.tool,
         canonical_json(call.arguments),
         frozenset(arg_labels),
+        control,
+        canonical_json(call.meta),
         call.context_id,
     )
 
 
-@given(calls, arg_label_sets, calls, arg_label_sets)
-def test_call_hash_binds_every_component(a, la, b, lb) -> None:
-    same = bound(a, la) == bound(b, lb)
-    assert (canonical_call_hash(a, la) == canonical_call_hash(b, lb)) == same
+@given(calls, arg_label_sets, labels, calls, arg_label_sets, labels)
+def test_call_hash_binds_every_component(a, la, ca, b, lb, cb) -> None:
+    same = bound(a, la, ca) == bound(b, lb, cb)
+    assert (canonical_call_hash(a, la, ca) == canonical_call_hash(b, lb, cb)) == same
+
+
+def test_call_hash_binds_the_control_label_and_meta() -> None:
+    call, _ = call_of(0, "c1")
+    pc = private_to(BOTTOM.integrity, "alice")
+    assert canonical_call_hash(call, (), BOTTOM) != canonical_call_hash(call, (), pc)
+    traced = ToolCall(call.server_id, call.tool, call.arguments, "c1", "r0", {"trace": "t"})
+    assert canonical_call_hash(call, (), BOTTOM) != canonical_call_hash(traced, (), BOTTOM)
 
 
 def test_call_hash_ignores_request_id_and_label_order() -> None:
     call, _ = call_of(0, "c1")
     other = ToolCall(call.server_id, call.tool, call.arguments, "c1", "different")
     two = (ArgLabel("$['a']", BOTTOM), ArgLabel("$['b']", private_to(BOTTOM.integrity, "x")))
-    assert canonical_call_hash(call, two) == canonical_call_hash(other, tuple(reversed(two)))
+    assert canonical_call_hash(call, two, BOTTOM) == canonical_call_hash(
+        other, tuple(reversed(two)), BOTTOM
+    )
 
 
 # ---- model-based sequences ----------------------------------------------------------------
@@ -277,9 +290,23 @@ def test_auto_deny_counts_and_never_holds() -> None:
     call, call_hash = call_of(0, "c1")
     out = broker.request(call_hash, call, DENIED)
     assert out.status == "denied"
+    assert out.auto_denied
     assert broker.pending() == []
     assert not broker.consume(out.approval_id, call_hash, "c1")
     assert broker.stats().auto_denied == 1
+
+
+def test_only_an_auto_deny_is_marked_auto_denied() -> None:
+    broker = ApprovalBrokerImpl(ManualClock(), ApprovalConfig())
+    call, call_hash = call_of(0, "c1")
+    original = broker.request(call_hash, call, DENIED)
+    broker.approve(original.approval_id)
+    again = broker.request(call_hash, call, DENIED)
+    assert (again.approval_id, again.status, again.auto_denied) == (
+        original.approval_id,
+        "approved",
+        False,
+    )
 
 
 def test_pending_is_capped() -> None:

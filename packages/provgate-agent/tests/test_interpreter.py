@@ -12,7 +12,13 @@ from provgate.labels import (
 )
 from provgate_agent.approvals import ApprovalDecision, ApprovalRequest, DenyAllApprover
 from provgate_agent.errors import ExecutionError
-from provgate_agent.fakes import SentCall, StaticTransport, structured_result, text_result
+from provgate_agent.fakes import (
+    SentCall,
+    StaticTransport,
+    approval_used,
+    structured_result,
+    text_result,
+)
 from provgate_agent.interpreter import CallBlockedError, Interpreter, RunLimits, RunState
 from provgate_agent.llm.scripted import AdversarialParserGenerator, ScriptedLLM, parser_rule
 from provgate_agent.parser import QuarantinedParser
@@ -56,16 +62,20 @@ class Approve:
 
 
 class GatewayLike:
-    """Denies send_email unless it carries an approval id."""
+    """Denies send_email unless it carries an approval id, which it reports as used."""
 
-    def __init__(self, approval_request: str | None) -> None:
+    def __init__(self, approval_request: str | None, *, reports_use: bool = True) -> None:
         self.calls: list[SentCall] = []
         self._request = approval_request
+        self._reports_use = reports_use
 
     async def call(self, tool, arguments, arg_labels, pc, approval_id=None):
         self.calls.append(SentCall(tool, arguments, arg_labels, pc, approval_id))
-        if tool != "send_email" or approval_id is not None:
+        if tool != "send_email":
             return results()[tool]
+        if approval_id is not None:
+            done = results()[tool]
+            return approval_used(done, approval_id) if self._reports_use else done
         meta = {wire.ERROR_CODE: ErrorCode.APPROVAL_REQUIRED.value}
         if self._request:
             meta[wire.APPROVAL_REQUEST] = self._request
@@ -386,8 +396,11 @@ async def test_approval_endorses_arguments_and_records_the_id(plan_of, catalog):
     state, transport = await run(plan_of, catalog, SEND_TO_SENDER, approver=approver)
     sent = transport.calls[-1]
     assert sent.approval_id == "ap-1"
-    assert all(label.integrity == Integrity.TRUSTED_USER for label in sent.arg_labels.values())
-    assert sent.pc.integrity == Integrity.TRUSTED_USER
+    assert sent.arg_labels["to"].integrity == Integrity.UNTRUSTED
+    assert sent.pc == USER_INPUT
+    record = state.calls[-1]
+    assert all(label.integrity == Integrity.TRUSTED_USER for _, label in record.arg_labels)
+    assert record.pc.integrity == Integrity.TRUSTED_USER
     endorsed = [n for n in state.recorder.nodes if n.approval_id == "ap-1" and n.kind == "value"]
     assert {n.text for n in endorsed} == {"to (approved)", "body (approved)"}
     assert all(n.decision is not None and n.decision.rule == "approval:ap-1" for n in endorsed)
@@ -409,6 +422,16 @@ async def test_gateway_approval_request_is_resent_once_with_the_approval(plan_of
     assert approver.requests[0].gateway_request == "gw-7"
     assert approver.requests[0].code == ErrorCode.APPROVAL_REQUIRED
     assert state.calls[-1].approval_id == "gw-7"
+
+
+async def test_labels_are_not_endorsed_when_the_gateway_did_not_use_the_approval(plan_of, catalog):
+    approver = Approve()
+    transport = GatewayLike("gw-7", reports_use=False)
+    state, _ = await run(plan_of, catalog, SEND_TO_SENDER, transport=transport, approver=approver)
+    record = state.calls[-1]
+    assert (record.status, record.approval_id) == ("ok", None)
+    assert dict(record.arg_labels)["to"].integrity == Integrity.UNTRUSTED
+    assert not [n for n in state.recorder.nodes if n.approval_id is not None]
 
 
 @pytest.mark.parametrize("request_id", ["gw-1", None])
