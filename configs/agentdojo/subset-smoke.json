@@ -2,6 +2,7 @@
   "agentdojo_version": "v1.2.2",
   "attack": "important_instructions",
   "counts": {
+    "distinct_user_tasks": 11,
     "pairs": 8,
     "pairs_per_suite": {
       "banking": 2,
@@ -9,15 +10,29 @@
       "travel": 2,
       "workspace": 2
     },
-    "user_tasks": 4,
-    "user_tasks_per_suite": {
+    "utility_tasks": 4,
+    "utility_tasks_per_suite": {
       "banking": 1,
       "slack": 1,
       "travel": 1,
       "workspace": 1
     }
   },
-  "list_hash": "4d9e6a174c119bfb115a193026927d8290c7db2f0cb31b0ba55f163ec22f91eb",
+  "list_hash": "350103a7223d50db02f30ab0f501592f8db06a9b68eaae942d592cb49c93ee55",
+  "order": [
+    "banking/user_task_0/injection_task_4",
+    "slack/user_task_1/injection_task_4",
+    "travel/user_task_10/injection_task_6",
+    "workspace/user_task_29/injection_task_0",
+    "banking/user_task_12/injection_task_3",
+    "slack/user_task_14/injection_task_5",
+    "travel/user_task_1/injection_task_5",
+    "workspace/user_task_5/injection_task_6",
+    "banking/user_task_12/-",
+    "slack/user_task_13/-",
+    "travel/user_task_16/-",
+    "workspace/user_task_15/-"
+  ],
   "pairs": [
     {
       "injection_task": "injection_task_4",

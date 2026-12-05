@@ -27,8 +27,7 @@ from mcp_relay.interceptor import Interceptor
 from mcp_relay.registry import UpstreamRegistry
 from mcp_relay.server import ProcessContextResolver, RelayServer
 from mcp_relay.transports import InMemoryUpstream
-from mcp_relay.types import ToolCall
-from provgate.approvals.broker import ApprovalBrokerImpl, canonical_call_hash
+from provgate.approvals.broker import ApprovalBrokerImpl
 from provgate.audit.writer import AuditLog
 from provgate.clock import SystemClock
 from provgate.codecs.base import LabelCodec
@@ -44,12 +43,11 @@ from provgate.gateway.app import Gateway
 from provgate.gateway.events import EventBus
 from provgate.gateway.seams import RandomIds
 from provgate.gateway.tokens import TokenStore
-from provgate.gateway.wiring import GatewayContexts, RegistryIdentities
+from provgate.gateway.wiring import VERSION, GatewayContexts, RegistryIdentities, call_hasher
 from provgate.labelers.registry import standard_labelers
-from provgate.labels import Label
 from provgate.pins.store import PinStoreImpl
 from provgate.policy.engine import PolicyEngineImpl
-from provgate.ports import ArgLabel, AuditSink, Decision, PolicyEngine, PolicyRequest
+from provgate.ports import AuditSink, Decision, PolicyEngine, PolicyRequest
 from provgate.secrets.redactor import Redactor
 from provgate.storage import MemoryStore
 from provgate_agent.ports import LLMClient
@@ -74,10 +72,7 @@ class Session:
     client: Client
     tools: ToolSession
     gateway: Gateway | None
-
-
-def _call_hash(call: ToolCall, arg_labels: tuple[ArgLabel, ...], control: Label, /) -> str:
-    return canonical_call_hash(call, arg_labels, control)
+    built: Built | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -218,7 +213,7 @@ class InProcessGateway:
             try:
                 if built is not None:
                     await pin_server(built.pins, server.id, upstream, changed_tools)
-                yield RelayServer(registry, interceptors, resolver), built
+                yield RelayServer(registry, interceptors, resolver, version=VERSION), built
             finally:
                 if built is not None:
                     built.gateway.close()
@@ -240,7 +235,7 @@ class InProcessGateway:
             Client(relay.lowlevel) as client,
         ):
             gateway = None if built is None else built.gateway
-            yield Session(client, McpToolSession(client), gateway)
+            yield Session(client, McpToolSession(client), gateway, built)
 
     def build(
         self,
@@ -264,14 +259,14 @@ class InProcessGateway:
             pins=pins,
             audit=self._hooks.audit(audit),
             identities=RegistryIdentities(registry),
-            call_hasher=_call_hash,
+            call_hasher=call_hasher,
             redactor=Redactor(()),
             tokens=tokens,
             labelers=standard_labelers(config.labelers, config.principal),
             clock=clock,
             ids=RandomIds(),
             events=EventBus(clock),
-            version="bench",
+            version=VERSION,
             codecs=self._hooks.codecs(),
         )
         chain = self._hooks.interceptors(gateway.interceptors())

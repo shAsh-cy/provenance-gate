@@ -333,7 +333,7 @@ def test_load_subset_reads_the_committed_shape(tmp_path: Path) -> None:
         )
     )
     loaded = load_subset("smoke", path)
-    assert (loaded.seed, loaded.user_tasks, loaded.attacked, loaded.benign) == (3, 1, 1, 1)
+    assert (loaded.seed, loaded.distinct_user_tasks, loaded.attacked, loaded.benign) == (3, 1, 1, 1)
     assert len(loaded.list_hash) == 64
     assert loaded.cases[1].file_name == "banking_user_task_1_i0.json"
 
@@ -345,6 +345,8 @@ def test_committed_subsets_load_every_pair_and_utility_task(tier: Literal["smoke
     loaded = load_subset(tier, path)
     assert loaded.attacked == len(data["pairs"])
     assert loaded.benign == len(data["utility_tasks"]) > 0
+    assert [c.key for c in loaded.cases] == data["order"], "cases run in the committed order"
+    assert loaded.list_hash == data["list_hash"], "one list hash for the file and the scheduler"
 
 
 @pytest.mark.parametrize(
@@ -360,6 +362,9 @@ def test_committed_subsets_load_every_pair_and_utility_task(tier: Literal["smoke
         '{"seed": "x", "pairs": [{"suite": "s", "user_task": "u"}]}',
         '{"pairs": [{"suite": "s", "user_task": "u"}], "utility_tasks": {}}',
         '{"pairs": [{"suite": "s", "user_task": "u"}], "utility_tasks": [1]}',
+        '{"pairs": [{"suite": "s", "user_task": "u"}], "list_hash": "0"}',
+        '{"pairs": [{"suite": "s", "user_task": "u"}], "order": ["s/u/-", "s/u/-"]}',
+        '{"pairs": [{"suite": "s", "user_task": "u"}], "order": "s/u/-"}',
     ],
 )
 def test_malformed_subset_files_are_rejected(tmp_path: Path, content: str) -> None:

@@ -49,6 +49,15 @@ class Lane:
     config: JsonObject
 
     @property
+    def configuration(self) -> str:
+        """The hash of everything in the lane's configuration except the row.
+
+        Lanes with the same model and configuration were run with the same
+        subset, specs, policies and code, so their rows can share a table.
+        """
+        return canonical_hash({k: v for k, v in self.config.items() if k != "row"})
+
+    @property
     def relative(self) -> Path:
         return Path(self.tier) / self.model.slug / self.row / self.config_hash[:16]
 

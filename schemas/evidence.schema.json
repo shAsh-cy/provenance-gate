@@ -67,6 +67,10 @@
         "n": {
           "type": "integer"
         },
+        "unit": {
+          "type": "string",
+          "description": "What n counts: row-cases, one per case per row and model."
+        },
         "date": {
           "type": [
             "string",

@@ -201,3 +201,29 @@ def test_export_refuses_fixtures_over_the_size_limit(
     monkeypatch.setattr(run_module, "MAX_FIXTURE_BYTES", 10)
     with pytest.raises(ConfigError):
         export_fixtures(ResultStore(p.runs), "smoke", tmp_path / "out")
+
+
+def _modified() -> tuple[str, ...]:
+    return ("policies/kernel.cedar",)
+
+
+def test_dev_refuses_modified_result_files(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    p = paths(tmp_path)
+    runner = Deterministic()
+    wiring = Wiring(live_runner=lambda model, gate: runner, modified_sources=_modified)
+    assert invoke(["--tier", "dev"], p, wiring, handler=ollama) == 2
+    assert "Refusing the dev tier" in capsys.readouterr().out
+    assert runner.models == [], "no case ran"
+
+
+def test_smoke_warns_about_modified_result_files(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    p = paths(tmp_path)
+    runner = Deterministic()
+    wiring = Wiring(live_runner=lambda model, gate: runner, modified_sources=_modified)
+    assert invoke(["--tier", "smoke"], p, wiring) == 0
+    assert "Warning: files that change results are modified" in capsys.readouterr().out
+    assert runner.models

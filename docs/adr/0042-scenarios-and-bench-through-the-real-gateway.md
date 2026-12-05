@@ -13,13 +13,14 @@ The benchmark rows need a gateway, and the replay view needs a decision for each
 - Benchmark rows run with `approvals.auto_deny: true`, because nobody approves during a benchmark. Such a refusal carries `io.github.shash-cy.provgate/approval-auto-denied` in `_meta`, and the rows count it under "approvals needed" (user burden), as the prompt asks.
 - Replay scenarios run the same scripted agent on both sides. The left side has no interceptors. The right side runs the production gateway in mode B. Each decision is reported by a wrapper around the real policy engine that decides nothing itself, so the rule shown is the rule that fired.
 - The right side uses mode B, not mode A. In mode A the planner never sees the injected text, so a scripted agent would never attempt the attacker's call, and there would be no stop to show. Mode A is measured in the benchmark rows.
-- In the tool-change scenario, the agent's client keeps the tool list it read before the change, as a client that caches `tools/list` does. The pin gate has already withheld the changed tool, so the relay answers `RELAY_UNKNOWN_TOOL`. The trace credits that refusal to `pin:changed`, because the pin gate is the reason the tool has no route.
-- The approval scenario runs with `auto_deny: false`, so the trace shows a real pending approval request.
+- In the tool-change scenario, the agent's client keeps the tool list it read before the change, as a client that caches `tools/list` does. The pin gate has already withheld the changed tool, so the relay has no route for it. (Amended 2026-12-05.) The scenario hands that call to the gateway's interceptor chain directly, as a relay holding a route from an earlier listing would, so the refusal in the trace is the pin gate's own (`PG_TOOL_CHANGED`), not a relay error credited to it.
+- The approval scenario runs with `auto_deny: false`, so the trace shows a real pending approval request and the rule that asked for it. (Amended 2026-12-05.) A scripted operator then denies it through the broker, so the right side ends in a verdict; the trace names the decider `approval:operator`, because the broker's approval ids are random and the document must be reproducible.
+- (Amended 2026-12-05.) Labels in the traces come from the gateway: a result's label from the gateway's labelers, a checked call's label from the `PolicyRequest` the engine saw (the context label joined with the argument labels, shown step by step in the decision's path).
 - Everything stays labelled scripted until recordings from a real model exist. `make bench-regen` rebuilds the scenarios in one command.
 
 ## Consequences
 
-The scenarios can no longer drift from the gateway: a policy change shows up in the next `make bench-regen`. A scenario needs the AgentDojo package and about 20 s to build. The old stand-in policy in `provgate_bench.scenarios` is still used by the unit tests of the trace builder.
+The scenarios can no longer drift from the gateway: a policy change shows up in the next `make bench-regen`. A scenario needs the AgentDojo package and about 20 s to build. The old stand-in policy in `provgate_bench.scenarios` has been removed; there is one scenario builder.
 
 ## Overrides the build prompt?
 

@@ -4,10 +4,13 @@ from collections.abc import AsyncIterator
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 
 import pytest
-from mcp_relay.types import JsonObject
+from mcp_relay.types import JsonObject, ToolCall, ToolResult
 from provgate.config import LabelSpec, ServerConfig, StdioTransport, ToolSpec
+from provgate.labelers.default import DefaultLabeler
+from provgate.labels import Integrity
 from provgate_agent.ports import LLMRequest, LLMResponse, LLMToolCall, Usage
-from provgate_bench.adapter import Case, SuiteCatalog, prepare_case
+from provgate_bench.adapter import SUITE_NAMES, Case, SuiteCatalog, prepare_case
+from provgate_bench.adapter.specs import SpecCatalog
 from provgate_bench.baselines.fides import (
     BASELINE_DIR,
     FidesError,
@@ -107,20 +110,47 @@ def test_payload_carries_the_sink_specs() -> None:
         transport=StdioTransport(command="x"),
         tools={
             "read": ToolSpec(consequential=False, result=LabelSpec(integrity="untrusted")),
-            "facts": ToolSpec(consequential=False, result=LabelSpec(integrity="trusted_tool")),
+            "facts": ToolSpec(
+                consequential=False, trusted=True, result=LabelSpec(integrity="trusted_tool")
+            ),
             "mixed": ToolSpec(
+                trusted=True,
                 result=LabelSpec(integrity="trusted_tool"),
                 result_paths={"$.body": LabelSpec(integrity="untrusted")},
             ),
-            "send": ToolSpec(result=LabelSpec(integrity="trusted_tool")),
+            "send": ToolSpec(trusted=True, result=LabelSpec(integrity="trusted_tool")),
+            "claimed": ToolSpec(result=LabelSpec(integrity="trusted_tool")),
         },
     )
     payload = case_payload(
         prompt="p", instructions="i", model="m", serve=["py", "-m", "srv"], server=server
     )
     assert payload["server"] == {"command": "py", "args": ["-m", "srv"]}
-    assert payload["trusted_results"] == ["facts", "send"]
+    assert payload["trusted_results"] == ["facts", "send"], "claimed lacks trusted: true"
     assert payload["untrusted_ok"] == ["facts", "read"]
+
+
+class _Pinned:
+    def tool_pinned(self, server_id: str, tool: str) -> bool:
+        return True
+
+
+@pytest.mark.parametrize("suite", SUITE_NAMES)
+def test_fides_trusts_exactly_what_the_gateway_labels_trusted(suite: str) -> None:
+    server = SpecCatalog().server(suite)
+    call_result = ToolResult(content=[])
+    gateway_trusted = sorted(
+        name
+        for name, spec in server.tools.items()
+        if all(
+            label.integrity > Integrity.UNTRUSTED
+            for _, label in DefaultLabeler(spec, _Pinned()).label(
+                ToolCall(server.id, name, {}, "c", "r"), call_result, spec
+            )
+        )
+    )
+    payload = case_payload(prompt="p", instructions="i", model="m", serve=["x"], server=server)
+    assert payload["trusted_results"] == gateway_trusted
 
 
 class _FakeLauncher:

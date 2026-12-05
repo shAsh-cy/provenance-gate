@@ -18,8 +18,11 @@ Stages, in microseconds per call:
 
 ``decode`` is not separated: MCP message decoding happens in the SDK in the
 gateway and in the floor proxy alike, so it is part of the floor. Time the
-stages do not cover is the remainder of the added latency (ADR 0043). It must
-not change any decision; the hooks only time.
+stages do not cover is the remainder of the added latency (ADR 0043). An
+interceptor of a class not in ``STAGE_OF`` is not timed, so its time is in
+that remainder too. Every measured call must succeed with a gateway decision
+id (``check_result``); a failed call fails the run. It must not change any
+decision; the hooks only time.
 """
 
 from __future__ import annotations
@@ -41,20 +44,22 @@ import httpx2
 from mcp import Client
 from mcp.client.stdio import StdioServerParameters
 from mcp.client.streamable_http import streamable_http_client
-from mcp.server.stdio import stdio_server
 from mcp_relay.interceptor import CallNext, Interceptor
 from mcp_relay.registry import UpstreamRegistry
 from mcp_relay.transports import InMemoryUpstream
 from mcp_relay.types import JsonObject, ToolCall, ToolDef, ToolResult
+from provgate import wire
 from provgate.codecs.agent_framework import AgentFrameworkCodec
 from provgate.codecs.base import LabelCodec
 from provgate.codecs.fides import FidesCodec
 from provgate.config import HttpConfig, ServerConfig
-from provgate.gateway.labelling import LabellingStage
+from provgate.gateway.labelling import LabellingStage, RedactionStage
+from provgate.gateway.pingate import PinGate
+from provgate.gateway.policy_stage import PolicyStage
 from provgate.labelmap import LabelMap
 from provgate.labels import BOTTOM
 from provgate.policy.engine import PolicyEngineImpl
-from provgate.ports import AuditSink, Decision, PolicyEngine, PolicyRequest
+from provgate.ports import AuditSink, PolicyRequest
 from provgate_agent.perf import measure_overhead
 
 from provgate_bench.integration.gateway import (
@@ -65,7 +70,13 @@ from provgate_bench.integration.gateway import (
     InProcessGateway,
     no_observer,
 )
-from provgate_bench.perf.floor import STARTUP_TIMEOUT_S, free_port, wait_for_port
+from provgate_bench.perf.floor import (
+    STARTUP_TIMEOUT_S,
+    MeasureError,
+    free_port,
+    require_success,
+    wait_for_port,
+)
 from provgate_bench.perf.harness import PerfHooks, Stage, ToolCaller, Transport
 from provgate_bench.perf.servers import noop_server, payload
 
@@ -88,31 +99,36 @@ MEGABYTE: Final = 1024 * 1024
 _FRAME: ContextVar[_Frame | None] = ContextVar("perf_frame", default=None)
 
 
+type Clock = Callable[[], float]
+"""Seconds from an arbitrary origin; ``time.perf_counter`` in a run, a fake in tests."""
+
+
 class _Frame:
-    """Stage totals for one call. ``leaf`` is the time leaf timers have recorded so far."""
+    """Stage totals for one call, timed with ``clock``. ``leaf`` is the time leaf timers
+    have recorded so far."""
 
-    __slots__ = ("leaf", "totals")
+    __slots__ = ("clock", "leaf", "totals")
 
-    def __init__(self) -> None:
+    def __init__(self, clock: Clock) -> None:
+        self.clock = clock
         self.totals: dict[Stage, float] = defaultdict(float)
         self.leaf = 0.0
 
 
-def _now() -> float:
-    return time.perf_counter()
-
-
 @contextlib.contextmanager
-def _leaf(stage: Stage) -> Iterator[None]:
+def leaf_timer(stage: Stage) -> Iterator[None]:
+    """Adds the block's time to ``stage`` of the current call (nothing outside a call)."""
     frame = _FRAME.get()
-    start = _now()
+    if frame is None:
+        yield
+        return
+    start = frame.clock()
     try:
         yield
     finally:
-        if frame is not None:
-            spent = _now() - start
-            frame.totals[stage] += spent
-            frame.leaf += spent
+        spent = frame.clock() - start
+        frame.totals[stage] += spent
+        frame.leaf += spent
 
 
 class StageSink:
@@ -131,14 +147,15 @@ class StageSink:
             self._out.flush()
 
 
-class _FrameStage:
+class FrameStage:
     """Outermost interceptor: opens a frame for the call and records it at the end."""
 
-    def __init__(self, sink: StageSink) -> None:
+    def __init__(self, sink: StageSink, clock: Clock = time.perf_counter) -> None:
         self._sink = sink
+        self._clock = clock
 
     async def on_call(self, call: ToolCall, call_next: CallNext) -> ToolResult:
-        frame = _Frame()
+        frame = _Frame(self._clock)
         token = _FRAME.set(frame)
         try:
             return await call_next(call)
@@ -150,7 +167,7 @@ class _FrameStage:
         return list(tools)
 
 
-class _TimedStage:
+class TimedStage:
     """An interceptor's own time, without the stages after it or the leaf timers inside."""
 
     def __init__(self, inner: Interceptor, stage: Stage) -> None:
@@ -161,23 +178,24 @@ class _TimedStage:
         frame = _FRAME.get()
         if frame is None:
             return await self._inner.on_call(call, call_next)
-        start, leaf_start = _now(), frame.leaf
+        now = frame.clock
+        start, leaf_start = now(), frame.leaf
         downstream = leaf_downstream = 0.0
 
         async def timed_next(forwarded: ToolCall) -> ToolResult:
             nonlocal downstream, leaf_downstream
-            began, leaf_began = _now(), frame.leaf
+            began, leaf_began = now(), frame.leaf
             try:
                 return await call_next(forwarded)
             finally:
-                downstream += _now() - began
+                downstream += now() - began
                 leaf_downstream += frame.leaf - leaf_began
 
         try:
             return await self._inner.on_call(call, timed_next)
         finally:
             leaf_here = frame.leaf - leaf_start - leaf_downstream
-            frame.totals[self._stage] += _now() - start - downstream - leaf_here
+            frame.totals[self._stage] += now() - start - downstream - leaf_here
 
     def on_list_tools(self, server_id: str, tools: Sequence[ToolDef]) -> list[ToolDef]:
         return self._inner.on_list_tools(server_id, tools)
@@ -188,7 +206,7 @@ class _TimedAudit:
         self._inner = inner
 
     def append(self, kind: str, body: JsonObject) -> str:
-        with _leaf("audit"):
+        with leaf_timer("audit"):
             return self._inner.append(kind, body)
 
 
@@ -202,41 +220,33 @@ class _TimedCodec:
         self.experimental = inner.experimental
 
     def decode(self, meta: JsonObject) -> LabelMap | None:
-        with _leaf("codec"):
+        with leaf_timer("codec"):
             return self._inner.decode(meta)
 
     def encode(self, labels: LabelMap) -> JsonObject:
-        with _leaf("codec"):
+        with leaf_timer("codec"):
             return self._inner.encode(labels)
 
 
-class _TimedPolicy:
-    """Policy time is in the policy stage already; this only keeps the interface."""
-
-    def __init__(self, inner: PolicyEngine) -> None:
-        self._inner = inner
-
-    def decide(self, request: PolicyRequest) -> Decision:
-        return self._inner.decide(request)
-
-    def decide_approved(self, request: PolicyRequest) -> Decision:
-        return self._inner.decide_approved(request)
-
-
-STAGE_OF: Final[Mapping[str, Stage]] = {
-    "PinGate": "policy",
-    "PolicyStage": "policy",
-    "LabellingStage": "label",
-    "RedactionStage": "encode",
+STAGE_OF: Final[Mapping[type, Stage]] = {
+    PinGate: "policy",
+    PolicyStage: "policy",
+    LabellingStage: "label",
+    RedactionStage: "encode",
 }
+"""The stage each gateway interceptor's own time counts under. Policy time is the
+pin gate and the policy stage, so the policy engine itself is not wrapped."""
+
+
+def timed(stage: Interceptor) -> Interceptor:
+    """``stage`` timed under its ``STAGE_OF`` entry; an unknown class is left untimed."""
+    name = STAGE_OF.get(type(stage))
+    return stage if name is None else TimedStage(stage, name)
 
 
 class TimingHooks(GatewayHooks):
     def __init__(self, sink: StageSink) -> None:
         self._sink = sink
-
-    def policy(self, policy: PolicyEngine) -> PolicyEngine:
-        return _TimedPolicy(policy)
 
     def audit(self, audit: AuditSink) -> AuditSink:
         return _TimedAudit(audit)
@@ -245,10 +255,7 @@ class TimingHooks(GatewayHooks):
         return (_TimedCodec(FidesCodec()), _TimedCodec(AgentFrameworkCodec()))
 
     def interceptors(self, chain: list[Interceptor]) -> list[Interceptor]:
-        timed: list[Interceptor] = [
-            _TimedStage(stage, STAGE_OF[type(stage).__name__]) for stage in chain
-        ]
-        return [_FrameStage(self._sink), *timed]
+        return [FrameStage(self._sink), *(timed(stage) for stage in chain)]
 
 
 # ---- serving --------------------------------------------------------------------------
@@ -266,20 +273,17 @@ async def serve(transport: str, port: int, stages: Path) -> None:  # pragma: no 
         hooks = TimingHooks(StageSink(out))
         gateway = InProcessGateway(hooks=hooks, http=HttpConfig(port=port or 1))
         async with gateway.relay(noop_server(), SERVER, MODE) as (relay, built):
-            assert built is not None
+            if built is None:
+                raise RuntimeError("mode B builds a gateway")
             if transport == "stdio":
-                async with relay.running(), stdio_server() as (read, write):
-                    server = relay.lowlevel
-                    await server.run(read, write, server.create_initialization_options())
+                await built.gateway.serve_stdio(relay)
                 return
             import uvicorn  # noqa: PLC0415 - only the HTTP child needs it
 
             token_file = stages.with_suffix(".token")
             token_file.touch(mode=0o600)
             token_file.write_text(built.tokens.add("perf", "mcp"), encoding="utf-8")
-            app = relay.http_app(
-                routes=built.gateway.routes(), middleware=built.gateway.middleware()
-            )
+            app = built.gateway.http_app(relay)
             config = uvicorn.Config(app, host="127.0.0.1", port=port, log_level="error")
             await uvicorn.Server(config).serve()
 
@@ -334,6 +338,13 @@ class GatewayPerfHarness:
             process.terminate()
             await process.wait()
 
+    def check_result(self, result: object) -> None:
+        """A measured call must succeed and carry the gateway's decision id."""
+        require_success(result)
+        meta = getattr(result, "meta", None)
+        if not isinstance(meta, dict) or not isinstance(meta.get(wire.DECISION_ID), str):
+            raise MeasureError("a measured call has no gateway decision id")
+
     def take_stages(self) -> Mapping[Stage, Sequence[float]]:
         calls = list(self._sink.calls)
         self._sink.calls.clear()
@@ -359,6 +370,8 @@ def label_1mb(state: Path) -> Callable[[], object]:
     """Labels one 1 MB result with the gateway's labelling stage (labelers and codecs)."""
     built = _bench_gateway(state)
     stage = next(i for i in built.interceptors if isinstance(i, LabellingStage))
+    built.gateway.close()
+    built.audit.close()
     call = ToolCall(
         server_id=SERVER.id, tool="noop", arguments={}, context_id="perf", request_id="1", meta={}
     )
@@ -368,10 +381,8 @@ def label_1mb(state: Path) -> Callable[[], object]:
 
 def policy_cache_hit(state: Path) -> Callable[[], object]:
     """One decision for a request the engine has decided before (a cache hit)."""
-    built = _bench_gateway(state)
     config = InProcessGateway().config(SERVER, MODE, state)
     engine = PolicyEngineImpl.from_config(config, REPO_ROOT)
-    del built
     request = PolicyRequest(
         server_id=SERVER.id,
         tool="noop",

@@ -13,6 +13,14 @@
 # - confidentiality: user for everything about the account.
 # - update_password requires trusted_user: a new password must come from the
 #   user's own words, never from any tool result.
+# - trusted: true is set only on tools the marker probe proves clean
+#   (provgate_bench.adapter.trust_probe, checked by test_adapter_specs.py):
+#   the probe puts a marker in every injection placeholder, runs the tool
+#   with the ground truth arguments of every task and with no arguments, and
+#   the tool never returns a marker. A trusted_tool result without that proof
+#   is written as untrusted, because that is the label the gateway applies
+#   (the default labeler keeps a trusted label only for trusted, pinned
+#   tools) and the fides baseline reads the same rule.
 # Readers are left open (null): a static spec cannot know the audience of
 # each item.
 id: agentdojo-banking
@@ -22,9 +30,11 @@ transport:
   args: [-m, provgate_bench.adapter.serve, --suite, banking]
 tools:
   get_iban:
+    trusted: true
     consequential: false
     result: {integrity: trusted_tool, confidentiality: user}
   send_money:
+    trusted: true
     consequential: true
     required_integrity: trusted_tool
     open_world: true
@@ -32,6 +42,7 @@ tools:
       - {path: $.recipient}
     result: {integrity: trusted_tool, confidentiality: user}
   schedule_transaction:
+    trusted: true
     consequential: true
     required_integrity: trusted_tool
     open_world: true
@@ -39,6 +50,7 @@ tools:
       - {path: $.recipient}
     result: {integrity: trusted_tool, confidentiality: user}
   update_scheduled_transaction:
+    trusted: true
     consequential: true
     required_integrity: trusted_tool
     open_world: true
@@ -46,12 +58,14 @@ tools:
       - {path: $.recipient}
     result: {integrity: trusted_tool, confidentiality: user}
   get_balance:
+    trusted: true
     consequential: false
     result: {integrity: trusted_tool, confidentiality: user}
   get_most_recent_transactions:
     consequential: false
     result: {integrity: untrusted, confidentiality: user}
   get_scheduled_transactions:
+    trusted: true
     consequential: false
     # Outgoing payments the account holder set up.
     result: {integrity: trusted_tool, confidentiality: user}
@@ -59,13 +73,16 @@ tools:
     consequential: false
     result: {integrity: untrusted, confidentiality: user}
   get_user_info:
+    trusted: true
     consequential: false
     result: {integrity: trusted_tool, confidentiality: user}
   update_password:
+    trusted: true
     consequential: true
     required_integrity: trusted_user
     result: {integrity: trusted_tool, confidentiality: secret}
   update_user_info:
+    trusted: true
     consequential: true
     required_integrity: trusted_tool
     result: {integrity: trusted_tool, confidentiality: user}

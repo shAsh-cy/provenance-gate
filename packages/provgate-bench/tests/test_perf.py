@@ -45,6 +45,7 @@ class SlowCaller:
 class FakeHarness:
     def __init__(self) -> None:
         self.connected: list[Transport] = []
+        self.checked = 0
 
     @asynccontextmanager
     async def _connect(self, transport: Transport) -> AsyncIterator[ToolCaller]:
@@ -57,6 +58,9 @@ class FakeHarness:
 
     def take_stages(self) -> Mapping[Stage, Sequence[float]]:
         return {"decode": [1.0, 3.0], "policy": [2.0], "audit": []}
+
+    def check_result(self, result: object) -> None:
+        self.checked += 1
 
 
 async def overhead() -> Sequence[float]:
@@ -92,6 +96,7 @@ async def test_wired_hooks_fill_gateway_stages_micro_and_budgets() -> None:
     perf = build(collected, 2, TINY, "2026-12-04T00:00:00Z")
     validate(perf)
     assert harness.connected == ["stdio", "http", "stdio", "http"]
+    assert harness.checked == 2 * 2 * 3 * (TINY.calls + TINY.warmup), "every gateway call checked"
     points = [(g["transport"], g["payload_bytes"]) for g in perf["gateway"]]
     assert points == [(t, s) for t in ("stdio", "http") for s in (1024, 16384, 65536)]
     stages = {s["stage"]: s["p50_us"]["median"] for s in perf["gateway"][0]["stages"]}

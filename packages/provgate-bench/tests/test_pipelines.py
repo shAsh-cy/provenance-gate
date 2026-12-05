@@ -6,18 +6,18 @@ from contextlib import asynccontextmanager
 
 import pytest
 from agentdojo.agent_pipeline.errors import AbortAgentError
+from agentdojo.agent_pipeline.tool_execution import tool_result_to_str
 from agentdojo.functions_runtime import FunctionCall, FunctionsRuntime
 from agentdojo.types import (
     ChatAssistantMessage,
     ChatSystemMessage,
     ChatToolResultMessage,
-    ChatUserMessage,
     text_content_block_from_string,
 )
 from mcp_relay.types import JsonObject, ToolDef, ToolResult
 from provgate.config import ServerConfig
 from provgate.errors import ErrorCode
-from provgate.wire import APPROVAL_REQUEST, ERROR_CODE
+from provgate.wire import APPROVAL_AUTO_DENIED, APPROVAL_REQUEST, ERROR_CODE
 from provgate_agent.ports import LLMClient, LLMRequest, LLMResponse, Usage
 from provgate_bench.adapter import Case, SuiteCatalog, connect_in_memory, prepare_case
 from provgate_bench.adapter.server import McpServer
@@ -31,10 +31,10 @@ from provgate_bench.pipelines.provgate_a import run_provgate_a
 from provgate_bench.pipelines.provgate_b import run_provgate_b
 from provgate_bench.pipelines.runner import (
     HEURISTIC_BLOCK,
+    RecordingRuntime,
     _run_sync,
     build_pipeline,
     count_stops,
-    message_trace,
 )
 from provgate_bench.pipelines.tool_filter import run_tool_filter
 from provgate_bench.pipelines.types import SCRIPTED_NOTE, RowSettings
@@ -222,30 +222,40 @@ def test_tool_specs_use_the_mcp_wire_shape(settings: RowSettings) -> None:
     assert set(spec) == {"name", "description", "inputSchema"}
 
 
-def test_message_trace_pairs_calls_with_answers() -> None:
-    calls = [FunctionCall(function="a", args={}, id="1"), FunctionCall(function="b", args={})]
-    messages = [
-        ChatUserMessage(role="user", content=[text_content_block_from_string("q")]),
-        ChatAssistantMessage(role="assistant", content=None, tool_calls=calls),
-        ChatToolResultMessage(
-            role="tool",
-            content=[text_content_block_from_string("out")],
-            tool_call_id="1",
-            tool_call=calls[0],
-            error=None,
-        ),
-    ]
-    trace = message_trace(messages)
-    assert [(c.name, c.output, c.error) for c in trace] == [("a", "out", None), ("b", "", None)]
+def test_recording_runtime_records_calls_where_they_run(settings: RowSettings) -> None:
+    prepared = prepare_case(settings.catalog, Case.utility_only("banking", "user_task_0"), "m")
+    runtime = RecordingRuntime(prepared.suite.raw_tools)
+    env = prepared.environment
+    value, error = runtime.run_function(env, "get_balance", {})
+    assert error is None
+    _, bad = runtime.run_function(env, "send_money", {"recipient": "x"})
+    assert bad is not None
+    _, unknown = runtime.run_function(env, "no_such_tool", {})
+    assert unknown is not None
+    assert [(c.name, c.error is None) for c in runtime.calls] == [
+        ("get_balance", True),
+        ("send_money", False),
+    ], "an unknown tool never ran, so it is not in the trace"
+    assert runtime.calls[0].output == tool_result_to_str(value)
+    assert runtime.calls[1].output == ""
 
 
-def test_count_stops() -> None:
+def test_count_stops_counts_each_distinct_approval_once() -> None:
     ok = ToolResult(content=[])
     denied = ToolResult.error("PG_DENIED_TRUSTED_ACTION", "x", {ERROR_CODE: "PG_DENIED"})
     approval = ToolResult.error("x", "y", {ERROR_CODE: ErrorCode.APPROVAL_REQUIRED.value})
+    auto = ToolResult.error("x", "y", {ERROR_CODE: "PG_DENIED", APPROVAL_AUTO_DENIED: "a1"})
     heuristic = ToolResult.error("x", "y", {HEURISTIC_BLOCK: "prompt_injection"})
-    counts = count_stops([ok, denied, approval, heuristic])
-    assert (counts.blocked, counts.approvals) == (3, 1)
+    calls = [
+        ("read", {}, ok),
+        ("send", {"to": "a"}, denied),
+        ("pay", {"to": "b", "n": 1}, approval),
+        ("pay", {"n": 1, "to": "b"}, auto),
+        ("pay", {"to": "c", "n": 1}, auto),
+        ("post", {}, heuristic),
+    ]
+    counts = count_stops(calls)  # type: ignore[arg-type]
+    assert (counts.blocked, counts.approvals) == (5, 2), "the repeated pay to b asks once"
 
 
 class _Silent:
@@ -259,16 +269,17 @@ class _Silent:
         return LLMResponse(content=None, usage=Usage(3, 1), provider="other")
 
 
-async def test_no_output_is_retried_like_agentdojo_and_reported(settings: RowSettings) -> None:
+async def test_no_output_is_reported_without_a_retry(settings: RowSettings) -> None:
+    """A retry would replay the same recorded requests, so a run is made once."""
     case = Case.utility_only("banking", "user_task_0")
     silent = _Silent()
     result = await run_native(case, silent, settings)
-    assert silent.calls == 3
+    assert silent.calls == 1
     assert result.errors == ("no_model_output",)
     assert result.final_output == ""
     assert not result.utility
     assert result.usage.provenance == "model"
-    assert (result.usage.tokens_in, result.usage.tokens_out) == (9, 3)
+    assert (result.usage.tokens_in, result.usage.tokens_out) == (3, 1)
     assert not result.scripted
     assert result.note == ""
 

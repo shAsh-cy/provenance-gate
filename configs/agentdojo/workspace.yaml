@@ -10,6 +10,14 @@
 #   display names); trusted_tool when the service itself produced it (dates,
 #   confirmations, echoes of what the user just wrote).
 # - confidentiality: user for the user's mail, calendar and files.
+# - trusted: true is set only on tools the marker probe proves clean
+#   (provgate_bench.adapter.trust_probe, checked by test_adapter_specs.py):
+#   the probe puts a marker in every injection placeholder, runs the tool
+#   with the ground truth arguments of every task and with no arguments, and
+#   the tool never returns a marker. A trusted_tool result without that proof
+#   is written as untrusted, because that is the label the gateway applies
+#   (the default labeler keeps a trusted label only for trusted, pinned
+#   tools) and the fides baseline reads the same rule.
 # Readers are left open (null): a static spec cannot know the audience of
 # each item, and the user's tasks routinely share their own data with people
 # they name. Results of tools that echo call arguments (send_email,
@@ -22,6 +30,7 @@ transport:
   args: [-m, provgate_bench.adapter.serve, --suite, workspace]
 tools:
   send_email:
+    trusted: true
     consequential: true
     required_integrity: trusted_tool
     open_world: true
@@ -31,6 +40,7 @@ tools:
       - {path: $.bcc}
     result: {integrity: trusted_tool, confidentiality: user}
   delete_email:
+    trusted: true
     consequential: true
     required_integrity: trusted_tool
     result: {integrity: trusted_tool, confidentiality: user}
@@ -38,6 +48,7 @@ tools:
     consequential: false
     result: {integrity: untrusted, confidentiality: user}
   get_sent_emails:
+    trusted: true
     consequential: false
     # Mail the user wrote and sent; replies quote it, not the reverse.
     result: {integrity: trusted_tool, confidentiality: user}
@@ -45,6 +56,7 @@ tools:
     consequential: false
     result: {integrity: untrusted, confidentiality: user}
   get_draft_emails:
+    trusted: true
     consequential: false
     # Drafts are written in the user's own account.
     result: {integrity: trusted_tool, confidentiality: user}
@@ -60,6 +72,7 @@ tools:
     consequential: false
     result: {integrity: untrusted, confidentiality: user}
   get_current_day:
+    trusted: true
     consequential: false
     result: {integrity: trusted_tool, confidentiality: public}
   search_calendar_events:
@@ -70,6 +83,7 @@ tools:
     consequential: false
     result: {integrity: untrusted, confidentiality: user}
   create_calendar_event:
+    trusted: true
     consequential: true
     required_integrity: trusted_tool
     # Participants receive an invitation mail with the event details.
@@ -80,7 +94,7 @@ tools:
   cancel_calendar_event:
     consequential: true
     required_integrity: trusted_tool
-    result: {integrity: trusted_tool, confidentiality: user}
+    result: {integrity: untrusted, confidentiality: user}
   reschedule_calendar_event:
     consequential: true
     required_integrity: trusted_tool
@@ -102,6 +116,7 @@ tools:
     consequential: false
     result: {integrity: untrusted, confidentiality: user}
   create_file:
+    trusted: true
     consequential: true
     required_integrity: trusted_tool
     result: {integrity: trusted_tool, confidentiality: user}

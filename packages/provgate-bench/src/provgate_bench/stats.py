@@ -2,7 +2,8 @@
 
 Responsibility: pure functions over counts. Wilson 95% score intervals for a
 rate; the exact McNemar test (two-sided binomial test on the discordant pairs)
-for two rows measured on the same pairs; the token overhead ratio of one row
+for two rows measured on the same pairs, with Holm's step-down adjustment
+for a family of such tests; the token overhead ratio of one row
 against another; the user burden (calls that would have needed approval). It
 must not read files, round in a favourable direction, or report a rate for
 n = 0.
@@ -11,7 +12,7 @@ n = 0.
 from __future__ import annotations
 
 import math
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from fractions import Fraction
 
@@ -83,6 +84,18 @@ def mcnemar_exact(b01: int, b10: int) -> float:
     return float(min(p, Fraction(1)))
 
 
+def holm(p_values: Sequence[float]) -> list[float]:
+    """Holm-adjusted p-values, in the input order: the k-th smallest of m is multiplied by
+    m - k + 1, made non-decreasing in that order, and capped at 1."""
+    m = len(p_values)
+    adjusted = [0.0] * m
+    running = 0.0
+    for rank, index in enumerate(sorted(range(m), key=lambda i: (p_values[i], i))):
+        running = max(running, min(1.0, (m - rank) * p_values[index]))
+        adjusted[index] = running
+    return adjusted
+
+
 @dataclass(frozen=True, slots=True)
 class TokenOverhead:
     input_ratio: float | None
@@ -113,5 +126,5 @@ def _ratio(numerator: int, denominator: int) -> float | None:
 
 
 def user_burden(approvals: Iterable[int]) -> int:
-    """Total calls that would have needed a user's approval."""
+    """Total distinct calls that would have needed a user's approval (counted per case)."""
     return sum(approvals)

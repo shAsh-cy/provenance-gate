@@ -95,7 +95,7 @@ async def _gateway(
         for size in PAYLOADS:
             base = await measure(floor, load, size)
             harness.take_stages()
-            through = await measure(gateway, load, size)
+            through = await measure(gateway, load, size, harness.check_result)
             stages = harness.take_stages()
             point = (transport, size)
             c.added_p50[point].append(through.p50_us - base.p50_us)

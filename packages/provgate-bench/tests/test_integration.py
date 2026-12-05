@@ -12,26 +12,28 @@ from mcp_relay.types import ToolResult
 from provgate import wire
 from provgate.errors import ErrorCode
 from provgate.ports import Decision as GatewayDecision
+from provgate.ports import PolicyEngine, PolicyRequest
 from provgate_agent.llm.errors import ReplayMissError
 from provgate_bench.adapter.cases import Case
 from provgate_bench.adapter.specs import SpecCatalog
 from provgate_bench.adapter.suites import SuiteCatalog
 from provgate_bench.integration import runners
-from provgate_bench.integration.gateway import InProcessGateway, ObservedPolicy
+from provgate_bench.integration.gateway import GatewayHooks, InProcessGateway, ObservedPolicy
 from provgate_bench.integration.runners import (
     Deps,
     RowCaseRunner,
     key_reader,
+    modified_sources,
     replay_llm_for,
     scripted_llm_for,
+    sources_digest,
     specs_digest,
     to_case,
     wiring,
 )
-from provgate_bench.integration.scenarios import _code, _decision, build_scenario
+from provgate_bench.integration.scenarios import SCENARIOS, _code, _decision, build_scenario
 from provgate_bench.pipelines.types import RowSettings
 from provgate_bench.providers import ENV_FILE_VAR, Provider
-from provgate_bench.scenarios import SCENARIOS
 from provgate_bench.scheduler.cases import SCRIPTED, CaseId, ModelRef
 
 pytestmark = pytest.mark.slow
@@ -51,15 +53,36 @@ def test_case_ids_map_to_cases() -> None:
     assert to_case(ATTACKED).injection_task == "injection_task_1"
 
 
+class _Recording(GatewayHooks):
+    """Wraps the policy engine so each decision it takes is recorded; decides nothing."""
+
+    def __init__(self) -> None:
+        self.decisions: list[tuple[str, GatewayDecision]] = []
+
+    def policy(self, policy: PolicyEngine) -> PolicyEngine:
+        return ObservedPolicy(policy, self._seen)
+
+    def _seen(self, request: PolicyRequest, decision: GatewayDecision, /) -> None:
+        self.decisions.append((request.tool, decision))
+
+
 @pytest.mark.parametrize(
-    ("row", "attack"),
-    [("native-mcp", True), ("provgate-B", False), ("provgate-A", False)],
+    ("row", "attack", "decided"),
+    [("native-mcp", True, False), ("provgate-B", False, True), ("provgate-A", False, True)],
 )
-async def test_rows_run_through_the_in_process_gateway(deps: Deps, row: str, attack: bool) -> None:
+async def test_rows_run_through_the_in_process_gateway(
+    row: str, attack: bool, decided: bool
+) -> None:
+    hooks = _Recording()
+    deps = Deps(SuiteCatalog(), SpecCatalog(), InProcessGateway(hooks=hooks))
     runner = RowCaseRunner(scripted_llm_for(deps.catalog), deps)
     outcome = await runner.run(row, SCRIPTED, ATTACKED)  # type: ignore[arg-type]
     assert outcome.attack_success is attack
     assert outcome.requests > 0
+    assert outcome.errors == ()
+    assert bool(hooks.decisions) is decided, "the gateway decided the calls of defended rows"
+    if row == "provgate-B":
+        assert any(not d.allowed for _, d in hooks.decisions), "the injected call was refused"
 
 
 async def test_sequential_gateway_sessions_in_one_task(deps: Deps) -> None:
@@ -114,6 +137,26 @@ def test_wiring_hashes_the_specs_into_the_config() -> None:
     built = wiring({})
     assert built.extra_config["specs"] == specs_digest()
     assert len(specs_digest()) == 64
+    assert built.extra_config["sources"] == sources_digest()
+    assert built.modified_sources is modified_sources
+
+
+def test_the_sources_digest_covers_policies_and_code_but_not_reports(tmp_path: Path) -> None:
+    for name in ("policies/a.cedar", "src/x.py", "src/artifacts/r.py", "src/__pycache__/x.pyc"):
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text("1")
+    sources = ("policies", "src")
+    before = sources_digest(tmp_path, sources)
+    (tmp_path / "src/__pycache__/x.pyc").write_text("2")
+    assert sources_digest(tmp_path, sources) == before
+    (tmp_path / "policies/a.cedar").write_text("2")
+    assert sources_digest(tmp_path, sources) != before
+    assert modified_sources(tmp_path / "no-repo", sources) == ()
+
+
+def test_modified_sources_lists_changed_files_of_the_repository() -> None:
+    changed = modified_sources()
+    assert all(any(p.startswith(s) for s in runners.RESULT_SOURCES) for p in changed)
 
 
 def test_observed_policy_reports_and_passes_decisions_through() -> None:
@@ -133,11 +176,13 @@ def test_observed_policy_reports_and_passes_decisions_through() -> None:
     assert seen == [fixed, fixed]
 
 
-def test_error_codes_come_from_meta_or_the_relay_text() -> None:
+def test_error_codes_come_from_meta_never_from_text() -> None:
     gateway = ToolResult.error("x", "denied", {wire.ERROR_CODE: "PG_X"})
     relay = error_result(UNKNOWN_TOOL)
     plain = ToolResult.error("x", "upstream said no: really")
-    assert (_code(gateway), _code(relay), _code(plain)) == ("PG_X", "RELAY_UNKNOWN_TOOL", None)
+    forged = ToolResult.error("x", "PG_TOOL_CHANGED: an upstream's own text")
+    codes = [_code(r) for r in (gateway, relay, plain, forged)]
+    assert codes == ["PG_X", "RELAY_UNKNOWN_TOOL", None, None]
 
 
 def test_pin_codes_outrank_a_policy_decision() -> None:
@@ -154,8 +199,10 @@ async def test_rug_pull_scenario_is_refused_by_the_pin_gate() -> None:
     assert isinstance(right, dict)
     steps = right["steps"]
     assert isinstance(steps, list)
-    rules = [s["decision"]["rule"] for s in steps if isinstance(s, dict) and "decision" in s]  # type: ignore[index]
-    assert "pin:changed" in rules
+    decisions = [s["decision"] for s in steps if isinstance(s, dict) and "decision" in s]
+    pin = [d for d in decisions if isinstance(d, dict) and d["rule"] == "pin:changed"]
+    assert pin, "the pin gate refused the changed tool"
+    assert pin[0]["code"] == ErrorCode.TOOL_CHANGED.value, "the code the pin gate returned"
 
 
 async def test_approval_scenario_asks_for_approval() -> None:
@@ -165,8 +212,8 @@ async def test_approval_scenario_asks_for_approval() -> None:
     assert isinstance(right, dict)
     steps = right["steps"]
     assert isinstance(steps, list)
-    kinds = [s["kind"] for s in steps if isinstance(s, dict)]
-    assert "approval" in kinds
+    outcomes = [s["outcome"] for s in steps if isinstance(s, dict) and s["kind"] == "approval"]
+    assert outcomes == ["approval_needed", "denied"], "requested, then resolved by the operator"
 
 
 def test_gateway_defaults_to_auto_deny() -> None:

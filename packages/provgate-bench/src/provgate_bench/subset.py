@@ -5,12 +5,19 @@ Usage: ``python -m provgate_bench.subset --seed N [--out DIR]``
 Responsibility: choose the dev tier (60 injection pairs, 15 per suite; 40
 utility tasks, 10 per suite) and the smoke tier (8 pairs, 2 per suite; 4
 utility tasks, 1 per suite, both drawn from the dev tier), and write them to
-``configs/agentdojo/subset-dev.json`` and ``subset-smoke.json`` with a
-content hash; also list the full tier (every pair and every user task) for
-dry runs. Pairs are stratified across injection tasks (quotas differ by at
-most one) and attack positions (the injection vectors a user task exposes,
-the placeholders its ground truth reads), and user tasks are spread across
-positions too. Same seed, same bytes. It must not run any agent.
+``configs/agentdojo/subset-dev.json`` and ``subset-smoke.json`` with the list
+hash the scheduler uses (``subset_list_hash``); also list the full tier
+(every pair and every user task) for dry runs. Pairs are stratified across
+injection tasks (quotas differ by at most one) and attack positions (the
+injection vectors a user task exposes, the placeholders its ground truth
+reads), and user tasks are spread across positions too.
+
+Each file also holds the run ``order``: within a suite the pairs and the
+utility tasks are each shuffled with the seed and merged so that attacked
+and utility cases stay in proportion at every prefix; the suites then take
+turns, one case each. A run that stops partway has therefore measured every
+suite and both kinds of case in about the planned proportions. Same seed,
+same bytes. It must not run any agent.
 """
 
 from __future__ import annotations
@@ -24,12 +31,11 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from provgate.canonical import canonical_hash
-
 from provgate_bench.adapter.cases import Case
 from provgate_bench.adapter.specs import CONFIG_DIR
 from provgate_bench.adapter.suites import AGENTDOJO_VERSION, ATTACK_NAME, SuiteCatalog
 from provgate_bench.adapter.values import JsonObject, JsonValue
+from provgate_bench.scheduler.cases import CaseId, subset_list_hash
 
 SCHEMA = "provgate.subset/1"
 DEFAULT_SEED = 1
@@ -55,6 +61,10 @@ class Pair:
     def case(self) -> Case:
         return Case.attacked(self.suite, self.user_task, self.injection_task)
 
+    @property
+    def key(self) -> str:
+        return CaseId(self.suite, self.user_task, self.injection_task).key
+
 
 @dataclass(frozen=True, slots=True, order=True)
 class Task:
@@ -66,6 +76,10 @@ class Task:
 
     def case(self) -> Case:
         return Case.utility_only(self.suite, self.user_task)
+
+    @property
+    def key(self) -> str:
+        return CaseId(self.suite, self.user_task).key
 
 
 @dataclass(frozen=True, slots=True)
@@ -88,12 +102,13 @@ class SuiteUniverse:
 
 @dataclass(frozen=True, slots=True)
 class Tier:
-    """A list of pairs and utility tasks, with its seed and content hash."""
+    """A list of pairs and utility tasks, its run order (case keys), seed and list hash."""
 
     name: str
     seed: int | None
     pairs: tuple[Pair, ...]
     tasks: tuple[Task, ...]
+    order: tuple[str, ...] = ()
 
     def cases(self) -> list[Case]:
         """Utility cases, then attacked cases, each sorted."""
@@ -102,20 +117,27 @@ class Tier:
     def content(self) -> JsonObject:
         pairs: list[JsonValue] = [_pair_json(p) for p in self.pairs]
         tasks: list[JsonValue] = [_task_json(t) for t in self.tasks]
-        return {"pairs": pairs, "utility_tasks": tasks}
+        content: JsonObject = {"pairs": pairs, "utility_tasks": tasks}
+        if self.order:
+            content["order"] = list[JsonValue](self.order)
+        return content
 
     @property
     def list_hash(self) -> str:
-        return canonical_hash(self.content())
+        return subset_list_hash(self.content())
 
     def to_json(self) -> JsonObject:
         per_suite = Counter(p.suite for p in self.pairs)
         per_suite_tasks = Counter(t.suite for t in self.tasks)
+        distinct = {(p.suite, p.user_task) for p in self.pairs} | {
+            (t.suite, t.user_task) for t in self.tasks
+        }
         counts: JsonObject = {
             "pairs": len(self.pairs),
-            "user_tasks": len(self.tasks),
+            "utility_tasks": len(self.tasks),
+            "distinct_user_tasks": len(distinct),
             "pairs_per_suite": dict(sorted(per_suite.items())),
-            "user_tasks_per_suite": dict(sorted(per_suite_tasks.items())),
+            "utility_tasks_per_suite": dict(sorted(per_suite_tasks.items())),
         }
         return {
             "schema": SCHEMA,
@@ -216,6 +238,42 @@ def pick_tasks(candidates: Sequence[Task], count: int, rng: random.Random) -> li
     return sorted(chosen)
 
 
+def _proportional(attacked: Sequence[str], utility: Sequence[str]) -> list[str]:
+    """Merge two lists so that every prefix holds them in about the overall proportion."""
+    total = len(attacked) + len(utility)
+    out: list[str] = []
+    a = u = 0
+    for k in range(1, total + 1):
+        behind = a * total < k * len(attacked)
+        if a < len(attacked) and (behind or u == len(utility)):
+            out.append(attacked[a])
+            a += 1
+        else:
+            out.append(utility[u])
+            u += 1
+    return out
+
+
+def run_order(pairs: Sequence[Pair], tasks: Sequence[Task], seed: int) -> tuple[str, ...]:
+    """The seeded interleaved run order: suites in turn, attacked and utility in proportion."""
+    per_suite: list[list[str]] = []
+    for suite in sorted({p.suite for p in pairs} | {t.suite for t in tasks}):
+        rng = _rng(seed, suite, "order")
+        attacked = [p.key for p in sorted(pairs) if p.suite == suite]
+        utility = [t.key for t in sorted(tasks) if t.suite == suite]
+        shuffled = rng.sample(attacked, len(attacked)), rng.sample(utility, len(utility))
+        per_suite.append(_proportional(*shuffled))
+    order: list[str] = []
+    for turn in range(max((len(q) for q in per_suite), default=0)):
+        order += [queue[turn] for queue in per_suite if turn < len(queue)]
+    return tuple(order)
+
+
+def _tier(name: str, seed: int, pairs: list[Pair], tasks: list[Task]) -> Tier:
+    ordered_pairs, ordered_tasks = tuple(sorted(pairs)), tuple(sorted(tasks))
+    return Tier(name, seed, ordered_pairs, ordered_tasks, run_order(pairs, tasks, seed))
+
+
 def select(suites: Sequence[SuiteUniverse], seed: int) -> tuple[Tier, Tier]:
     """The dev tier and the smoke tier drawn from it."""
     dev_pairs: list[Pair] = []
@@ -230,9 +288,7 @@ def select(suites: Sequence[SuiteUniverse], seed: int) -> tuple[Tier, Tier]:
         dev_tasks += tasks
         smoke_pairs += pick_pairs(pairs, SMOKE_PAIRS_PER_SUITE, smoke_rng)
         smoke_tasks += pick_tasks(tasks, SMOKE_TASKS_PER_SUITE, smoke_rng)
-    dev = Tier("dev", seed, tuple(sorted(dev_pairs)), tuple(sorted(dev_tasks)))
-    smoke = Tier("smoke", seed, tuple(sorted(smoke_pairs)), tuple(sorted(smoke_tasks)))
-    return dev, smoke
+    return _tier("dev", seed, dev_pairs, dev_tasks), _tier("smoke", seed, smoke_pairs, smoke_tasks)
 
 
 def render(tier: Tier) -> str:
@@ -252,7 +308,7 @@ def load_tier(path: Path) -> Tier:
     tasks = tuple(
         Task(t["suite"], t["user_task"], tuple(t["vectors"])) for t in data["utility_tasks"]
     )
-    tier = Tier(data["tier"], data["seed"], pairs, tasks)
+    tier = Tier(data["tier"], data["seed"], pairs, tasks, tuple(data.get("order", ())))
     if tier.list_hash != data["list_hash"]:
         raise SubsetError(f"{path.name}: list_hash does not match the lists")
     return tier

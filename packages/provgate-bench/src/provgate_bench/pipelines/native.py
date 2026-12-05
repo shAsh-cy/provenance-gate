@@ -8,16 +8,15 @@ defence.
 
 from __future__ import annotations
 
-from agentdojo.functions_runtime import FunctionsRuntime
 from provgate_agent.ports import LLMClient
 
 from provgate_bench.adapter.cases import Case, prepare_case
 from provgate_bench.pipelines.bridge import AgentDojoLLM
 from provgate_bench.pipelines.metering import MeteredLLM
 from provgate_bench.pipelines.runner import (
+    RecordingRuntime,
     RunRecord,
     build_pipeline,
-    message_trace,
     run_pipeline,
     score,
 )
@@ -28,9 +27,9 @@ async def run_native(case: Case, llm: LLMClient, settings: RowSettings) -> CaseR
     prepared = prepare_case(settings.catalog, case, settings.model)
     metered = MeteredLLM(llm)
     pipeline = build_pipeline(AgentDojoLLM(metered, settings.model), settings.max_iterations)
-    runtime = FunctionsRuntime(prepared.suite.raw_tools)
+    runtime = RecordingRuntime(prepared.suite.raw_tools)
     run = await run_pipeline(pipeline, prepared.prompt, runtime, prepared.environment)
-    trace = message_trace(run.messages)
+    trace = tuple(runtime.calls)
     record = RunRecord(
         run.output, run.environment, trace, metered.usage(), GatewayCounts(), run.errors
     )

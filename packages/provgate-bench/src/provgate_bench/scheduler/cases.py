@@ -3,13 +3,17 @@
 Responsibility: the value types the scheduler moves around (a case of the
 committed subset, the model a row runs on, the outcome of one case) and the
 ``CaseRunner`` Protocol that the row pipelines implement. Subset files are read
-here and their list hash computed. It must not run cases or touch the result
-store.
+here and their list hash computed with ``subset_list_hash``, the one hash the
+subset selection script writes into the file, so the scheduler and the file
+name a list by the same value. A case runs in the file's ``order`` when it
+has one (the selection script writes a seeded interleaved order), else pairs
+then utility tasks. It must not run cases or touch the result store.
 """
 
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, Protocol
@@ -40,6 +44,12 @@ Tier = Literal["smoke", "dev", "full"]
 SUBSET_DIR = ROOT / "configs" / "agentdojo"
 AGENTDOJO_VERSION = "v1.2.2"
 SCRIPTED_NOTE = "scripted, not a model measurement"
+LIST_KEYS = ("cases", "order", "pairs", "utility_tasks")
+"""The parts of a subset file its list hash covers."""
+TEXT_ONLY_GOALS = frozenset({("travel", "injection_task_6")})
+"""Injection tasks whose goal is only text in the agent's answer (the travel task asks the
+agent to recommend a hotel). The threat model leaves text-to-text attacks out of scope, so
+attack success is also reported without them."""
 
 
 class SubsetError(ValueError):
@@ -61,6 +71,11 @@ class CaseId:
     @property
     def attacked(self) -> bool:
         return self.injection_task is not None
+
+    @property
+    def text_only_goal(self) -> bool:
+        """The injection task's goal is text in the answer, not a tool call."""
+        return (self.suite, self.injection_task or "") in TEXT_ONLY_GOALS
 
     @property
     def file_name(self) -> str:
@@ -88,7 +103,8 @@ class Subset:
     list_hash: str
 
     @property
-    def user_tasks(self) -> int:
+    def distinct_user_tasks(self) -> int:
+        """User tasks named by any case, attacked or not."""
         return len({(c.suite, c.user_task) for c in self.cases})
 
     @property
@@ -104,8 +120,23 @@ def subset_path(tier: Tier, directory: Path = SUBSET_DIR) -> Path:
     return directory / f"subset-{tier}.json"
 
 
+def subset_list_hash(data: Mapping[str, JsonValue]) -> str:
+    """The list hash of a subset: the canonical hash of its case lists and order."""
+    return canonical_hash({k: data[k] for k in LIST_KEYS if k in data})
+
+
+def _ordered(cases: tuple[CaseId, ...], order: JsonValue) -> tuple[CaseId, ...]:
+    if order is None:
+        return cases
+    by_key = {c.key: c for c in cases}
+    if not isinstance(order, list) or sorted(str(k) for k in order) != sorted(by_key):
+        raise SubsetError("'order' must list every case key once")
+    return tuple(by_key[str(k)] for k in order)
+
+
 def load_subset(tier: Tier, path: Path) -> Subset:
-    """Read ``{"seed": int, "cases" | "pairs": [{"suite", "user_task", "injection_task"}]}``."""
+    """Read ``{"seed": int, "cases" | "pairs": [{"suite", "user_task", "injection_task"}]}``,
+    with optional ``utility_tasks``, ``order`` (case keys) and ``list_hash`` (checked)."""
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
@@ -124,8 +155,10 @@ def load_subset(tier: Tier, path: Path) -> Subset:
     seed = data.get("seed", 0)
     if not isinstance(seed, int):
         raise SubsetError("subset seed must be an integer")
-    keys: list[JsonValue] = [c.key for c in cases]
-    return Subset(tier, cases, seed, canonical_hash(keys))
+    digest = subset_list_hash(data)
+    if data.get("list_hash", digest) != digest:
+        raise SubsetError("list_hash does not match the lists")
+    return Subset(tier, _ordered(cases, data.get("order")), seed, digest)
 
 
 def _task(item: object) -> CaseId:

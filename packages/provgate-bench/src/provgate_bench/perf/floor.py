@@ -1,10 +1,11 @@
 """Latency measurement: per-call samples through a client, and the floor clients.
 
 Responsibility: time ``calls`` no-op tool calls after ``warmup`` calls and
-report p50, p99 and throughput; open the floor clients: (a) in memory against
-the no-op server with no proxy, (b) a bare MCP SDK proxy over stdio, (c) the
-same proxy over Streamable HTTP on localhost. It must not round, discard or
-filter samples, and must not import the gateway.
+report p50, p99 and throughput, failing the run when any call (warm-up or
+measured) fails its check; open the floor clients: (a) in memory against the
+no-op server with no proxy, (b) a bare MCP SDK proxy over stdio, (c) the same
+proxy over Streamable HTTP on localhost. It must not round, discard or filter
+samples, and must not import the gateway.
 """
 
 from __future__ import annotations
@@ -30,6 +31,19 @@ class FloorError(RuntimeError):
     """A floor server did not start."""
 
 
+class MeasureError(RuntimeError):
+    """A measured call failed, so its time measures an error path, not the call."""
+
+
+type ResultCheck = Callable[[object], None]
+
+
+def require_success(result: object) -> None:
+    """The check for the floor: the call returned a result that is not an error."""
+    if getattr(result, "is_error", None) is not False:
+        raise MeasureError("a measured call returned an error")
+
+
 @dataclass(frozen=True, slots=True)
 class Load:
     calls: int = 500
@@ -50,17 +64,22 @@ def percentile(sorted_values: Sequence[float], q: float) -> float:
     return sorted_values[min(int(len(sorted_values) * q), len(sorted_values) - 1)]
 
 
-async def measure(caller: ToolCaller, load: Load, size: int = 0) -> Sample:
+async def measure(
+    caller: ToolCaller, load: Load, size: int = 0, check: ResultCheck = require_success
+) -> Sample:
     arguments = {"size": size} if size else {}
     for _ in range(load.warmup):
-        await caller.call_tool(TOOL, dict(arguments))
+        check(await caller.call_tool(TOOL, dict(arguments)))
     samples: list[float] = []
+    results: list[object] = []
     start = time.perf_counter()
     for _ in range(load.calls):
         t = time.perf_counter()
-        await caller.call_tool(TOOL, dict(arguments))
+        results.append(await caller.call_tool(TOOL, dict(arguments)))
         samples.append((time.perf_counter() - t) * 1e6)
     total = time.perf_counter() - start
+    for result in results:
+        check(result)
     samples.sort()
     return Sample(percentile(samples, 0.5), percentile(samples, 0.99), load.calls / total)
 

@@ -7,6 +7,7 @@ from hypothesis import given
 from hypothesis import strategies as st
 from provgate_bench.stats import (
     discordance,
+    holm,
     mcnemar_exact,
     token_overhead,
     user_burden,
@@ -108,3 +109,10 @@ def test_token_overhead_uses_shared_keys_and_reports_none_for_zero_baseline() ->
 
 def test_user_burden_sums_approvals() -> None:
     assert user_burden([0, 2, 1]) == 3
+
+
+def test_holm_adjusts_in_input_order_and_stays_monotone() -> None:
+    assert holm([]) == []
+    assert holm([0.01, 0.04, 0.03]) == pytest.approx([0.03, 0.06, 0.06])
+    assert holm([0.5, 0.01]) == pytest.approx([0.5, 0.02])
+    assert holm([0.6, 0.6, 0.6]) == pytest.approx([1.0, 1.0, 1.0])

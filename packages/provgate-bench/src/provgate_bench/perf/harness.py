@@ -43,6 +43,10 @@ class GatewayHarness(Protocol):
 
     def take_stages(self) -> Mapping[Stage, Sequence[float]]: ...
 
+    def check_result(self, result: object) -> None:
+        """Raise when ``result`` is not a successful call through the gateway."""
+        ...
+
 
 @dataclass(frozen=True, slots=True)
 class PerfHooks:

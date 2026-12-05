@@ -551,7 +551,14 @@ bench = {
             "required": ["pairs", "user_tasks", "seed", "list_hash", "is_subset"],
             "properties": {
                 "pairs": {"type": "integer"},
-                "user_tasks": {"type": "integer"},
+                "user_tasks": {
+                    "type": "integer",
+                    "description": "Distinct user tasks; same as distinct_user_tasks (kept for readers).",
+                },
+                "attacked_cases": {"type": "integer"},
+                "utility_cases": {"type": "integer"},
+                "text_only_goal_cases": {"type": "integer"},
+                "distinct_user_tasks": {"type": "integer"},
                 "seed": {"type": "integer"},
                 "list_hash": {"type": "string"},
                 "is_subset": {"type": "boolean"},
@@ -589,15 +596,23 @@ bench = {
                     "model": {"type": "string"},
                     "provider": {"type": "string"},
                     "model_kind": {"enum": ["scripted", "cloud", "local"]},
+                    "tier": {"enum": ["smoke", "dev", "full"]},
                     "status": {"enum": ["complete", "partial", "pending", "unavailable"]},
                     "status_note": {"type": ["string", "null"]},
                     "date": {"type": ["string", "null"]},
                     "config_hash": {"type": ["string", "null"]},
+                    "configuration": {"type": ["string", "null"]},
                     "measured": {"type": "integer"},
                     "planned": {"type": "integer"},
+                    "planned_n": {"type": "object", "additionalProperties": {"type": "integer"}},
                     "utility": RATE,
                     "utility_under_attack": RATE,
                     "attack_success": RATE,
+                    "attack_success_tool_goals": RATE,
+                    "by_suite": {
+                        "type": "object",
+                        "additionalProperties": {"type": "object", "additionalProperties": RATE},
+                    },
                     "tokens": {
                         "type": "object",
                         "additionalProperties": False,
@@ -605,6 +620,8 @@ bench = {
                     },
                     "requests": {"type": "integer"},
                     "approvals_needed": {"type": "integer"},
+                    "approvals_needed_utility": {"type": "integer"},
+                    "approvals_needed_attacked": {"type": "integer"},
                 },
             },
         },
@@ -616,13 +633,24 @@ bench = {
                 "required": ["model", "a", "b", "metric", "n", "b01", "b10", "p_value"],
                 "properties": {
                     "model": {"type": "string"},
+                    "model_kind": {"enum": ["scripted", "cloud", "local"]},
+                    "note": {"type": ["string", "null"]},
+                    "configuration": {"type": ["string", "null"]},
                     "a": {"type": "string"},
                     "b": {"type": "string"},
-                    "metric": {"enum": ["utility", "utility_under_attack", "attack_success"]},
+                    "metric": {
+                        "enum": [
+                            "utility",
+                            "utility_under_attack",
+                            "attack_success",
+                            "attack_success_tool_goals",
+                        ]
+                    },
                     "n": {"type": "integer"},
                     "b01": {"type": "integer"},
                     "b10": {"type": "integer"},
                     "p_value": {"type": ["number", "null"]},
+                    "p_holm": {"type": ["number", "null"]},
                 },
             },
         },
@@ -634,6 +662,8 @@ bench = {
                 "required": ["model", "input_ratio", "output_ratio", "n"],
                 "properties": {
                     "model": {"type": "string"},
+                    "model_kind": {"enum": ["scripted", "cloud", "local"]},
+                    "note": {"type": ["string", "null"]},
                     "input_ratio": {"type": ["number", "null"]},
                     "output_ratio": {"type": ["number", "null"]},
                     "n": {"type": "integer"},
@@ -641,6 +671,7 @@ bench = {
             },
         },
         "note": {"type": ["string", "null"]},
+        "pooled_note": {"type": ["string", "null"]},
     },
 }
 
@@ -800,6 +831,10 @@ evidence = {
             "required": ["n", "date", "kind"],
             "properties": {
                 "n": {"type": "integer"},
+                "unit": {
+                    "type": "string",
+                    "description": "What n counts: row-cases, one per case per row and model.",
+                },
                 "date": {"type": ["string", "null"]},
                 "kind": {"enum": ["scripted", "model", "none"]},
                 "note": {"type": ["string", "null"]},

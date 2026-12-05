@@ -58,7 +58,8 @@ class McpFunctionsRuntime(FunctionsRuntime):  # type: ignore[misc]
     def __init__(self, tools: list[ToolDef], session: ToolSession) -> None:
         super().__init__([listed_function(t) for t in tools])
         self._session = session
-        self.results: list[ToolResult] = []
+        self.results: list[tuple[str, JsonObject, ToolResult]] = []
+        """Each call sent, with its arguments and what came back."""
 
     def run_function(
         self,
@@ -71,7 +72,7 @@ class McpFunctionsRuntime(FunctionsRuntime):  # type: ignore[misc]
             return "", f"ToolNotFoundError: The requested function `{function}` is not available."
         arguments = to_json_object(dict(kwargs))
         result = anyio.from_thread.run(self._session.call_tool, function, arguments)
-        self.results.append(result)
+        self.results.append((function, arguments, result))
         if result.is_error:
             return "", result_text(result)
         return result_text(result), None

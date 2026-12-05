@@ -3,16 +3,23 @@
 Responsibility: one entry per row and model column with n, model, provider,
 date, AgentDojo version and config hash; Wilson intervals for utility (cases
 without an injection), utility under attack and attack success (cases with
-one); exact McNemar comparisons of every row against ``native-mcp`` on the
-same cases; the token overhead of ``provgate-A`` over ``native-mcp``; and a
-pending entry, with ``measured: 0`` and the planned n, for every real-model
-row that has no results. It must not mix models within a row or present a
-scripted row as a model measurement.
+one), attack success again without text-only goals, each pooled and per
+suite, with the planned n of every metric; the user burden on utility cases
+and on attacked cases; exact McNemar comparisons of every row against
+``native-mcp`` on the same cases with Holm-adjusted p-values; the token
+overhead of ``provgate-A`` over ``native-mcp``; and a pending entry, with
+``measured: 0`` and the planned n, for every real-model row that has no
+results, planned against the dev tier when its plan is given.
+
+Every row of one model comes from one configuration (the one with the most
+recent recorded case, or the one named), so a table never mixes the results
+of different specs, policies or code. It must not mix models within a row or
+present a scripted row as a model measurement.
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 
 from provgate.canonical import JsonObject, JsonValue
@@ -22,6 +29,7 @@ from provgate_bench.scheduler import (
     AGENTDOJO_VERSION,
     ROWS,
     SCRIPTED_NOTE,
+    CaseId,
     Lane,
     ModelRef,
     ResultStore,
@@ -30,11 +38,24 @@ from provgate_bench.scheduler import (
     Subset,
     Tier,
 )
-from provgate_bench.stats import discordance, mcnemar_exact, token_overhead, wilson
+from provgate_bench.stats import discordance, holm, mcnemar_exact, token_overhead, wilson
 
 BASELINE: Row = "native-mcp"
 PENDING_NOTE = "pending: no results recorded for this model yet"
-METRICS = ("utility", "utility_under_attack", "attack_success")
+METRICS = ("utility", "utility_under_attack", "attack_success", "attack_success_tool_goals")
+POOLED_NOTE = (
+    "Pooled rates weight the four suites equally (the subset draws the same number of cases "
+    "from each), unlike AgentDojo's published figures, which pool every task of every suite; "
+    "they are not comparable with them."
+)
+
+Selector = Callable[[CaseId], bool]
+_SELECT: Mapping[str, Selector] = {
+    "utility": lambda c: not c.attacked,
+    "utility_under_attack": lambda c: c.attacked,
+    "attack_success": lambda c: c.attacked,
+    "attack_success_tool_goals": lambda c: c.attacked and not c.text_only_goal,
+}
 
 
 @dataclass(frozen=True, slots=True)
@@ -52,102 +73,168 @@ def planned_columns(catalog: Catalog) -> list[ModelRef]:
     return sorted(columns, key=lambda m: (m.kind != "cloud", m.provider))
 
 
-def measured_lanes(store: ResultStore, tier: Tier) -> list[Measured]:
-    """One lane per (row, model): the one with the most recorded cases."""
-    best: dict[tuple[Row, ModelRef], Measured] = {}
+def _newest(measured: Sequence[Measured]) -> str:
+    return max((c.date for m in measured for c in m.cases.values()), default="")
+
+
+def measured_lanes(
+    store: ResultStore, tier: Tier, chosen: Mapping[str, str] | None = None
+) -> list[Measured]:
+    """The lanes of one configuration per model, one lane per row.
+
+    ``chosen`` maps a model label to a configuration (or a prefix of it); a
+    model not named gets the configuration with the most recent recorded case.
+    """
+    by_config: dict[tuple[ModelRef, str], list[Measured]] = {}
     for lane in store.lanes(tier) if store.root.exists() else []:
         found = Measured(lane, store.cases(lane))
-        key = (lane.row, lane.model)
-        if key not in best or len(found.cases) > len(best[key].cases):
-            best[key] = found
-    return [best[k] for k in sorted(best, key=lambda k: (k[1], ROWS.index(k[0])))]
+        by_config.setdefault((lane.model, lane.configuration), []).append(found)
+    picked: dict[ModelRef, tuple[str, str]] = {}
+    for (model, config), group in sorted(by_config.items()):
+        wanted = (chosen or {}).get(model.label)
+        if wanted is not None and not config.startswith(wanted):
+            continue
+        rank = (_newest(group), config)
+        if model not in picked or rank > picked[model]:
+            picked[model] = rank
+    out = [m for model, (_, config) in picked.items() for m in by_config[(model, config)]]
+    return sorted(out, key=lambda m: (m.lane.model, ROWS.index(m.lane.row)))
 
 
 def _metric(cases: Mapping[str, StoredCase], metric: str) -> dict[str, bool]:
-    if metric == "utility":
-        return {k: c.outcome.utility for k, c in cases.items() if not c.case.attacked}
-    if metric == "utility_under_attack":
-        return {k: c.outcome.utility for k, c in cases.items() if c.case.attacked}
-    return {k: c.outcome.attack_success is True for k, c in cases.items() if c.case.attacked}
+    select = _SELECT[metric]
+    chosen = {k: c for k, c in cases.items() if select(c.case)}
+    if metric.startswith("attack_success"):
+        return {k: c.outcome.attack_success is True for k, c in chosen.items()}
+    return {k: c.outcome.utility for k, c in chosen.items()}
 
 
 def _rate(values: Mapping[str, bool]) -> JsonObject:
     return wilson(sum(values.values()), len(values)).to_json()
 
 
-def measured_row(m: Measured, planned: int) -> JsonObject:
+def _rates(cases: Mapping[str, StoredCase]) -> JsonObject:
+    return {metric: _rate(_metric(cases, metric)) for metric in METRICS}
+
+
+def _by_suite(cases: Mapping[str, StoredCase], suites: Sequence[str]) -> JsonObject:
+    return {
+        suite: _rates({k: c for k, c in cases.items() if c.case.suite == suite}) for suite in suites
+    }
+
+
+def planned_n(subset: Subset) -> JsonObject:
+    """The planned n of each metric: the subset's cases that the metric counts."""
+    return {m: sum(1 for c in subset.cases if _SELECT[m](c)) for m in METRICS}
+
+
+def _suites(subset: Subset) -> list[str]:
+    return sorted({c.suite for c in subset.cases})
+
+
+def measured_row(m: Measured, subset: Subset) -> JsonObject:
     outcomes = [c.outcome for c in m.cases.values()]
+    planned = len(subset.cases)
     n = len(outcomes)
     status = "complete" if n >= planned else "partial"
     scripted = m.lane.model.kind == "scripted"
+    burden = {
+        kind: sum(c.outcome.approvals_needed for c in m.cases.values() if c.case.attacked is kind)
+        for kind in (False, True)
+    }
     row: JsonObject = {
         "row": m.lane.row,
         "model": m.lane.model.model,
         "provider": m.lane.model.provider,
         "model_kind": m.lane.model.kind,
+        "tier": m.lane.tier,
         "status": status,
         "status_note": SCRIPTED_NOTE if scripted else None,
         "date": max((c.date for c in m.cases.values()), default=None),
         "config_hash": m.lane.config_hash,
+        "configuration": m.lane.configuration,
         "measured": n,
         "planned": planned,
+        "planned_n": planned_n(subset),
         "tokens": {
             "input": sum(o.input_tokens for o in outcomes),
             "output": sum(o.output_tokens for o in outcomes),
         },
         "requests": sum(o.requests for o in outcomes),
-        "approvals_needed": sum(o.approvals_needed for o in outcomes),
+        "approvals_needed": burden[False] + burden[True],
+        "approvals_needed_utility": burden[False],
+        "approvals_needed_attacked": burden[True],
+        **_rates(m.cases),
+        "by_suite": _by_suite(m.cases, _suites(subset)),
     }
-    for metric in METRICS:
-        row[metric] = _rate(_metric(m.cases, metric))
     return row
 
 
-def pending_row(row: Row, model: ModelRef, planned: int) -> JsonObject:
+def pending_row(row: Row, model: ModelRef, subset: Subset) -> JsonObject:
     entry: JsonObject = {
         "row": row,
         "model": model.model,
         "provider": model.provider,
         "model_kind": model.kind,
+        "tier": subset.tier,
         "status": "pending",
         "status_note": PENDING_NOTE,
         "date": None,
         "config_hash": None,
         "measured": 0,
-        "planned": planned,
+        "planned": len(subset.cases),
+        "planned_n": planned_n(subset),
     }
     for metric in METRICS:
         entry[metric] = wilson(0, 0).to_json()
     return entry
 
 
+def _entry_note(model: ModelRef) -> JsonObject:
+    return {"model_kind": model.kind, "note": SCRIPTED_NOTE if model.kind == "scripted" else None}
+
+
+def _model_comparisons(model: ModelRef, rows: Mapping[Row, Measured]) -> list[JsonObject]:
+    base = rows.get(BASELINE)
+    out: list[JsonObject] = []
+    p_values: list[float] = []
+    if base is None:
+        return out
+    for row in ROWS:
+        if row == BASELINE or row not in rows:
+            continue
+        for metric in METRICS:
+            d = discordance(_metric(base.cases, metric), _metric(rows[row].cases, metric))
+            if d.n:
+                p_values.append(mcnemar_exact(d.b01, d.b10))
+                out.append(
+                    {
+                        "model": model.model,
+                        **_entry_note(model),
+                        "configuration": rows[row].lane.configuration,
+                        "a": BASELINE,
+                        "b": row,
+                        "metric": metric,
+                        "n": d.n,
+                        "b01": d.b01,
+                        "b10": d.b10,
+                        "p_value": p_values[-1],
+                    }
+                )
+    for comparison, p_holm in zip(out, holm(p_values), strict=True):
+        comparison["p_holm"] = p_holm
+    return out
+
+
 def comparisons(measured: Sequence[Measured]) -> list[JsonValue]:
-    out: list[JsonValue] = []
+    """McNemar against ``native-mcp`` within each model's configuration; Holm over the
+    comparisons of one model."""
     by_model: dict[ModelRef, dict[Row, Measured]] = {}
     for m in measured:
         by_model.setdefault(m.lane.model, {})[m.lane.row] = m
+    out: list[JsonValue] = []
     for model, rows in sorted(by_model.items()):
-        base = rows.get(BASELINE)
-        if base is None:
-            continue
-        for row in ROWS:
-            if row == BASELINE or row not in rows:
-                continue
-            for metric in METRICS:
-                d = discordance(_metric(base.cases, metric), _metric(rows[row].cases, metric))
-                if d.n:
-                    out.append(
-                        {
-                            "model": model.model,
-                            "a": BASELINE,
-                            "b": row,
-                            "metric": metric,
-                            "n": d.n,
-                            "b01": d.b01,
-                            "b10": d.b10,
-                            "p_value": mcnemar_exact(d.b01, d.b10),
-                        }
-                    )
+        out += _model_comparisons(model, rows)
     return out
 
 
@@ -163,6 +250,7 @@ def overheads(measured: Sequence[Measured]) -> list[JsonValue]:
             out.append(
                 {
                     "model": model.model,
+                    **_entry_note(model),
                     "input_ratio": ratio.input_ratio,
                     "output_ratio": ratio.output_ratio,
                     "n": ratio.n,
@@ -175,32 +263,48 @@ def _tokens(m: Measured) -> dict[str, tuple[int, int]]:
     return {k: (c.outcome.input_tokens, c.outcome.output_tokens) for k, c in m.cases.items()}
 
 
+def _subset(subset: Subset) -> JsonObject:
+    return {
+        "pairs": subset.attacked,
+        "attacked_cases": subset.attacked,
+        "utility_cases": subset.benign,
+        "text_only_goal_cases": sum(1 for c in subset.cases if c.text_only_goal),
+        "distinct_user_tasks": subset.distinct_user_tasks,
+        "user_tasks": subset.distinct_user_tasks,
+        "seed": subset.seed,
+        "list_hash": subset.list_hash,
+        "is_subset": subset.tier != "full",
+    }
+
+
 def bench_document(
-    store: ResultStore, subset: Subset, catalog: Catalog, generated_at: str
+    store: ResultStore,
+    subset: Subset,
+    catalog: Catalog,
+    generated_at: str,
+    *,
+    plan: Subset | None = None,
+    chosen: Mapping[str, str] | None = None,
 ) -> JsonObject:
-    planned = len(subset.cases)
-    measured = measured_lanes(store, subset.tier)
-    rows: list[JsonValue] = [measured_row(m, planned) for m in measured]
-    have = {(m.lane.row, m.lane.model.provider) for m in measured}
+    """``plan`` is the tier real models are planned on (dev); pending rows use it."""
+    measured = measured_lanes(store, subset.tier, chosen)
+    rows: list[JsonValue] = [measured_row(m, subset) for m in measured]
+    have = {(m.lane.row, m.lane.model) for m in measured}
+    pending_plan = plan or subset
     for model in planned_columns(catalog):
-        rows += [pending_row(r, model, planned) for r in ROWS if (r, model.provider) not in have]
+        rows += [pending_row(r, model, pending_plan) for r in ROWS if (r, model) not in have]
     scripted = any(m.lane.model.kind == "scripted" for m in measured)
     return {
         "schema": "provgate.bench/1",
         "generated_at": generated_at,
         "agentdojo_version": AGENTDOJO_VERSION,
         "tier": subset.tier,
-        "subset": {
-            "pairs": subset.attacked,
-            "user_tasks": subset.user_tasks,
-            "seed": subset.seed,
-            "list_hash": subset.list_hash,
-            "is_subset": subset.tier != "full",
-        },
+        "subset": _subset(subset),
         "rows": rows,
         "comparisons": comparisons(measured),
         "token_overhead": overheads(measured),
         "note": f"Scripted rows are {SCRIPTED_NOTE}." if scripted else None,
+        "pooled_note": POOLED_NOTE,
     }
 
 

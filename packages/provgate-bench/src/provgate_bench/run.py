@@ -7,7 +7,9 @@ committed subset file, and drive the Scheduler with the CaseRunner the
 integration wiring supplies. ``--replay-only`` re-runs the committed replay
 fixtures with no network and checks the outcomes are identical;
 ``--dry-run`` prints the projection only. A pause for quota exits 0 with a
-resume message. It must not choose a different model for a paused row, and
+resume message. The dev and full tiers refuse to run while files that can
+change a result are modified (their digest would not name a committed
+state); the smoke tier warns. It must not choose a different model for a paused row, and
 must not import concrete pipelines (they arrive through ``Wiring``).
 """
 
@@ -76,7 +78,9 @@ class Wiring:
     replay_runner: ReplayRunnerFactory | None = None
     """Builds a runner that answers only from the recordings in the given directory."""
     extra_config: JsonObject = field(default_factory=dict)
-    """Pipeline configuration that changes results (prompt versions, sink specs); hashed."""
+    """Pipeline configuration that changes results (sink specs, policies, sources); hashed."""
+    modified_sources: Callable[[], tuple[str, ...]] = tuple
+    """Files that can change a result and are modified in the working tree."""
 
 
 UNWIRED = Wiring()
@@ -145,7 +149,22 @@ class Context:
     wiring: Wiring
 
 
+def refuse_modified(tier: Tier, modified: Sequence[str]) -> bool:
+    """Print what is modified; True when the tier must not run (dev and full)."""
+    if not modified:
+        return False
+    shown = ", ".join(modified[:5]) + (" and more" if len(modified) > 5 else "")
+    if tier == "smoke":
+        print(f"Warning: files that change results are modified: {shown}.")
+        return False
+    print(f"Refusing the {tier} tier: files that change results are modified: {shown}.")
+    print("Commit or restore them, then run again, so results name a committed state.")
+    return True
+
+
 async def run_tier(ctx: Context, tier: Tier) -> int:
+    if refuse_modified(tier, ctx.wiring.modified_sources()):
+        return 2
     subset = load_subset(tier, subset_path(tier, ctx.paths.subsets))
     gate = LedgerQuotaGate(Ledger(ctx.paths.ledger, ctx.catalog, ctx.clock), ctx.catalog, ctx.clock)
     ollama = OllamaProbe(ctx.http).probe(ollama_base_url(ctx.catalog, ctx.env))

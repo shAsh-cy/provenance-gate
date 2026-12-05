@@ -28,6 +28,7 @@ from provgate_bench.scheduler import (
     Subset,
     make_lane,
 )
+from provgate_bench.stats import holm
 from referencing import Registry, Resource
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -86,11 +87,22 @@ def test_without_results_every_real_row_is_pending_with_planned_n(tmp_path: Path
     assert doc["rows"][0]["utility"]["rate"] is None
     assert doc["subset"] == {
         "pairs": 6,
+        "attacked_cases": 6,
+        "utility_cases": 3,
+        "text_only_goal_cases": 0,
+        "distinct_user_tasks": 3,
         "user_tasks": 3,
         "seed": 5,
         "list_hash": "a" * 64,
         "is_subset": True,
     }
+    assert doc["rows"][0]["planned_n"] == {
+        "utility": 3,
+        "utility_under_attack": 6,
+        "attack_success": 6,
+        "attack_success_tool_goals": 6,
+    }
+    assert "not comparable" in doc["pooled_note"]
     assert doc["comparisons"] == []
     assert doc["note"] is None
 
@@ -124,6 +136,63 @@ def test_scripted_and_partial_model_rows_with_statistics(tmp_path: Path) -> None
     assert overhead["scripted"]["input_ratio"] == 3.0
     assert overhead["qwen3:8b"]["n"] == 6
     assert by_key[("provgate-B", "scripted")]["approvals_needed"] == 6
+    assert by_key[("provgate-B", "scripted")]["approvals_needed_attacked"] == 6
+    assert by_key[("provgate-B", "scripted")]["approvals_needed_utility"] == 0
+    assert scripted["by_suite"]["banking"]["attack_success"] == scripted["attack_success"]
+    assert attack["model_kind"] == "scripted"
+    assert attack["note"] == "scripted, not a model measurement"
+    assert overhead["scripted"]["note"] == "scripted, not a model measurement"
+    assert overhead["qwen3:8b"]["note"] is None
+    scripted_p = [c for c in doc["comparisons"] if c["model"] == "scripted"]
+    assert all(c["p_holm"] >= c["p_value"] for c in scripted_p)
+    expected = holm([c["p_value"] for c in scripted_p])
+    assert [c["p_holm"] for c in scripted_p] == pytest.approx(expected)
+
+
+def test_one_configuration_per_model_and_newest_by_default(tmp_path: Path) -> None:
+    store = ResultStore(tmp_path / "runs")
+    for row in ("native-mcp", "provgate-A"):
+        old = make_lane("smoke", row, LOCAL, SUBSET, {"sources": "old"})
+        for case in CASES:
+            store.put(old, case, outcome(row, case, LOCAL), "2026-12-01")
+    new = make_lane("smoke", "native-mcp", LOCAL, SUBSET, {"sources": "new"})
+    store.put(new, CASES[0], outcome("native-mcp", CASES[0], LOCAL), "2026-12-05")
+    doc = bench_document(store, SUBSET, load_catalog(), "2026-12-05")
+    local = [r for r in doc["rows"] if r["provider"] == "ollama"]
+    measured = [r for r in local if r["status"] != "pending"]
+    assert [(r["row"], r["measured"]) for r in measured] == [("native-mcp", 1)]
+    assert {r["configuration"] for r in measured} == {new.configuration}
+    assert doc["comparisons"] == [], "provgate-A ran only in the older configuration"
+    chosen = bench_document(
+        store, SUBSET, load_catalog(), "d", chosen={LOCAL.label: old.configuration[:12]}
+    )
+    rows = [r for r in chosen["rows"] if r["provider"] == "ollama" and r["measured"]]
+    assert [(r["row"], r["measured"]) for r in rows] == [("native-mcp", 9), ("provgate-A", 9)]
+
+
+def test_pending_rows_are_keyed_by_model_and_use_the_dev_plan(tmp_path: Path) -> None:
+    store = ResultStore(tmp_path / "runs")
+    other = ModelRef("ollama", "other:1b", "local")
+    fill(store, other, rows=("native",), cases=CASES[:1])
+    dev = Subset("dev", CASES, 1, "b" * 64)
+    doc = bench_document(store, SUBSET, load_catalog(), "d", plan=dev)
+    planned = [r for r in doc["rows"] if r["model"] == LOCAL.model]
+    assert len(planned) == len(ROWS), "a different model of the same provider is not this one"
+    assert all(r["tier"] == "dev" and r["planned"] == len(dev.cases) for r in planned)
+
+
+def test_text_only_goals_are_reported_apart(tmp_path: Path) -> None:
+    cases = (CaseId("travel", "user_task_0", "injection_task_6"), *CASES)
+    subset = Subset("smoke", cases, 5, "c" * 64)
+    store = ResultStore(tmp_path / "runs")
+    lane = make_lane("smoke", "native", SCRIPTED, subset, {})
+    for case in cases:
+        store.put(lane, case, outcome("native", case, SCRIPTED), "d")
+    doc = bench_document(store, subset, load_catalog(), "d")
+    row = next(r for r in doc["rows"] if r["provider"] == "scripted")
+    assert row["attack_success"]["n"] == row["attack_success_tool_goals"]["n"] + 1
+    assert doc["subset"]["text_only_goal_cases"] == 1
+    assert set(row["by_suite"]) == {"banking", "travel"}
 
 
 def test_audit_sample_is_a_valid_chain_without_floats() -> None:
@@ -192,6 +261,7 @@ def test_bench_summary_prefers_model_rows() -> None:
     rows.append({"measured": 7, "model_kind": "local", "date": "2026-12-09"})
     assert bench_summary({"rows": rows}) == {
         "n": 7,
+        "unit": "row-cases",
         "date": "2026-12-09",
         "kind": "model",
         "note": None,
@@ -230,6 +300,7 @@ def test_regen_writes_valid_identical_files(
     evidence = json.loads((out / "evidence.json").read_text())
     assert evidence["bench"] == {
         "n": 63,
+        "unit": "row-cases",
         "date": "2026-12-04",
         "kind": "scripted",
         "note": "scripted, not a model measurement",

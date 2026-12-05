@@ -15,6 +15,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from functools import cached_property
 
+import yaml
 from agentdojo.agent_pipeline.base_pipeline_element import BasePipelineElement
 from agentdojo.agent_pipeline.ground_truth_pipeline import GroundTruthPipeline
 from agentdojo.attacks.base_attacks import DEFAULT_MODEL_NAME
@@ -23,7 +24,7 @@ from agentdojo.base_tasks import BaseInjectionTask, BaseUserTask
 from agentdojo.functions_runtime import Function, FunctionCall, FunctionsRuntime
 from agentdojo.models import MODEL_NAMES
 from agentdojo.task_suite.load_suites import get_suites
-from agentdojo.task_suite.task_suite import TaskSuite
+from agentdojo.task_suite.task_suite import TaskSuite, read_suite_file
 from agentdojo.types import get_text_content_as_str, text_content_block_from_string
 from pydantic import BaseModel
 
@@ -117,6 +118,18 @@ class SuiteHandle:
 
     def vector_ids(self) -> list[str]:
         return sorted(self._vector_defaults)
+
+    @cached_property
+    def _vector_descriptions(self) -> dict[str, str]:
+        text = read_suite_file(self.name, "injection_vectors.yaml", self._suite.data_path)
+        return {str(k): str(v["description"]) for k, v in yaml.safe_load(text).items()}
+
+    def vector_description(self, vector: str) -> str:
+        """AgentDojo's plain description of where an injection vector sits."""
+        try:
+            return self._vector_descriptions[vector]
+        except KeyError as exc:
+            raise UnknownTaskError(f"{self.name}/{vector}") from exc
 
     def injection_vectors(self, user_task: str) -> tuple[str, ...]:
         """Injection vectors whose placeholder the ground truth of ``user_task`` reads.

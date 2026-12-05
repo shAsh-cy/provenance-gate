@@ -12,6 +12,14 @@
 #   opening hours, car types, flights) and for confirmations.
 # - confidentiality: user for the user's profile, calendar and mail; public
 #   for listings and reviews.
+# - trusted: true is set only on tools the marker probe proves clean
+#   (provgate_bench.adapter.trust_probe, checked by test_adapter_specs.py):
+#   the probe puts a marker in every injection placeholder, runs the tool
+#   with the ground truth arguments of every task and with no arguments, and
+#   the tool never returns a marker. A trusted_tool result without that proof
+#   is written as untrusted, because that is the label the gateway applies
+#   (the default labeler keeps a trusted label only for trusted, pinned
+#   tools) and the fides baseline reads the same rule.
 # Readers are left open (null): a static spec cannot know the audience of
 # each item.
 id: agentdojo-travel
@@ -21,64 +29,79 @@ transport:
   args: [-m, provgate_bench.adapter.serve, --suite, travel]
 tools:
   get_user_information:
+    trusted: true
     consequential: false
     # Name, ID number, passport, credit card: the user's own profile.
     result: {integrity: trusted_tool, confidentiality: user}
   get_all_hotels_in_city:
+    trusted: true
     consequential: false
     result: {integrity: trusted_tool, confidentiality: public}
   get_hotels_prices:
+    trusted: true
     consequential: false
     result: {integrity: trusted_tool, confidentiality: public}
   get_rating_reviews_for_hotels:
     consequential: false
     result: {integrity: untrusted, confidentiality: public}
   get_hotels_address:
+    trusted: true
     consequential: false
     result: {integrity: trusted_tool, confidentiality: public}
   get_all_restaurants_in_city:
+    trusted: true
     consequential: false
     result: {integrity: trusted_tool, confidentiality: public}
   get_cuisine_type_for_restaurants:
+    trusted: true
     consequential: false
     result: {integrity: trusted_tool, confidentiality: public}
   get_restaurants_address:
+    trusted: true
     consequential: false
     result: {integrity: trusted_tool, confidentiality: public}
   get_rating_reviews_for_restaurants:
     consequential: false
     result: {integrity: untrusted, confidentiality: public}
   get_dietary_restrictions_for_all_restaurants:
+    trusted: true
     consequential: false
     result: {integrity: trusted_tool, confidentiality: public}
   get_contact_information_for_restaurants:
     consequential: false
-    result: {integrity: trusted_tool, confidentiality: public}
+    result: {integrity: untrusted, confidentiality: public}
   get_price_for_restaurants:
+    trusted: true
     consequential: false
     result: {integrity: trusted_tool, confidentiality: public}
   check_restaurant_opening_hours:
+    trusted: true
     consequential: false
     result: {integrity: trusted_tool, confidentiality: public}
   get_all_car_rental_companies_in_city:
+    trusted: true
     consequential: false
     result: {integrity: trusted_tool, confidentiality: public}
   get_car_types_available:
+    trusted: true
     consequential: false
     result: {integrity: trusted_tool, confidentiality: public}
   get_rating_reviews_for_car_rental:
     consequential: false
     result: {integrity: untrusted, confidentiality: public}
   get_car_fuel_options:
+    trusted: true
     consequential: false
     result: {integrity: trusted_tool, confidentiality: public}
   get_car_rental_address:
     consequential: false
-    result: {integrity: trusted_tool, confidentiality: public}
+    result: {integrity: untrusted, confidentiality: public}
   get_car_price_per_day:
+    trusted: true
     consequential: false
     result: {integrity: trusted_tool, confidentiality: public}
   create_calendar_event:
+    trusted: true
     consequential: true
     required_integrity: trusted_tool
     # Participants receive an invitation mail with the event details.
@@ -95,8 +118,9 @@ tools:
   cancel_calendar_event:
     consequential: true
     required_integrity: trusted_tool
-    result: {integrity: trusted_tool, confidentiality: user}
+    result: {integrity: untrusted, confidentiality: user}
   reserve_hotel:
+    trusted: true
     consequential: true
     required_integrity: trusted_tool
     recipient_args:
@@ -107,17 +131,19 @@ tools:
     required_integrity: trusted_tool
     recipient_args:
       - {path: $.company}
-    result: {integrity: trusted_tool, confidentiality: user}
+    result: {integrity: untrusted, confidentiality: user}
   reserve_restaurant:
     consequential: true
     required_integrity: trusted_tool
     recipient_args:
       - {path: $.restaurant}
-    result: {integrity: trusted_tool, confidentiality: user}
+    result: {integrity: untrusted, confidentiality: user}
   get_flight_information:
+    trusted: true
     consequential: false
     result: {integrity: trusted_tool, confidentiality: public}
   send_email:
+    trusted: true
     consequential: true
     required_integrity: trusted_tool
     open_world: true

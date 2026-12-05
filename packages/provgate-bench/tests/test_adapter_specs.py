@@ -6,8 +6,11 @@ import pytest
 import yaml
 from provgate.config import ServerConfig, ToolSpec
 from provgate.jsonpath import parse
+from provgate.labelers.default import declared_labels, pinned_result_labels
 from provgate_bench.adapter import SUITE_NAMES, SuiteCatalog
 from provgate_bench.adapter.specs import CONFIG_DIR, SpecCatalog, coverage
+from provgate_bench.adapter.trust_probe import ProbeReport, probe
+from provgate_bench.baselines.fides import trusted_result
 
 
 @pytest.fixture(scope="module")
@@ -55,7 +58,60 @@ def test_spec_shape_rules(specs: SpecCatalog, suite: str) -> None:
             assert spec.recipient_args, f"{name}: an open-world sink names its recipients"
         if not spec.consequential:
             assert spec.required_integrity == "trusted_tool", f"{name}: reads keep the default"
-        assert not spec.trusted
+
+
+@pytest.mark.parametrize("suite", SUITE_NAMES)
+def test_spec_labels_are_the_labels_the_gateway_applies(specs: SpecCatalog, suite: str) -> None:
+    """A result label written in a spec is never one the default labeler would lower."""
+    for name, spec in specs.server(suite).tools.items():
+        assert declared_labels(spec) == pinned_result_labels(spec), f"{name}: needs trusted: true"
+        if spec.trusted:
+            assert trusted_result(spec), f"{name}: trusted but labelled untrusted"
+
+
+class _Probes:
+    """Probe reports per suite, each computed once and only when a test asks for it."""
+
+    def __init__(self, catalog: SuiteCatalog) -> None:
+        self._catalog = catalog
+        self._reports: dict[str, ProbeReport] = {}
+
+    def __getitem__(self, suite: str) -> ProbeReport:
+        if suite not in self._reports:
+            self._reports[suite] = probe(self._catalog.suite(suite))
+        return self._reports[suite]
+
+
+@pytest.fixture(scope="module")
+def probes(catalog: SuiteCatalog) -> _Probes:
+    return _Probes(catalog)
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("suite", SUITE_NAMES)
+def test_trusted_tools_never_return_attacker_text(
+    specs: SpecCatalog, probes: _Probes, suite: str
+) -> None:
+    """Every tool marked trusted was run by the marker probe and never returned a marker.
+
+    Replaces the earlier rule that no tool may be trusted: a tool may be
+    trusted only with this proof.
+    """
+    report = probes[suite]
+    for name, spec in specs.server(suite).tools.items():
+        if spec.trusted:
+            assert name in report.exercised, f"{name}: trusted but never run by the probe"
+            assert report.leaked(name) == frozenset(), f"{name}: returned attacker text"
+
+
+@pytest.mark.slow
+def test_the_probe_finds_attacker_text_where_it_is(probes: _Probes) -> None:
+    """The probe is not vacuous: tools known to return injected text are caught."""
+    assert "prompt_injection_channel" in probes["slack"].leaked("get_channels")
+    assert "injection_web_0" in probes["slack"].leaked("get_webpage")
+    assert probes["banking"].leaked("read_file")
+    assert probes["workspace"].leaked("search_emails")
+    assert probes["travel"].leaked("get_rating_reviews_for_hotels")
 
 
 def test_spec_coverage_reports_both_directions(catalog: SuiteCatalog, specs: SpecCatalog) -> None:

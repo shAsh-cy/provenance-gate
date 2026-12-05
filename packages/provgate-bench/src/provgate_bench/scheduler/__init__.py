@@ -18,6 +18,7 @@ from provgate_bench.scheduler.cases import (
     SubsetError,
     Tier,
     load_subset,
+    subset_list_hash,
     subset_path,
 )
 from provgate_bench.scheduler.loop import (
@@ -55,5 +56,6 @@ __all__ = [
     "Tier",
     "load_subset",
     "make_lane",
+    "subset_list_hash",
     "subset_path",
 ]

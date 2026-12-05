@@ -25,6 +25,8 @@ from provgate_bench.scheduler import SCRIPTED_NOTE
 
 FLOOR_TRANSPORT = "stdio"
 LATENCY_PAYLOAD = 1024
+ROW_CASES = "row-cases"
+"""What the benchmark n counts: one case run on one row for one model."""
 SandboxProbe = Callable[[], Sequence[Capability]]
 
 
@@ -95,14 +97,26 @@ def bench_summary(bench: JsonObject | None) -> JsonObject:
     measured = [r for r in rows if isinstance(r, dict)] if isinstance(rows, list) else []
     measured = [r for r in measured if _measured(r) > 0]
     if not measured:
-        return {"n": 0, "date": None, "kind": "none", "note": "no benchmark results yet"}
+        return {
+            "n": 0,
+            "unit": ROW_CASES,
+            "date": None,
+            "kind": "none",
+            "note": "no benchmark results yet",
+        }
     real = [r for r in measured if r.get("model_kind") != "scripted"]
     kind = "model" if real else "scripted"
     counted = real or measured
     n = sum(_measured(r) for r in counted)
     dates = sorted(str(r["date"]) for r in counted if isinstance(r.get("date"), str))
     note = None if real else SCRIPTED_NOTE
-    return {"n": n, "date": dates[-1] if dates else None, "kind": kind, "note": note}
+    return {
+        "n": n,
+        "unit": ROW_CASES,
+        "date": dates[-1] if dates else None,
+        "kind": kind,
+        "note": note,
+    }
 
 
 def _measured(row: JsonObject) -> int:

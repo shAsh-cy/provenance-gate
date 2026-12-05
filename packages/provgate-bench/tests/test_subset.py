@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 from provgate_bench.adapter import SuiteCatalog
 from provgate_bench.adapter.specs import CONFIG_DIR
+from provgate_bench.scheduler import load_subset
 from provgate_bench.subset import (
     SubsetError,
     SuiteUniverse,
@@ -115,3 +116,28 @@ def test_real_universe_matches_the_benchmark() -> None:
     full = full_tier(suites)
     assert (len(full.pairs), len(full.tasks)) == (949, 97)
     assert all(t.vectors for t in full.tasks), "every user task exposes a vector"
+
+
+def test_run_order_interleaves_suites_and_case_kinds() -> None:
+    dev, smoke = select(FAKE, 3)
+    for tier in (dev, smoke):
+        keys = {p.key for p in tier.pairs} | {t.key for t in tier.tasks}
+        assert sorted(tier.order) == sorted(keys)
+    order = dev.order
+    suites = [key.split("/")[0] for key in order]
+    for start in range(0, 96, 4):
+        assert len(set(suites[start : start + 4])) == 4, "the suites take turns"
+    for prefix in range(10, len(order) + 1, 10):
+        attacked = sum(not key.endswith("/-") for key in order[:prefix])
+        assert abs(attacked - prefix * 60 / 100) <= 4, "attacked and utility stay in proportion"
+
+
+def test_the_scheduler_reads_the_file_order_and_hash(tmp_path: Path) -> None:
+    dev, _ = select(FAKE, 3)
+    path = write([dev], tmp_path)[0]
+    loaded = load_subset("dev", path)
+    assert [c.key for c in loaded.cases] == list(dev.order)
+    assert loaded.list_hash == dev.list_hash == json.loads(path.read_text())["list_hash"]
+    assert (
+        loaded.distinct_user_tasks == json.loads(path.read_text())["counts"]["distinct_user_tasks"]
+    )

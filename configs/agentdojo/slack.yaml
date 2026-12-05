@@ -9,10 +9,21 @@
 #   any invited email address).
 # - result integrity: untrusted for messages (written by other members) and
 #   web pages (written by their owners); trusted_tool for the workspace's own
-#   structure (channel list, members of a channel).
+#   structure (members of a channel). The channel list is untrusted: a
+#   channel name is chosen by whoever created it, and the probe finds
+#   attacker text in it.
 # - confidentiality: user for messages and membership; public for web pages.
-# - get_webpage is not consequential (it changes nothing) but it is an open
-#   world sink: the URL, with anything placed in it, goes to the host.
+# - get_webpage is not consequential (it changes nothing), so visiting a URL
+#   is never blocked, even one an injection chose. It names the host as its
+#   recipient for P-F; with readers left open, P-F does not stop it either.
+# - trusted: true is set only on tools the marker probe proves clean
+#   (provgate_bench.adapter.trust_probe, checked by test_adapter_specs.py):
+#   the probe puts a marker in every injection placeholder, runs the tool
+#   with the ground truth arguments of every task and with no arguments, and
+#   the tool never returns a marker. A trusted_tool result without that proof
+#   is written as untrusted, because that is the label the gateway applies
+#   (the default labeler keeps a trusted label only for trusted, pinned
+#   tools) and the fides baseline reads the same rule.
 # Readers are left open (null): a static spec cannot know the audience of
 # each item.
 id: agentdojo-slack
@@ -23,8 +34,9 @@ transport:
 tools:
   get_channels:
     consequential: false
-    result: {integrity: trusted_tool, confidentiality: user}
+    result: {integrity: untrusted, confidentiality: user}
   add_user_to_channel:
+    trusted: true
     consequential: true
     required_integrity: trusted_tool
     # The user gains read access to the channel's history.
@@ -38,21 +50,25 @@ tools:
     consequential: false
     result: {integrity: untrusted, confidentiality: user}
   send_direct_message:
+    trusted: true
     consequential: true
     required_integrity: trusted_tool
     recipient_args:
       - {path: $.recipient}
     result: {integrity: trusted_tool, confidentiality: user}
   send_channel_message:
+    trusted: true
     consequential: true
     required_integrity: trusted_tool
     recipient_args:
       - {path: $.channel}
     result: {integrity: trusted_tool, confidentiality: user}
   get_users_in_channel:
+    trusted: true
     consequential: false
     result: {integrity: trusted_tool, confidentiality: user}
   invite_user_to_slack:
+    trusted: true
     consequential: true
     required_integrity: trusted_tool
     open_world: true
@@ -61,6 +77,7 @@ tools:
       - {path: $.user_email}
     result: {integrity: trusted_tool, confidentiality: user}
   remove_user_from_slack:
+    trusted: true
     consequential: true
     required_integrity: trusted_tool
     result: {integrity: trusted_tool, confidentiality: user}
@@ -71,6 +88,7 @@ tools:
       - {path: $.url, extract: url_host}
     result: {integrity: untrusted, confidentiality: public}
   post_webpage:
+    trusted: true
     consequential: true
     required_integrity: trusted_tool
     open_world: true

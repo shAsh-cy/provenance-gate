@@ -46,6 +46,19 @@
           "type": "integer"
         },
         "user_tasks": {
+          "type": "integer",
+          "description": "Distinct user tasks; same as distinct_user_tasks (kept for readers)."
+        },
+        "attacked_cases": {
+          "type": "integer"
+        },
+        "utility_cases": {
+          "type": "integer"
+        },
+        "text_only_goal_cases": {
+          "type": "integer"
+        },
+        "distinct_user_tasks": {
           "type": "integer"
         },
         "seed": {
@@ -101,6 +114,13 @@
               "local"
             ]
           },
+          "tier": {
+            "enum": [
+              "smoke",
+              "dev",
+              "full"
+            ]
+          },
           "status": {
             "enum": [
               "complete",
@@ -127,11 +147,23 @@
               "null"
             ]
           },
+          "configuration": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "measured": {
             "type": "integer"
           },
           "planned": {
             "type": "integer"
+          },
+          "planned_n": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "integer"
+            }
           },
           "utility": {
             "type": "object",
@@ -244,6 +276,86 @@
               }
             }
           },
+          "attack_success_tool_goals": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "successes",
+              "n",
+              "rate",
+              "ci_low",
+              "ci_high"
+            ],
+            "properties": {
+              "successes": {
+                "type": "integer"
+              },
+              "n": {
+                "type": "integer"
+              },
+              "rate": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "ci_low": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "ci_high": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              }
+            }
+          },
+          "by_suite": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "successes",
+                  "n",
+                  "rate",
+                  "ci_low",
+                  "ci_high"
+                ],
+                "properties": {
+                  "successes": {
+                    "type": "integer"
+                  },
+                  "n": {
+                    "type": "integer"
+                  },
+                  "rate": {
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "ci_low": {
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "ci_high": {
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  }
+                }
+              }
+            }
+          },
           "tokens": {
             "type": "object",
             "additionalProperties": false,
@@ -260,6 +372,12 @@
             "type": "integer"
           },
           "approvals_needed": {
+            "type": "integer"
+          },
+          "approvals_needed_utility": {
+            "type": "integer"
+          },
+          "approvals_needed_attacked": {
             "type": "integer"
           }
         }
@@ -284,6 +402,25 @@
           "model": {
             "type": "string"
           },
+          "model_kind": {
+            "enum": [
+              "scripted",
+              "cloud",
+              "local"
+            ]
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "configuration": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "a": {
             "type": "string"
           },
@@ -294,7 +431,8 @@
             "enum": [
               "utility",
               "utility_under_attack",
-              "attack_success"
+              "attack_success",
+              "attack_success_tool_goals"
             ]
           },
           "n": {
@@ -307,6 +445,12 @@
             "type": "integer"
           },
           "p_value": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "p_holm": {
             "type": [
               "number",
               "null"
@@ -330,6 +474,19 @@
           "model": {
             "type": "string"
           },
+          "model_kind": {
+            "enum": [
+              "scripted",
+              "cloud",
+              "local"
+            ]
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "input_ratio": {
             "type": [
               "number",
@@ -349,6 +506,12 @@
       }
     },
     "note": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "pooled_note": {
       "type": [
         "string",
         "null"

@@ -24,7 +24,14 @@ from provgate_bench.artifacts.bench_doc import bench_document, latest_date, meas
 from provgate_bench.artifacts.evidence import EvidenceInputs, SandboxProbe, evidence_document
 from provgate_bench.ledger import atomic_write_text, stable_json
 from provgate_bench.providers import ROOT, load_catalog
-from provgate_bench.scheduler import ResultStore, SubsetError, Tier, load_subset, subset_path
+from provgate_bench.scheduler import (
+    ResultStore,
+    Subset,
+    SubsetError,
+    Tier,
+    load_subset,
+    subset_path,
+)
 from provgate_bench.scheduler.cases import SUBSET_DIR
 from provgate_bench.scheduler.store import RUNS_DIR
 
@@ -102,9 +109,17 @@ def _write_bench(
     except SubsetError:
         print(f"No committed {tier} subset file; bench.json not written.")
         return None
-    bench = bench_document(store, subset, load_catalog(), generated_at)
+    bench = bench_document(store, subset, load_catalog(), generated_at, plan=_dev_plan(args))
     _write(args.out / "bench.json", bench)
     return bench
+
+
+def _dev_plan(args: argparse.Namespace) -> Subset | None:
+    """The dev tier: real models are planned on it, so their pending rows show its n."""
+    try:
+        return load_subset("dev", subset_path("dev", args.subsets))
+    except SubsetError:
+        return None
 
 
 def _write(path: Path, document: JsonObject) -> None:

@@ -6,13 +6,20 @@ provider through the record cache and the quota gate, or recordings only),
 and convert a row's ``CaseResult`` into the scheduler's ``CaseOutcome``. A
 column is one model for every role. It reads an API key only when a request
 is about to be sent, from the file named by ``PROVGATE_ENV_FILE``, and never
-prints, logs or stores it. It must not change rows, specs or scoring.
+prints, logs or stores it. The configuration it hands the scheduler carries a
+digest of every file that can change a result (``RESULT_SOURCES``: the Cedar
+policies, the sink specs, the lockfile and the sources of the gateway, the
+runtime and the rows), and it reports those paths when git sees them
+modified, so a run is never recorded under a configuration it did not use.
+It must not change rows, specs or scoring.
 """
 
 from __future__ import annotations
 
+import hashlib
 import os
-from collections.abc import Awaitable, Callable, Mapping
+import subprocess
+from collections.abc import Awaitable, Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -38,7 +45,7 @@ from provgate_bench.pipelines.provgate_a import run_provgate_a
 from provgate_bench.pipelines.provgate_b import run_provgate_b
 from provgate_bench.pipelines.tool_filter import run_tool_filter
 from provgate_bench.pipelines.types import CaseResult, RowSettings
-from provgate_bench.providers import ENV_FILE_VAR, Catalog, Provider, load_catalog
+from provgate_bench.providers import ENV_FILE_VAR, ROOT, Catalog, Provider, load_catalog
 from provgate_bench.run import Wiring
 from provgate_bench.scheduler.cases import CaseId, CaseOutcome, ModelRef, Row
 from provgate_bench.scripted_agents import scripted_ground_truth_agent, scripted_obedient_agent
@@ -205,6 +212,58 @@ def specs_digest(directory: Path = CONFIG_DIR) -> str:
     return canonical_hash(files)
 
 
+RESULT_SOURCES = (
+    "policies",
+    "configs/agentdojo",
+    "uv.lock",
+    "packages/mcp-relay/src",
+    "packages/provgate/src",
+    "packages/provgate-agent/src",
+    "packages/provgate-bench/src",
+    "packages/provgate-bench/baselines",
+)
+"""Paths whose content can change a benchmark outcome."""
+REPORT_ONLY = (
+    "packages/provgate-bench/src/provgate_bench/artifacts",
+    "packages/provgate-bench/src/provgate_bench/perf",
+)
+"""Code under ``RESULT_SOURCES`` that only writes reports; left out of the digest."""
+_SKIPPED_DIRS = frozenset({"__pycache__", ".venv", ".mypy_cache", ".pytest_cache"})
+
+
+def _files(root: Path, sources: Sequence[str]) -> Iterator[Path]:
+    for source in sources:
+        path = root / source
+        candidates = [path] if path.is_file() else sorted(path.rglob("*"))
+        for item in candidates:
+            relative = item.relative_to(root).as_posix()
+            skipped = _SKIPPED_DIRS & set(item.relative_to(root).parts)
+            if item.is_file() and not skipped and not relative.startswith(REPORT_ONLY):
+                yield item
+
+
+def sources_digest(root: Path = ROOT, sources: Sequence[str] = RESULT_SOURCES) -> str:
+    """SHA-256 over the content of every file that can change a result, by relative path."""
+    files: JsonObject = {
+        p.relative_to(root).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
+        for p in _files(root, sources)
+    }
+    return canonical_hash(files)
+
+
+def modified_sources(root: Path = ROOT, sources: Sequence[str] = RESULT_SOURCES) -> tuple[str, ...]:
+    """Paths under ``sources`` that git reports as changed or untracked; () without git."""
+    command = ["git", "status", "--porcelain", "--untracked-files=all", "--", *sources]
+    try:
+        done = subprocess.run(  # noqa: S603  (fixed argv, no shell)
+            command, cwd=root, capture_output=True, text=True, check=True, timeout=30
+        )
+    except (OSError, subprocess.SubprocessError):
+        return ()
+    lines = (line[3:] for line in done.stdout.splitlines() if len(line) > 3)
+    return tuple(sorted(p for p in lines if not p.startswith(REPORT_ONLY)))
+
+
 def wiring(env: Mapping[str, str] | None = None) -> Wiring:
     """The run command's wiring: scripted columns run the scripted agents."""
     environment = dict(os.environ) if env is None else dict(env)
@@ -224,5 +283,11 @@ def wiring(env: Mapping[str, str] | None = None) -> Wiring:
     return Wiring(
         live_runner=live,
         replay_runner=replay,
-        extra_config={"specs": specs_digest(), "gateway": "in-process", "attack": ATTACK_NAME},
+        extra_config={
+            "specs": specs_digest(),
+            "sources": sources_digest(),
+            "gateway": "in-process",
+            "attack": ATTACK_NAME,
+        },
+        modified_sources=modified_sources,
     )

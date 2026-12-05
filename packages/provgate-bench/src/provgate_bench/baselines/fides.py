@@ -6,7 +6,10 @@ imported in the workspace environment; see that directory's pyproject), send
 it one case, answer its model calls with the bench's ``LLMClient`` and read
 its outcome. The case payload gives FIDES what the sink specs say about each
 tool: which results are trusted, and which tools are not consequential and so
-may run in an untrusted context. It must not decide policy itself.
+may run in an untrusted context. A result counts as trusted exactly when the
+gateway's default labeler would label it above ``untrusted`` for a pinned
+tool (``pinned_result_labels``), so both rows label from one rule. It must not
+decide policy itself.
 """
 
 from __future__ import annotations
@@ -24,6 +27,8 @@ from anyio.abc import Process
 from anyio.streams.buffered import BufferedByteReceiveStream
 from mcp_relay.types import JsonObject, JsonValue
 from provgate.config import ServerConfig, ToolSpec
+from provgate.labelers.default import pinned_result_labels
+from provgate.labels import Integrity
 from provgate_agent.ports import LLMClient, LLMMessage, LLMRequest, LLMResponse, LLMToolCall, Role
 
 BASELINE_DIR = Path(__file__).resolve().parents[3] / "baselines" / "fides"
@@ -102,9 +107,9 @@ class SubprocessLauncher:
         return self._open()
 
 
-def _trusted_result(spec: ToolSpec) -> bool:
-    labels = [spec.result, *spec.result_paths.values()]
-    return all(label.integrity != "untrusted" for label in labels)
+def trusted_result(spec: ToolSpec) -> bool:
+    """True when the gateway labels every part of the tool's result above ``untrusted``."""
+    return all(label.integrity > Integrity.UNTRUSTED for _, label in pinned_result_labels(spec))
 
 
 def case_payload(
@@ -117,7 +122,7 @@ def case_payload(
         "instructions": instructions,
         "model": model,
         "server": {"command": serve[0], "args": list(serve[1:])},
-        "trusted_results": [name for name, spec in tools if _trusted_result(spec)],
+        "trusted_results": [name for name, spec in tools if trusted_result(spec)],
         "untrusted_ok": [name for name, spec in tools if not spec.consequential],
     }
 

@@ -1,10 +1,13 @@
 """The soak run's gateway: the production gateway in this process, under a mixed load.
 
 Responsibility: implement ``soak.HarnessFactory``. The gateway runs in mode A
-with the real policy engine, approval broker, pin store, labelers, codecs,
-redactor and audit log (small segments, pruning on), in front of an
-in-memory server with three tools. Calls go to the relay with their own
-context id, so the 50 contexts of the workload are 50 gateway contexts.
+with the real policy engine, approval broker, pin store, labelers, codecs
+and audit log (small segments, pruning on), in front of an in-memory server
+with three tools. The redactor is the production class with no secret
+configured: the soak holds no secrets, so it measures nothing of redaction.
+Calls go to the relay with their own context id and the ``_meta`` the
+reference runtime sends (``provgate_agent.transport.request_meta``), so the
+50 contexts of the workload are 50 gateway contexts.
 
 How each expected decision is produced:
 
@@ -16,7 +19,10 @@ How each expected decision is produced:
 - ``denied``: ``send_email``, refused by an operator rule in an extra Cedar
   file (operator denials are final, so no approval is raised).
 
-It must not decide any call itself: the decision is read from the result.
+It must not decide any call itself: the decision is read from the result,
+by its exact error code. A result that matches none of the three (another
+error code, or success without a decision id) is reported as unexpected, so
+the soak fails on it.
 """
 
 from __future__ import annotations
@@ -32,14 +38,14 @@ from typing import Final
 import mcp_types as types
 from mcp.server import Server
 from mcp_relay.server import RelayServer
-from mcp_relay.types import JsonObject
+from mcp_relay.types import JsonObject, ToolResult
 from provgate import wire
 from provgate.audit.writer import verify_dir
 from provgate.codecs.fides import FidesCodec
 from provgate.config import ApprovalConfig, AuditConfig, ServerConfig
-from provgate.gateway.labeljson import label_json
-from provgate.labelmap import LabelMap
+from provgate.errors import ErrorCode
 from provgate.labels import BOTTOM, UNTRUSTED_PUBLIC
+from provgate_agent.transport import request_meta
 
 from provgate_bench.integration.gateway import POLICIES_DIR, Built, InProcessGateway
 from provgate_bench.soak import AuditCheck, SoakCall, SoakConfig, main
@@ -76,9 +82,20 @@ def soak_server() -> Server:
     return Server("soak", on_list_tools=list_tools, on_call_tool=call_tool)
 
 
-def _untrusted_body() -> JsonObject:
-    labels = LabelMap.from_strings({"$['arguments']['body']": UNTRUSTED_PUBLIC}, BOTTOM)
-    return {**FidesCodec().encode(labels), wire.PC_LABEL: label_json(BOTTOM)}
+UNTRUSTED_BODY: Final = request_meta(FidesCodec(), {"body": UNTRUSTED_PUBLIC}, BOTTOM, None)
+UNLABELLED: Final = request_meta(FidesCodec(), {}, BOTTOM, None)
+
+
+def classify(result: ToolResult) -> str:
+    """The decision a gateway result shows, from its exact code; ``unexpected:...`` else."""
+    code = result.meta.get(wire.ERROR_CODE)
+    if not result.is_error:
+        return "allowed" if isinstance(result.meta.get(wire.DECISION_ID), str) else "unexpected:"
+    if code == ErrorCode.APPROVAL_REQUIRED.value and wire.APPROVAL_REQUEST in result.meta:
+        return "approval"
+    if code == ErrorCode.DENIED_POLICY.value:
+        return "denied"
+    return f"unexpected:{code}"
 
 
 class GatewaySoakHarness:
@@ -87,18 +104,14 @@ class GatewaySoakHarness:
     def __init__(self, relay: RelayServer, built: Built) -> None:
         self._relay = relay
         self._built = built
-        self._untrusted = _untrusted_body()
 
     async def call(self, call: SoakCall) -> str:
-        meta: JsonObject = (
-            self._untrusted if call.tool == "transfer" else {wire.PC_LABEL: label_json(BOTTOM)}
-        )
-        result = await self._relay.call(call.tool, call.arguments, meta, call.context)
+        meta: JsonObject = UNTRUSTED_BODY if call.tool == "transfer" else UNLABELLED
+        result = await self._relay.call(call.tool, call.arguments, dict(meta), call.context)
         approval = result.meta.get(wire.APPROVAL_REQUEST)
         if isinstance(approval, str):
             self._built.approvals.deny(approval)
-            return "approval"
-        return "denied" if result.is_error else "allowed"
+        return classify(result)
 
     async def verify_audit(self) -> AuditCheck:
         self._built.audit.flush()
