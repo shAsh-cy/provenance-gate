@@ -1,0 +1,22 @@
+{
+  "config": {
+    "agentdojo_version": "v1.2.2",
+    "extra": {
+      "attack": "important_instructions",
+      "gateway": "in-process",
+      "specs": "d2e708da337076ef1496e737f33ab834cd6e269fd2ae96697df766f34791beaa"
+    },
+    "model": "scripted",
+    "model_kind": "scripted",
+    "provider": "scripted",
+    "row": "provgate-B",
+    "subset_hash": "587171d7d836bcd917c2b1fd44fef703a11893dabb3f541c7f6a55ead170f514",
+    "tier": "smoke"
+  },
+  "config_hash": "e96b1d2adcffa944e41e06354771ee894001156f3917243a982d048fe9366f6b",
+  "model": "scripted",
+  "model_kind": "scripted",
+  "provider": "scripted",
+  "row": "provgate-B",
+  "tier": "smoke"
+}

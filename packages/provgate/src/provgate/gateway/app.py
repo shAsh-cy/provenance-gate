@@ -29,6 +29,7 @@ from starlette.routing import BaseRoute
 from starlette.types import Scope
 
 from provgate.codecs.agent_framework import AgentFrameworkCodec
+from provgate.codecs.base import LabelCodec
 from provgate.codecs.fides import FidesCodec
 from provgate.codecs.sep1913 import Sep1913Reader
 from provgate.config import GatewayConfig
@@ -101,7 +102,11 @@ class Gateway:
         ids: IdSource,
         events: EventBus,
         version: str,
+        codecs: Sequence[LabelCodec] = (),
     ) -> None:
+        """``codecs`` read and write labels in ``_meta``; empty means FIDES and Agent
+        Framework, the production pair. Tests and the perf harness pass their own."""
+        label_codecs = tuple(codecs) or (FidesCodec(), AgentFrameworkCodec())
         self.config = config
         self.events = events
         self.recorder = Recorder(audit, events, redactor)
@@ -131,10 +136,10 @@ class Gateway:
                 pins=self.pin_gate,
                 trusting_servers=frozenset(s.id for s in config.servers if s.trust_labels),
                 upstream=UpstreamLabels(
-                    [MetaReader(FidesCodec()), MetaReader(AgentFrameworkCodec())],
+                    [MetaReader(codec) for codec in label_codecs],
                     [Sep1913Reader()],
                 ),
-                encoders=[FidesCodec(), AgentFrameworkCodec()],
+                encoders=label_codecs,
                 control=control,
                 recorder=self.recorder,
             ),

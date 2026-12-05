@@ -8,4 +8,6 @@ import sys
 from provgate_bench.artifacts.cli import main
 
 if __name__ == "__main__":
-    sys.exit(main())
+    from provgate_bench.integration.scenarios import GatewayScenarioBuilder
+
+    sys.exit(main(scenarios=GatewayScenarioBuilder()))

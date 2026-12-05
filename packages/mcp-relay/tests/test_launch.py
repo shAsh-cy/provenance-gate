@@ -252,3 +252,21 @@ def test_set_rlimits_in_a_child_process():
             os._exit(2)
     _, status = os.waitpid(pid, 0)
     assert os.waitstatus_to_exitcode(status) == 0
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("in_user_namespace", [False, True])
+def test_process_limit_is_set_only_inside_a_user_namespace(in_user_namespace: bool) -> None:
+    before = resource.getrlimit(resource.RLIMIT_NPROC)
+    pid = os.fork()
+    if pid == 0:  # pragma: no cover - child
+        try:
+            limits = RLimitSpec(address_space_mb=4096, open_files=128, processes=7, cpu_seconds=60)
+            launch.set_rlimits(limits, in_user_namespace=in_user_namespace)
+            nproc = resource.getrlimit(resource.RLIMIT_NPROC)
+            expected = (7, 7) if in_user_namespace else before
+            os._exit(0 if nproc == expected else 1)
+        except BaseException:
+            os._exit(2)
+    _, status = os.waitpid(pid, 0)
+    assert os.waitstatus_to_exitcode(status) == 0

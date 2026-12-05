@@ -2,48 +2,48 @@
   "budgets": [
     {
       "adr": null,
-      "measured": null,
-      "met": null,
+      "measured": 1340.0,
+      "met": false,
       "name": "added p50 over the stdio floor, results up to 64 KB (worst payload)",
       "target": 500.0,
       "unit": "us"
     },
     {
       "adr": null,
-      "measured": null,
-      "met": null,
+      "measured": 3887.2,
+      "met": false,
       "name": "added p99 over the stdio floor, results up to 64 KB (worst payload)",
       "target": 2000.0,
       "unit": "us"
     },
     {
       "adr": null,
-      "measured": null,
-      "met": null,
+      "measured": 374.9,
+      "met": true,
       "name": "added p50 over the http floor, results up to 64 KB (worst payload)",
       "target": 500.0,
       "unit": "us"
     },
     {
       "adr": null,
-      "measured": null,
-      "met": null,
+      "measured": 1453.2,
+      "met": true,
       "name": "added p99 over the http floor, results up to 64 KB (worst payload)",
       "target": 2000.0,
       "unit": "us"
     },
     {
       "adr": null,
-      "measured": null,
-      "met": null,
+      "measured": 0.1,
+      "met": true,
       "name": "label a 1 MB result, p50",
       "target": 10.0,
       "unit": "ms"
     },
     {
       "adr": null,
-      "measured": null,
-      "met": null,
+      "measured": 1.4,
+      "met": true,
       "name": "policy decision on a cache hit, p50",
       "target": 20.0,
       "unit": "us"
@@ -52,61 +52,398 @@
   "floor": [
     {
       "p50_us": {
-        "max": 304.5,
-        "median": 272.5,
-        "min": 192.0
+        "max": 305.9,
+        "median": 193.1,
+        "min": 161.9
       },
       "p99_us": {
-        "max": 2991.0,
-        "median": 1611.2,
-        "min": 836.4
+        "max": 8195.4,
+        "median": 728.8,
+        "min": 636.4
       },
       "throughput_rps": {
-        "max": 4435.9,
-        "median": 3060.0,
-        "min": 2912.5
+        "max": 4972.1,
+        "median": 4521.2,
+        "min": 1639.2
       },
       "transport": "memory"
     },
     {
       "p50_us": {
-        "max": 2961.8,
-        "median": 2870.4,
-        "min": 2589.5
+        "max": 2957.0,
+        "median": 2788.8,
+        "min": 2328.6
       },
       "p99_us": {
-        "max": 10789.0,
-        "median": 10165.5,
-        "min": 7351.7
+        "max": 11429.9,
+        "median": 10221.3,
+        "min": 4789.5
       },
       "throughput_rps": {
-        "max": 314.2,
-        "median": 301.2,
-        "min": 291.9
+        "max": 405.9,
+        "median": 315.1,
+        "min": 295.9
       },
       "transport": "stdio"
     },
     {
       "p50_us": {
-        "max": 4768.8,
-        "median": 3616.1,
-        "min": 3216.8
+        "max": 4419.4,
+        "median": 2864.2,
+        "min": 2808.0
       },
       "p99_us": {
-        "max": 38839.0,
-        "median": 10048.2,
-        "min": 7332.8
+        "max": 22241.2,
+        "median": 6571.1,
+        "min": 5206.7
       },
       "throughput_rps": {
-        "max": 288.4,
-        "median": 248.2,
-        "min": 151.0
+        "max": 338.3,
+        "median": 328.1,
+        "min": 181.0
       },
       "transport": "http"
     }
   ],
-  "gateway": [],
-  "generated_at": "2026-12-04T21:36:05Z",
+  "gateway": [
+    {
+      "added_p50_us": {
+        "max": 1375.7,
+        "median": 951.7,
+        "min": 506.2
+      },
+      "added_p99_us": {
+        "max": 13269.6,
+        "median": 2735.0,
+        "min": -866.8
+      },
+      "payload_bytes": 1024,
+      "stages": [
+        {
+          "p50_us": {
+            "max": 67.0,
+            "median": 60.5,
+            "min": 55.4
+          },
+          "stage": "label"
+        },
+        {
+          "p50_us": {
+            "max": 26.1,
+            "median": 23.5,
+            "min": 20.7
+          },
+          "stage": "codec"
+        },
+        {
+          "p50_us": {
+            "max": 190.8,
+            "median": 176.1,
+            "min": 163.2
+          },
+          "stage": "policy"
+        },
+        {
+          "p50_us": {
+            "max": 91.8,
+            "median": 80.7,
+            "min": 77.4
+          },
+          "stage": "audit"
+        },
+        {
+          "p50_us": {
+            "max": 9.9,
+            "median": 8.4,
+            "min": 6.7
+          },
+          "stage": "encode"
+        }
+      ],
+      "transport": "stdio"
+    },
+    {
+      "added_p50_us": {
+        "max": 1366.6,
+        "median": 1248.9,
+        "min": 807.3
+      },
+      "added_p99_us": {
+        "max": 5440.5,
+        "median": 3779.7,
+        "min": 1270.9
+      },
+      "payload_bytes": 16384,
+      "stages": [
+        {
+          "p50_us": {
+            "max": 71.6,
+            "median": 64.8,
+            "min": 55.9
+          },
+          "stage": "label"
+        },
+        {
+          "p50_us": {
+            "max": 28.1,
+            "median": 25.7,
+            "min": 20.7
+          },
+          "stage": "codec"
+        },
+        {
+          "p50_us": {
+            "max": 194.8,
+            "median": 179.3,
+            "min": 164.6
+          },
+          "stage": "policy"
+        },
+        {
+          "p50_us": {
+            "max": 96.8,
+            "median": 86.1,
+            "min": 77.8
+          },
+          "stage": "audit"
+        },
+        {
+          "p50_us": {
+            "max": 10.8,
+            "median": 9.2,
+            "min": 7.2
+          },
+          "stage": "encode"
+        }
+      ],
+      "transport": "stdio"
+    },
+    {
+      "added_p50_us": {
+        "max": 1660.9,
+        "median": 1339.9,
+        "min": 689.1
+      },
+      "added_p99_us": {
+        "max": 14324.4,
+        "median": 3887.1,
+        "min": 1941.1
+      },
+      "payload_bytes": 65536,
+      "stages": [
+        {
+          "p50_us": {
+            "max": 72.4,
+            "median": 70.2,
+            "min": 56.3
+          },
+          "stage": "label"
+        },
+        {
+          "p50_us": {
+            "max": 28.8,
+            "median": 27.3,
+            "min": 22.4
+          },
+          "stage": "codec"
+        },
+        {
+          "p50_us": {
+            "max": 208.1,
+            "median": 201.3,
+            "min": 173.7
+          },
+          "stage": "policy"
+        },
+        {
+          "p50_us": {
+            "max": 98.2,
+            "median": 93.9,
+            "min": 78.5
+          },
+          "stage": "audit"
+        },
+        {
+          "p50_us": {
+            "max": 10.9,
+            "median": 10.2,
+            "min": 7.7
+          },
+          "stage": "encode"
+        }
+      ],
+      "transport": "stdio"
+    },
+    {
+      "added_p50_us": {
+        "max": 652.1,
+        "median": 355.0,
+        "min": -115.4
+      },
+      "added_p99_us": {
+        "max": 12841.6,
+        "median": 1453.2,
+        "min": -2983.2
+      },
+      "payload_bytes": 1024,
+      "stages": [
+        {
+          "p50_us": {
+            "max": 73.5,
+            "median": 71.0,
+            "min": 64.1
+          },
+          "stage": "label"
+        },
+        {
+          "p50_us": {
+            "max": 31.9,
+            "median": 28.2,
+            "min": 25.8
+          },
+          "stage": "codec"
+        },
+        {
+          "p50_us": {
+            "max": 209.4,
+            "median": 201.7,
+            "min": 170.1
+          },
+          "stage": "policy"
+        },
+        {
+          "p50_us": {
+            "max": 100.0,
+            "median": 96.5,
+            "min": 84.8
+          },
+          "stage": "audit"
+        },
+        {
+          "p50_us": {
+            "max": 11.4,
+            "median": 10.7,
+            "min": 9.4
+          },
+          "stage": "encode"
+        }
+      ],
+      "transport": "http"
+    },
+    {
+      "added_p50_us": {
+        "max": 737.5,
+        "median": -195.1,
+        "min": -261.1
+      },
+      "added_p99_us": {
+        "max": 16965.0,
+        "median": -6894.3,
+        "min": -12000.0
+      },
+      "payload_bytes": 16384,
+      "stages": [
+        {
+          "p50_us": {
+            "max": 71.3,
+            "median": 69.5,
+            "min": 62.3
+          },
+          "stage": "label"
+        },
+        {
+          "p50_us": {
+            "max": 30.3,
+            "median": 28.5,
+            "min": 23.7
+          },
+          "stage": "codec"
+        },
+        {
+          "p50_us": {
+            "max": 198.2,
+            "median": 196.8,
+            "min": 165.9
+          },
+          "stage": "policy"
+        },
+        {
+          "p50_us": {
+            "max": 97.1,
+            "median": 95.4,
+            "min": 85.7
+          },
+          "stage": "audit"
+        },
+        {
+          "p50_us": {
+            "max": 11.2,
+            "median": 10.3,
+            "min": 8.9
+          },
+          "stage": "encode"
+        }
+      ],
+      "transport": "http"
+    },
+    {
+      "added_p50_us": {
+        "max": 556.5,
+        "median": 374.8,
+        "min": -733.6
+      },
+      "added_p99_us": {
+        "max": 6521.1,
+        "median": -3650.7,
+        "min": -10081.9
+      },
+      "payload_bytes": 65536,
+      "stages": [
+        {
+          "p50_us": {
+            "max": 71.7,
+            "median": 63.4,
+            "min": 55.4
+          },
+          "stage": "label"
+        },
+        {
+          "p50_us": {
+            "max": 30.9,
+            "median": 25.5,
+            "min": 21.9
+          },
+          "stage": "codec"
+        },
+        {
+          "p50_us": {
+            "max": 207.4,
+            "median": 175.2,
+            "min": 154.8
+          },
+          "stage": "policy"
+        },
+        {
+          "p50_us": {
+            "max": 96.7,
+            "median": 82.8,
+            "min": 76.6
+          },
+          "stage": "audit"
+        },
+        {
+          "p50_us": {
+            "max": 11.2,
+            "median": 9.8,
+            "min": 7.9
+          },
+          "stage": "encode"
+        }
+      ],
+      "transport": "http"
+    }
+  ],
+  "generated_at": "2026-12-04T23:59:00Z",
   "machine": {
     "calls_per_run": 500,
     "cpus": 6,
@@ -114,7 +451,23 @@
     "python": "3.13.18",
     "warmup_calls": 50
   },
-  "micro": {},
+  "micro": {
+    "label_1mb_p50_ms": {
+      "max": 0.0,
+      "median": 0.0,
+      "min": 0.0
+    },
+    "mode_a_plan_overhead_us": {
+      "max": 3497.7,
+      "median": 3068.8,
+      "min": 2742.7
+    },
+    "policy_cache_hit_p50_us": {
+      "max": 2.1,
+      "median": 1.3,
+      "min": 1.3
+    }
+  },
   "runs": 5,
   "schema": "provgate.perf/1"
 }

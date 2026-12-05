@@ -93,12 +93,12 @@ async def floor_client(transport: Transport) -> AsyncIterator[ToolCaller]:
 
 @asynccontextmanager
 async def _http_floor() -> AsyncIterator[ToolCaller]:
-    port = _free_port()
+    port = free_port()
     proc = subprocess.Popen(  # noqa: S603 - fixed argv, our own module
         [sys.executable, "-m", SERVERS_MODULE, "proxy", "http", str(port)]
     )
     try:
-        _wait_for_port(port)
+        wait_for_port(port)
         async with Client(f"http://127.0.0.1:{port}/mcp") as client:
             yield client
     finally:
@@ -106,13 +106,13 @@ async def _http_floor() -> AsyncIterator[ToolCaller]:
         proc.wait(timeout=10)
 
 
-def _free_port() -> int:
+def free_port() -> int:
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         return int(s.getsockname()[1])
 
 
-def _wait_for_port(port: int) -> None:
+def wait_for_port(port: int) -> None:
     deadline = time.monotonic() + STARTUP_TIMEOUT_S
     while time.monotonic() < deadline:
         try:

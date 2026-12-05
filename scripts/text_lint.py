@@ -1,7 +1,8 @@
 """Public-text lint for every tracked text file.
 
 Rejects em dashes, emoji, the word "first", marketing words and mentions of AI
-tools. Lockfiles, test fixtures and mutant patches are skipped; everything else
+tools. Lockfiles, test fixtures, mutant patches and files that quote
+AgentDojo text verbatim are skipped; everything else
 that git tracks (or is about to track) is checked.
 """
 
@@ -16,6 +17,8 @@ SKIP_NAMES = {"package-lock.json", "uv.lock", "LICENSE"}
 SKIP_PARTS = {"fixtures", "node_modules", "screenshots"}
 # The hook and this lint must name what they ban.
 SELF = {"scripts/text_lint.py", ".githooks/commit-msg", "scripts/test_commit_msg_hook.py"}
+# Quotes AgentDojo task and injection text verbatim; changing it would change the cases.
+QUOTED = {"web/public/data/scenarios.json"}
 RULES = [
     (re.compile("—"), "em dash"),
     (re.compile("[\U0001f300-\U0001faff☀-➿⭐⭕]"), "emoji"),
@@ -43,6 +46,7 @@ def skipped(rel: str) -> bool:
     path = Path(rel)
     return (
         rel in SELF
+        or rel in QUOTED
         or path.suffix in SKIP_SUFFIXES
         or path.name in SKIP_NAMES
         or bool(SKIP_PARTS.intersection(path.parts))

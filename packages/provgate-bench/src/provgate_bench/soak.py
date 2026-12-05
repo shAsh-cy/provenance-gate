@@ -248,7 +248,7 @@ def main(
     parser.add_argument("--out", type=Path, default=RESULT_PATH)
     args = parser.parse_args(argv)
     if factory is None:
-        print("Gateway soak harness not wired in this build; no soak was run.")
+        print("No soak harness given; run python -m provgate_bench.integration.soak_gateway.")
         return 0
     soak = Soak(factory, clock or SystemClock(), probe or ProcMemoryProbe())
     result = asyncio.run(soak.run(SoakRun(args.seconds, SoakConfig(seed=args.seed))))
@@ -261,11 +261,13 @@ def main(
 
 
 def passed(result: JsonObject) -> bool:
-    """The audit chain verifies and memory did not keep growing (undecided counts as passed)."""
+    """Every decision was the expected one, the audit chain verifies, and memory did not
+    keep growing (undecided counts as passed)."""
     memory, audit = result["memory"], result["audit"]
     if not (isinstance(memory, dict) and isinstance(audit, dict)):
         return False
-    return audit.get("ok") is True and memory.get("plateaued") is not False
+    decided_right = result.get("unexpected_decisions") == 0
+    return decided_right and audit.get("ok") is True and memory.get("plateaued") is not False
 
 
 if __name__ == "__main__":

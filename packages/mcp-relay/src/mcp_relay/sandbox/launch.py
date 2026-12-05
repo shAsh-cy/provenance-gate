@@ -83,14 +83,22 @@ def read_spec(fd: int) -> SandboxSpec:
         raise UsageError("spec is not a valid SandboxSpec") from exc
 
 
-def set_rlimits(limits: RLimitSpec) -> None:
-    """Lower soft and hard limits to ``limits`` (never above the current hard limit)."""
-    for which, value in (
+def set_rlimits(limits: RLimitSpec, *, in_user_namespace: bool = True) -> None:
+    """Lower soft and hard limits to ``limits`` (never above the current hard limit).
+
+    ``RLIMIT_NPROC`` counts every task of the user's uid in its user namespace.
+    Outside a new user namespace that is every process and thread the user runs,
+    so the limit would stop the server from starting threads while limiting
+    nothing of its own; it is set only inside one.
+    """
+    chosen = [
         (resource.RLIMIT_AS, limits.address_space_mb * 1024 * 1024),
         (resource.RLIMIT_NOFILE, limits.open_files),
-        (resource.RLIMIT_NPROC, limits.processes),
         (resource.RLIMIT_CPU, limits.cpu_seconds),
-    ):
+    ]
+    if in_user_namespace:
+        chosen.append((resource.RLIMIT_NPROC, limits.processes))
+    for which, value in chosen:
         _, hard = resource.getrlimit(which)
         bounded = value if hard == resource.RLIM_INFINITY else min(value, hard)
         try:
@@ -112,16 +120,27 @@ def steps(planned: SandboxPlan) -> list[tuple[tuple[str, ...], Step]]:
     maps needs ``/proc``, which Landlock may then deny.
     """
     out: list[tuple[tuple[str, ...], Step]] = [((sandbox_plan.NEW_SESSION,), new_session)]
+    entered: list[bool] = []
+
+    def enter(flags: int) -> None:
+        syscalls.enter_namespaces(flags)
+        entered.append(True)
+
     if planned.network_namespace:
         out.append(
             (
                 (sandbox_plan.USER_NAMESPACE, sandbox_plan.NETWORK_NAMESPACE),
-                lambda: syscalls.enter_namespaces(os.CLONE_NEWNET),
+                lambda: enter(os.CLONE_NEWNET),
             )
         )
     elif planned.user_namespace:
-        out.append(((sandbox_plan.USER_NAMESPACE,), lambda: syscalls.enter_namespaces(0)))
-    out.append(((sandbox_plan.RLIMITS,), lambda: set_rlimits(planned.rlimits)))
+        out.append(((sandbox_plan.USER_NAMESPACE,), lambda: enter(0)))
+    out.append(
+        (
+            (sandbox_plan.RLIMITS,),
+            lambda: set_rlimits(planned.rlimits, in_user_namespace=bool(entered)),
+        )
+    )
     if planned.no_new_privs:
         out.append(((sandbox_plan.NO_NEW_PRIVS,), syscalls.set_no_new_privs))
     landlock = planned.landlock

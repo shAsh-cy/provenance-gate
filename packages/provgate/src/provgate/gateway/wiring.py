@@ -213,7 +213,7 @@ def build_stack(loaded: Loaded) -> Stack:
         events=EventBus(clock),
         version=VERSION,
     )
-    relay = RelayServer(registry, gateway.interceptors(), GatewayContexts(gateway))
+    relay = RelayServer(registry, gateway.interceptors(), GatewayContexts(gateway), version=VERSION)
     return Stack(loaded, gateway, relay, audit)
 
 

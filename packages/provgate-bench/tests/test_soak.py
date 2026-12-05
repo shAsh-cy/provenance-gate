@@ -22,11 +22,13 @@ from provgate_bench.soak import (
 
 
 class FakeHarness:
-    """Decides as the workload expects, except every 50th call; each call takes 10 ms."""
+    """Decides as the workload expects, or wrongly on every ``wrong_every``-th call;
+    each call takes 10 ms."""
 
-    def __init__(self, clock: ManualClock, audit_ok: bool) -> None:
+    def __init__(self, clock: ManualClock, audit_ok: bool, wrong_every: int = 0) -> None:
         self.clock = clock
         self.audit_ok = audit_ok
+        self.wrong_every = wrong_every
         self.contexts: set[str] = set()
         self.calls = 0
 
@@ -34,7 +36,10 @@ class FakeHarness:
         self.clock.advance(0.01)
         self.calls += 1
         self.contexts.add(call.context)
-        return "denied" if self.calls % 50 == 0 else call.expect
+        wrong = self.wrong_every and self.calls % self.wrong_every == 0
+        if wrong:
+            return "allowed" if call.expect != "allowed" else "denied"
+        return call.expect
 
     async def verify_audit(self) -> AuditCheck:
         return AuditCheck(self.audit_ok, self.calls, self.calls // 100 + 1)
@@ -51,13 +56,15 @@ class ScriptedProbe:
         return MemorySample(t, value, value + 100, value + 200, 10 + self.taken % 2)
 
 
-def factory_for(clock: ManualClock, configs: list[SoakConfig], audit_ok: bool = True):
+def factory_for(
+    clock: ManualClock, configs: list[SoakConfig], audit_ok: bool = True, wrong_every: int = 0
+):
     harnesses: list[FakeHarness] = []
 
     @asynccontextmanager
     async def factory(config: SoakConfig) -> AsyncIterator[FakeHarness]:
         configs.append(config)
-        harness = FakeHarness(clock, audit_ok)
+        harness = FakeHarness(clock, audit_ok, wrong_every)
         harnesses.append(harness)
         yield harness
 
@@ -101,7 +108,7 @@ def test_soak_writes_its_result_and_passes(
     assert result["calls"] in {1000, 1001}  # 0.01 s steps accumulate in floating point
     assert harnesses[0].contexts == {f"ctx-{i:02d}" for i in range(50)}
     assert configs == [SoakConfig(seed=3)]
-    assert result["unexpected_decisions"] > 0
+    assert result["unexpected_decisions"] == 0
     assert sum(result["decisions"].values()) == result["calls"]
     assert result["memory"]["plateaued"] is True
     assert result["memory"]["hwm_kb"] == 1100
@@ -109,6 +116,17 @@ def test_soak_writes_its_result_and_passes(
     assert result["audit"]["ok"] is True
     assert result["fds"]["max"] == 11
     assert "soak: 100" in capsys.readouterr().out
+
+
+def test_soak_fails_when_a_decision_is_not_the_expected_one(tmp_path: Path) -> None:
+    clock = ManualClock()
+    factory, _ = factory_for(clock, [], wrong_every=50)
+    out = tmp_path / "wrong.json"
+    flat = ScriptedProbe([1000] * 20)
+    assert (
+        main(["--seconds", "10", "--out", str(out)], factory=factory, clock=clock, probe=flat) == 1
+    )
+    assert json.loads(out.read_text())["unexpected_decisions"] == 20
 
 
 def test_soak_fails_on_growth_or_a_broken_chain(tmp_path: Path) -> None:
@@ -124,7 +142,7 @@ def test_soak_fails_on_growth_or_a_broken_chain(tmp_path: Path) -> None:
 
 def test_unwired_soak_runs_nothing(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     assert main(["--seconds", "1", "--out", str(tmp_path / "r.json")]) == 0
-    assert "not wired" in capsys.readouterr().out
+    assert "No soak harness given" in capsys.readouterr().out
     assert not (tmp_path / "r.json").exists()
 
 

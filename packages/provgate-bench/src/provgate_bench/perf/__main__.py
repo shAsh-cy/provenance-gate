@@ -13,4 +13,10 @@ import sys
 from provgate_bench.perf.cli import main
 
 if __name__ == "__main__":
-    sys.exit(main())
+    import tempfile
+    from pathlib import Path
+
+    from provgate_bench.integration.perf_gateway import perf_hooks
+
+    with tempfile.TemporaryDirectory(prefix="provgate-perf-") as scratch:
+        sys.exit(main(hooks=perf_hooks(Path(scratch))))

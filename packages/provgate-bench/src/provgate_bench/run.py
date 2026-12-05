@@ -315,4 +315,6 @@ def main(
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    from provgate_bench.integration.runners import wiring
+
+    sys.exit(main(wiring=wiring()))

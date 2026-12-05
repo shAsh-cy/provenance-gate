@@ -96,6 +96,7 @@ class RelayServer:
         context_resolver: ContextResolver | None = None,
         *,
         name: str = "provenance-gate",
+        version: str = "",
         request_ids: Callable[[], str] = _uuid_hex,
     ) -> None:
         self._registry = registry
@@ -105,6 +106,7 @@ class RelayServer:
         self._chain = build_chain(self._interceptors, self._terminal)
         self._server: Server[object] = Server(
             name,
+            version=version,
             on_list_tools=self._on_list_tools,
             on_call_tool=self._on_call_tool,
             get_tool_input_schema=self._input_schema,

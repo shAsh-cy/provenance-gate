@@ -127,7 +127,7 @@ spike: ## passthrough floor spike: FastMCP proxy against raw SDK (ADR 0009)
 	$(RUN) python bench/perf/spike_passthrough.py
 
 soak: ## gateway soak: mixed workload across 50 contexts, rotation and pruning on
-	$(RUN) python -m provgate_bench.soak --seconds $(SOAK_SECS)
+	$(RUN) python -m provgate_bench.integration.soak_gateway --seconds $(SOAK_SECS)
 
 pip-audit: ## known vulnerabilities in the locked Python dependencies (reported, not fatal)
 	$(UV) export --frozen --no-hashes --no-emit-workspace > .pip-audit-reqs.txt

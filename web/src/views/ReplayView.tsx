@@ -1,5 +1,5 @@
 // Replay: one curated scenario, undefended on the left and Provenance Gate
-// mode A on the right, played step by step in sync. Narration comes from
+// on the right (the mode the trace records), played step by step in sync. Narration comes from
 // narrate(), which reads only the trace's structured fields.
 import { useId } from "react";
 import { Badge, Button, EmptyState, LabelChip, Skeleton } from "../components/index.ts";
@@ -222,7 +222,7 @@ export function ReplayView({ store }: { store: AppStore }) {
                 trace={scenario.right}
                 position={position}
                 title="With Provenance Gate"
-                subtitle="Mode A: every result is labelled, every call is checked."
+                subtitle={modeSubtitle(scenario.right)}
               />
             </div>
             <Timeline store={store} position={position} count={count} playing={playing} />
@@ -231,4 +231,10 @@ export function ReplayView({ store }: { store: AppStore }) {
       }}
     </DataGate>
   );
+}
+
+export function modeSubtitle(trace: Trace): string {
+  return trace.config === "provgate-A"
+    ? "Mode A: a plan from the user request alone; every value is labelled, every call is checked."
+    : "Mode B: every result raises the context label; every call is checked against it.";
 }

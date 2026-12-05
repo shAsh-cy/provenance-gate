@@ -1,9 +1,9 @@
 {
   "bench": {
-    "date": null,
-    "kind": "none",
-    "n": 0,
-    "note": "no benchmark results yet"
+    "date": "2026-12-04",
+    "kind": "scripted",
+    "n": 84,
+    "note": "scripted, not a model measurement"
   },
   "generated_at": "2026-12-04",
   "latency": {
@@ -17,8 +17,8 @@
   },
   "property_tests": {
     "examples_per_property": 200,
-    "properties": 22,
-    "tests": 133
+    "properties": 60,
+    "tests": 644
   },
   "sandbox": [
     {
