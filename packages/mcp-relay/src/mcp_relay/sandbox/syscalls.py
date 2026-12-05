@@ -1,8 +1,9 @@
 """The few raw syscalls the launcher needs, through ``ctypes``.
 
 Responsibility: create a Landlock ruleset, add path-beneath rules, restrict
-the calling process, set ``PR_SET_NO_NEW_PRIVS``, and enter new user and
-network namespaces with the current uid and gid mapped to themselves. Each
+the calling process, set ``PR_SET_NO_NEW_PRIVS``, enter new namespaces with
+the current uid and gid mapped to themselves, and mount, detach and pivot the
+root for ``mcp_relay.sandbox.rootfs``. Each
 function changes the calling process irreversibly and raises ``OSError`` on
 failure. It must only be called from the launcher child, never from the
 relay or a test process, and must not decide what to apply.
@@ -11,7 +12,9 @@ relay or a test process, and must not decide what to apply.
 from __future__ import annotations
 
 import ctypes
+import errno
 import os
+import platform
 from typing import Final
 
 from mcp_relay.sandbox.plan import ACCESS_FILE_ONLY, LandlockPlan
@@ -108,3 +111,43 @@ def _add_rule(libc: ctypes.CDLL, ruleset: int, path: str, access: int) -> None:
         )
     finally:
         os.close(fd)
+
+
+MS_RDONLY: Final = 1
+MS_NOSUID: Final = 2
+MS_NODEV: Final = 4
+MS_NOEXEC: Final = 8
+MS_REMOUNT: Final = 32
+MS_BIND: Final = 4096
+MS_REC: Final = 16384
+MS_PRIVATE: Final = 1 << 18
+MNT_DETACH: Final = 2
+PR_SET_PDEATHSIG: Final = 1
+SYS_PIVOT_ROOT: Final = {"x86_64": 155, "aarch64": 41}
+
+
+def mount(source: str | None, target: str, fstype: str | None, flags: int, data: str = "") -> None:
+    def arg(value: str | None) -> bytes | None:
+        return value.encode() if value is not None else None
+
+    _check(
+        _libc().mount(
+            arg(source), target.encode(), arg(fstype), ctypes.c_ulong(flags), arg(data or None)
+        )
+    )
+
+
+def detach(target: str) -> None:
+    _check(_libc().umount2(target.encode(), MNT_DETACH))
+
+
+def pivot_root(new_root: str, put_old: str) -> None:
+    number = SYS_PIVOT_ROOT.get(platform.machine())
+    if number is None:
+        raise OSError(errno.ENOSYS, f"pivot_root number unknown for {platform.machine()}")
+    _check(_libc().syscall(ctypes.c_long(number), new_root.encode(), put_old.encode()))
+
+
+def kill_with_parent(signal_number: int) -> None:
+    """Have the kernel send ``signal_number`` to this process when its parent exits."""
+    _check(_libc().prctl(PR_SET_PDEATHSIG, signal_number, 0, 0, 0))

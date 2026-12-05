@@ -85,6 +85,8 @@ class RLimits(_Frozen):
     open_files: int = 256
     processes: int = 64
     cpu_seconds: int = 600
+    file_size_mb: int = 1024
+    """Largest file the server may write (RLIMIT_FSIZE); bounds disk use per file."""
 
 
 class SandboxConfig(_Frozen):

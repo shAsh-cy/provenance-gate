@@ -23,7 +23,7 @@ import anyio
 from mcp import Client
 
 from mcp_relay.errors import SandboxRefusedError, UpstreamError
-from mcp_relay.sandbox.launch import build_launch_argv
+from mcp_relay.sandbox.launch import build_launch_argv, spec_fd_slot
 from mcp_relay.sandbox.plan import REPORT_KEY
 from mcp_relay.sandbox.spec import SandboxSpec
 from mcp_relay.transports._client import DEFAULT_TIMEOUT_SECONDS, ClientUpstream
@@ -32,8 +32,6 @@ from mcp_relay.upstream import UpstreamIdentity
 
 logger = logging.getLogger(__name__)
 
-SPEC_FD_SLOT: Final = 5
-"""Index of the ``--spec-fd`` value in ``build_launch_argv``'s output."""
 REPORT_WAIT_SECONDS: Final = 2.0
 
 
@@ -122,12 +120,13 @@ class StdioUpstream(ClientUpstream):
         executable = self._resolve()
         if self._sandbox is None:
             return ProcessLaunch(argv=(executable, *self._args), env=dict(self._env), cwd=self._cwd)
+        argv = build_launch_argv(-1, executable, self._args)
         return ProcessLaunch(
-            argv=tuple(build_launch_argv(-1, executable, self._args)),
+            argv=tuple(argv),
             env={},
             cwd=self._cwd,
             payload=self._sandbox.to_json().encode("utf-8"),
-            payload_fd_slot=SPEC_FD_SLOT,
+            payload_fd_slot=spec_fd_slot(argv),
         )
 
     async def _open(self, stack: AsyncExitStack) -> Client:

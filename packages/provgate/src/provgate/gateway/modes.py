@@ -24,8 +24,7 @@ from typing import Protocol
 from mcp_relay.types import ToolCall
 
 from provgate import wire
-from provgate.codecs.base import CodecError
-from provgate.codecs.fides import FidesCodec
+from provgate.codecs.base import CodecError, LabelCodec
 from provgate.gateway.contexts import ContextStore
 from provgate.gateway.labeljson import parse_label
 from provgate.jsonpath import Path, format_path, is_prefix
@@ -70,7 +69,7 @@ class ModeB:
 class ModeA:
     __slots__ = ("_codec",)
 
-    def __init__(self, codec: FidesCodec) -> None:
+    def __init__(self, codec: LabelCodec) -> None:
         self._codec = codec
 
     def labels_for(self, call: ToolCall) -> CallLabels:

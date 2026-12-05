@@ -69,6 +69,16 @@ def probe() -> list[Capability]:
         Capability("landlock_network_ports", abi >= 4, f"needs ABI 4, kernel reports {abi}"),
         Capability("user_namespace", userns, "unshare(CLONE_NEWUSER) in a child"),
         Capability("network_namespace", netns, "unshare(CLONE_NEWUSER|CLONE_NEWNET) in a child"),
+        Capability(
+            "mount_namespace",
+            _child_succeeds(os.CLONE_NEWUSER | os.CLONE_NEWNS),
+            "unshare(CLONE_NEWUSER|CLONE_NEWNS) in a child",
+        ),
+        Capability(
+            "pid_namespace",
+            _child_succeeds(os.CLONE_NEWUSER | os.CLONE_NEWPID),
+            "unshare(CLONE_NEWUSER|CLONE_NEWPID) in a child",
+        ),
         Capability("no_new_privs", _no_new_privs_settable(), "prctl(PR_SET_NO_NEW_PRIVS)"),
         Capability("rlimits", True, f"RLIMIT_NOFILE soft {soft} hard {hard}"),
         Capability("per_host_egress", False, "out of scope (ADR 0006)"),
@@ -82,4 +92,6 @@ def launch_capabilities() -> Capabilities:
         user_namespace=_child_succeeds(os.CLONE_NEWUSER),
         network_namespace=_child_succeeds(os.CLONE_NEWUSER | os.CLONE_NEWNET),
         no_new_privs=_no_new_privs_settable(),
+        mount_namespace=_child_succeeds(os.CLONE_NEWUSER | os.CLONE_NEWNS),
+        pid_namespace=_child_succeeds(os.CLONE_NEWUSER | os.CLONE_NEWPID),
     )

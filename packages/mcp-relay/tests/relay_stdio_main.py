@@ -6,17 +6,14 @@ each result's ``_meta`` so the test can check it stays fixed.
 """
 
 import sys
-from pathlib import Path
 
 import anyio
-import mcp_relay
 from mcp_relay.interceptor import PassthroughInterceptor
 from mcp_relay.registry import UpstreamRegistry
 from mcp_relay.sandbox.spec import SandboxSpec
 from mcp_relay.server import ProcessContextResolver, RelayServer
+from mcp_relay.testservers.sandbox_paths import interpreter_paths
 from mcp_relay.transports import HttpUpstream, StdioUpstream
-
-PACKAGES = Path(mcp_relay.__file__).resolve().parents[3]
 
 
 class StampContext(PassthroughInterceptor):
@@ -25,22 +22,8 @@ class StampContext(PassthroughInterceptor):
         return result.with_meta({"test/context": call.context_id})
 
 
-def read_only() -> tuple[str, ...]:
-    paths = {
-        sys.prefix,
-        sys.base_prefix,
-        str(Path(sys.executable).resolve().parents[1]),
-        str(PACKAGES),
-        "/usr",
-        "/lib",
-        "/lib64",
-        "/etc",
-    }
-    return tuple(sorted(p for p in paths if Path(p).exists()))
-
-
 def main() -> None:
-    sandbox = SandboxSpec(mode="required", network="none", read_only=read_only())
+    sandbox = SandboxSpec(mode="required", network="none", read_only=interpreter_paths(proc=False))
     registry = UpstreamRegistry(
         [
             StdioUpstream(

@@ -7,7 +7,7 @@ from mcp.server import Server
 from mcp_relay import errors
 from mcp_relay.interceptor import PassthroughInterceptor
 from mcp_relay.registry import UpstreamRegistry
-from mcp_relay.server import ProcessContextResolver, RelayServer, error_result
+from mcp_relay.server import RELAY_ERROR_CODE, ProcessContextResolver, RelayServer, error_result
 from mcp_relay.transports import InMemoryUpstream
 from mcp_relay.types import ToolDef, ToolResult
 
@@ -121,6 +121,7 @@ async def test_unknown_tool_is_a_fixed_error(fake, text):
         result = await client.call_tool("nope", {})
     assert result.is_error
     assert result.content[0].text.startswith(errors.UNKNOWN_TOOL)
+    assert result.meta[RELAY_ERROR_CODE] == errors.UNKNOWN_TOOL
 
 
 @pytest.mark.parametrize(

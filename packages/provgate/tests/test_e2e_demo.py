@@ -18,6 +18,7 @@ import httpx
 import pytest
 from mcp import Client
 from mcp_relay.sandbox.probe import probe
+from mcp_relay.testservers.sandbox_paths import interpreter_paths
 from provgate import wire
 from provgate.audit.writer import verify_dir
 from provgate.gateway.wiring import Stack, build_services, build_stack, load
@@ -32,21 +33,6 @@ SECRET = "mail-token-7f3a9c2e5b1d"
 def _sandbox_ready() -> bool:
     wanted = {"landlock_filesystem", "user_namespace", "network_namespace", "no_new_privs"}
     return wanted <= {c.protection for c in probe() if c.available}
-
-
-def _read_only() -> list[str]:
-    paths = {
-        sys.prefix,
-        sys.base_prefix,
-        str(Path(sys.executable).resolve().parents[1]),
-        str(REPO / "packages"),
-        "/usr",
-        "/lib",
-        "/lib64",
-        "/etc",
-        "/proc",
-    }
-    return sorted(p for p in paths if Path(p).exists())
 
 
 def _write_config(tmp: Path) -> Path:
@@ -75,7 +61,7 @@ def _write_config(tmp: Path) -> Path:
                     "sandbox": {
                         "mode": "required",
                         "network": "none",
-                        "read_only": _read_only(),
+                        "read_only": list(interpreter_paths()),
                         "read_write": [str(outbox)],
                     },
                 },

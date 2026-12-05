@@ -18,6 +18,7 @@ class RLimitSpec:
     open_files: int = 256
     processes: int = 64
     cpu_seconds: int = 600
+    file_size_mb: int = 1024
 
 
 @dataclass(frozen=True, slots=True)

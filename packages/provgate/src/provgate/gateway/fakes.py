@@ -19,6 +19,7 @@ from mcp_relay.upstream import UpstreamIdentity
 from provgate.audit.writer import check_body
 from provgate.canonical import canonical_hash
 from provgate.clock import ManualClock
+from provgate.codecs.base import LabelCodec
 from provgate.config import GatewayConfig
 from provgate.errors import ErrorCode
 from provgate.gateway.app import Gateway
@@ -275,6 +276,7 @@ def build_harness(
     config: GatewayConfig,
     secret_values: Sequence[str] = (),
     labelers: Mapping[str, Labeler] | None = None,
+    codecs: Sequence[LabelCodec] = (),
 ) -> Harness:
     clock = ManualClock()
     events = EventBus(clock)
@@ -295,5 +297,6 @@ def build_harness(
         ids=SequentialIds(),
         events=events,
         version="0.1.0-test",
+        codecs=codecs,
     )
     return Harness(gateway, policy, broker, pins, audit, ScriptedUpstream(), clock, events, tokens)

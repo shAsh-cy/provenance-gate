@@ -3,8 +3,9 @@
 Responsibility: read a ``SandboxSpec`` as JSON from the inherited pipe ``N``
 (so resolved environment values never appear in argv, ``/proc/<pid>/cmdline``
 or on disk), probe the kernel, plan with ``mcp_relay.sandbox.plan``, apply the
-plan to this process (new session, rlimits, user and network namespaces,
-``PR_SET_NO_NEW_PRIVS``, Landlock), write exactly one JSON line
+plan to this process (new session; user, network, mount and PID namespaces;
+a private root holding only the listed paths; rlimits;
+``PR_SET_NO_NEW_PRIVS``; Landlock), write exactly one JSON line
 ``{"provgate_sandbox": {"applied": [...], "missing": [...], "landlock_abi": N}}``
 to stderr, then exec the command with exactly ``spec.env``. In ``required``
 mode a missing or failed protection means exit code 71 without exec. It also
@@ -16,18 +17,20 @@ from __future__ import annotations
 
 import os
 import resource
+import signal
 import sys
 from collections.abc import Callable, Sequence
 from dataclasses import replace
 from typing import Final, NoReturn, Protocol
 
 from mcp_relay.sandbox import plan as sandbox_plan
-from mcp_relay.sandbox import syscalls
+from mcp_relay.sandbox import rootfs, syscalls
 from mcp_relay.sandbox.plan import EXIT_REFUSED, Capabilities, SandboxPlan
 from mcp_relay.sandbox.probe import launch_capabilities
 from mcp_relay.sandbox.spec import RLimitSpec, SandboxSpec
 
 LAUNCH_MODULE: Final = "mcp_relay.sandbox.launch"
+SPEC_FD_FLAG: Final = "--spec-fd"
 EXIT_USAGE: Final = 64
 EXIT_EXEC_FAILED: Final = 127
 MAX_SPEC_BYTES: Final = 1 << 20
@@ -51,12 +54,17 @@ def build_launch_argv(
     ``-I`` keeps the launcher's interpreter from reading ``PYTHON*`` variables,
     the user site directory or the working directory.
     """
-    return [python, "-I", "-m", LAUNCH_MODULE, "--spec-fd", str(spec_fd), "--", command, *args]
+    return [python, "-I", "-m", LAUNCH_MODULE, SPEC_FD_FLAG, str(spec_fd), "--", command, *args]
+
+
+def spec_fd_slot(argv: Sequence[str]) -> int:
+    """Index in ``argv`` (from ``build_launch_argv``) of the spec fd number."""
+    return list(argv).index(SPEC_FD_FLAG) + 1
 
 
 def parse_argv(argv: Sequence[str]) -> tuple[int, list[str]]:
     """``(spec_fd, command)`` from ``--spec-fd N -- command args...``."""
-    if len(argv) < 4 or argv[0] != "--spec-fd" or argv[2] != "--":
+    if len(argv) < 4 or argv[0] != SPEC_FD_FLAG or argv[2] != "--":
         raise UsageError("usage: --spec-fd N -- command [args...]")
     try:
         fd = int(argv[1])
@@ -95,6 +103,7 @@ def set_rlimits(limits: RLimitSpec, *, in_user_namespace: bool = True) -> None:
         (resource.RLIMIT_AS, limits.address_space_mb * 1024 * 1024),
         (resource.RLIMIT_NOFILE, limits.open_files),
         (resource.RLIMIT_CPU, limits.cpu_seconds),
+        (resource.RLIMIT_FSIZE, limits.file_size_mb * 1024 * 1024),
     ]
     if in_user_namespace:
         chosen.append((resource.RLIMIT_NPROC, limits.processes))
@@ -112,29 +121,45 @@ def new_session() -> None:
         os.setsid()
 
 
-def steps(planned: SandboxPlan) -> list[tuple[tuple[str, ...], Step]]:
+def steps(planned: SandboxPlan, command: str = "") -> list[tuple[tuple[str, ...], Step]]:
     """The protections of ``planned`` as named steps, in the order they must run.
 
     Namespaces come before rlimits so ``RLIMIT_NPROC`` is counted inside the
     new user namespace, and before Landlock because writing the uid and gid
-    maps needs ``/proc``, which Landlock may then deny.
+    maps needs ``/proc``, which Landlock may then deny. With a PID namespace
+    the launcher forks there: the child, process 1 of the new namespace, goes
+    on to exec the server; the parent only waits for it. The private root is
+    built after the fork so its ``/proc`` shows the new namespace.
     """
     out: list[tuple[tuple[str, ...], Step]] = [((sandbox_plan.NEW_SESSION,), new_session)]
     entered: list[bool] = []
+    flags = 0
+    names: list[str] = [sandbox_plan.USER_NAMESPACE]
+    for wanted, flag, name in (
+        (planned.network_namespace, os.CLONE_NEWNET, sandbox_plan.NETWORK_NAMESPACE),
+        (planned.private_root, os.CLONE_NEWNS, sandbox_plan.PRIVATE_ROOT),
+        (planned.pid_namespace, os.CLONE_NEWPID, sandbox_plan.PID_NAMESPACE),
+    ):
+        if wanted:
+            flags |= flag
+            names.append(name)
 
-    def enter(flags: int) -> None:
+    def enter() -> None:
         syscalls.enter_namespaces(flags)
         entered.append(True)
+        if flags & os.CLONE_NEWPID:
+            become_init()
 
-    if planned.network_namespace:
-        out.append(
-            (
-                (sandbox_plan.USER_NAMESPACE, sandbox_plan.NETWORK_NAMESPACE),
-                lambda: enter(os.CLONE_NEWNET),
-            )
-        )
-    elif planned.user_namespace:
-        out.append(((sandbox_plan.USER_NAMESPACE,), lambda: enter(0)))
+    if flags or planned.user_namespace:
+        out.append((tuple(names), enter))
+    if planned.private_root:
+        resolve = (command,) if command.startswith("/") else ()
+
+        def build_root() -> None:
+            view = rootfs.layout(planned.visible, rootfs.HostFs(), also_resolve=resolve)
+            rootfs.enter(view, fresh_proc=planned.pid_namespace)
+
+        out.append(((sandbox_plan.PRIVATE_ROOT,), build_root))
     out.append(
         (
             (sandbox_plan.RLIMITS,),
@@ -147,6 +172,25 @@ def steps(planned: SandboxPlan) -> list[tuple[tuple[str, ...], Step]]:
     if landlock is not None:
         out.append(((sandbox_plan.LANDLOCK,), lambda: syscalls.restrict_landlock(landlock)))
     return out
+
+
+def become_init() -> None:
+    """Fork into the new PID namespace; only the child returns.
+
+    The parent stays outside, waits, and exits with the child's status. The
+    child dies with the parent (``PR_SET_PDEATHSIG``): as process 1 it ignores
+    signals it has no handler for, so the relay's SIGTERM ends the parent and
+    the kernel then kills the child.
+    """
+    pid = os.fork()
+    if pid == 0:
+        syscalls.kill_with_parent(signal.SIGKILL)
+        return
+    for fd in (0, 1):
+        os.close(fd)
+    _, status = os.waitpid(pid, 0)
+    code = os.waitstatus_to_exitcode(status)
+    os._exit(code if code >= 0 else 128 - code)
 
 
 def apply_steps(named: Sequence[tuple[tuple[str, ...], Step]]) -> tuple[str, ...]:
@@ -162,6 +206,7 @@ def apply_steps(named: Sequence[tuple[tuple[str, ...], Step]]) -> tuple[str, ...
 
 def settle(planned: SandboxPlan, failed: tuple[str, ...], mode: str) -> SandboxPlan:
     """``planned`` after application: failed protections move to ``missing``."""
+    failed = tuple(dict.fromkeys(failed))
     if not failed:
         return planned
     return replace(
@@ -206,7 +251,9 @@ def exec_command(file: str, args: Sequence[str], env: dict[str, str], /) -> NoRe
 
 
 def main() -> NoReturn:  # pragma: no cover - replaces the process image
-    sys.exit(run(sys.argv[1:], launch_capabilities, lambda p: apply_steps(steps(p)), exec_command))
+    args = sys.argv[1:]
+    command = args[3] if len(args) > 3 else ""
+    sys.exit(run(args, launch_capabilities, lambda p: apply_steps(steps(p, command)), exec_command))
 
 
 if __name__ == "__main__":

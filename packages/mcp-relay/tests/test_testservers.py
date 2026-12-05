@@ -109,6 +109,12 @@ async def test_sandbox_probe_tools_unsandboxed(tmp_path):
         env = (await up.call_tool("environment", {}, {})).structured_content
         assert isinstance(env, dict)
         limits = (await up.call_tool("rlimits", {}, {})).structured_content
-        assert set(limits) == {"address_space", "open_files", "processes", "cpu_seconds"}
+        assert set(limits) == {
+            "address_space",
+            "open_files",
+            "processes",
+            "cpu_seconds",
+            "file_size",
+        }
         invalid = await up.call_tool("tcp_connect", {"host": "127.0.0.1"}, {})
     assert invalid.is_error

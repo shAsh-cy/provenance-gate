@@ -10,10 +10,20 @@ from mcp_relay.sandbox import plan as p
 from mcp_relay.sandbox.spec import RLimitSpec, SandboxSpec
 
 FULL = p.Capabilities(
-    landlock_abi=3, user_namespace=True, network_namespace=True, no_new_privs=True
+    landlock_abi=3,
+    user_namespace=True,
+    network_namespace=True,
+    no_new_privs=True,
+    mount_namespace=True,
+    pid_namespace=True,
 )
 NONE = p.Capabilities(
-    landlock_abi=0, user_namespace=False, network_namespace=False, no_new_privs=False
+    landlock_abi=0,
+    user_namespace=False,
+    network_namespace=False,
+    no_new_privs=False,
+    mount_namespace=False,
+    pid_namespace=False,
 )
 
 
@@ -122,13 +132,24 @@ def test_required_with_missing_protection_exits_71_without_exec_or_apply(capfd):
     assert code == p.EXIT_REFUSED == 71
     assert applied == []
     report = report_of(capfd)
-    assert set(report["missing"]) == {"network_namespace", "no_new_privs", "landlock_filesystem"}
+    assert set(report["missing"]) == {
+        "network_namespace",
+        "private_root",
+        "pid_namespace",
+        "no_new_privs",
+        "landlock_filesystem",
+    }
     assert report["landlock_abi"] == 0
 
 
 def test_lower_abi_is_reported_not_skipped(capfd):
     caps = p.Capabilities(
-        landlock_abi=1, user_namespace=True, network_namespace=True, no_new_privs=True
+        landlock_abi=1,
+        user_namespace=True,
+        network_namespace=True,
+        no_new_privs=True,
+        mount_namespace=True,
+        pid_namespace=True,
     )
     seen = []
 
@@ -198,17 +219,18 @@ def test_steps_run_namespaces_before_rlimits_and_landlock_last():
     names = [names for names, _ in launch.steps(planned)]
     assert names == [
         ("new_session",),
-        ("user_namespace", "network_namespace"),
+        ("user_namespace", "network_namespace", "private_root", "pid_namespace"),
+        ("private_root",),
         ("rlimits",),
         ("no_new_privs",),
         ("landlock_filesystem",),
     ]
 
 
-def test_steps_for_host_network_enter_only_a_user_namespace():
+def test_steps_for_host_network_enter_no_network_namespace():
     planned = p.plan(SandboxSpec(network="host"), FULL)
     names = [names for names, _ in launch.steps(planned)]
-    assert ("user_namespace",) in names
+    assert ("user_namespace", "private_root", "pid_namespace") in names
     assert all("network_namespace" not in n for n in names)
 
 
@@ -270,3 +292,10 @@ def test_process_limit_is_set_only_inside_a_user_namespace(in_user_namespace: bo
             os._exit(2)
     _, status = os.waitpid(pid, 0)
     assert os.waitstatus_to_exitcode(status) == 0
+
+
+def test_the_fd_written_into_the_spec_slot_is_the_one_the_launcher_reads() -> None:
+    argv = launch.build_launch_argv(-1, "/bin/server", ["--stdio"])
+    argv[launch.spec_fd_slot(argv)] = "7"
+    after_module = argv[argv.index(launch.LAUNCH_MODULE) + 1 :]
+    assert launch.parse_argv(after_module) == (7, ["/bin/server", "--stdio"])

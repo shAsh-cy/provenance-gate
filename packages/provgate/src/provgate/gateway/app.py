@@ -76,9 +76,13 @@ class HttpRelay(Protocol):
     ) -> Starlette: ...
 
 
-def _control(config: GatewayConfig, contexts: ContextStore) -> ControlLabels:
+def _control(
+    config: GatewayConfig, contexts: ContextStore, codecs: Sequence[LabelCodec]
+) -> ControlLabels:
+    """Mode A reads request labels with the FIDES codec among ``codecs``."""
     if config.mode == "A":
-        return ModeA(FidesCodec())
+        fides = next((c for c in codecs if c.name == FidesCodec.name), None)
+        return ModeA(fides if fides is not None else FidesCodec())
     return ModeB(contexts)
 
 
@@ -117,7 +121,7 @@ class Gateway:
         )
         self.context_control = ContextControl(self.contexts, self.recorder)
         self.stdio_context_id = "stdio:" + ids.new_id()
-        control = _control(config, self.contexts)
+        control = _control(config, self.contexts, label_codecs)
         self._stages: list[Interceptor] = [
             self.pin_gate,
             PolicyStage(

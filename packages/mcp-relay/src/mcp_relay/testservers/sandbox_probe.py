@@ -1,6 +1,7 @@
 """Sandbox probe test server: reports, from inside, what the sandbox allows.
 
-Responsibility: tools that try to read a file, open a TCP connection, and
+Responsibility: tools that try to read and write a file, open a TCP connection,
+connect to a Unix socket by path, signal a process, list visible processes, and
 report the process status lines, the environment variable names and values,
 and the resource limits, so end-to-end tests can check the launcher's
 protections from inside the child. It must not be run outside tests: it
@@ -10,6 +11,7 @@ discloses its environment.
 from __future__ import annotations
 
 import errno
+import os
 import resource
 import socket
 import sys
@@ -26,6 +28,7 @@ LIMITS: Final = {
     "open_files": resource.RLIMIT_NOFILE,
     "processes": resource.RLIMIT_NPROC,
     "cpu_seconds": resource.RLIMIT_CPU,
+    "file_size": resource.RLIMIT_FSIZE,
 }
 
 
@@ -45,6 +48,15 @@ def build() -> FastMCP:
             return f"denied:{_errno_name(exc)}"
 
     @server.tool
+    def write_path(path: str, text: str) -> str:
+        """Write a file; return ``written`` or ``denied:<ERRNO>``."""
+        try:
+            Path(path).write_text(text, encoding="utf-8")
+        except OSError as exc:
+            return f"denied:{_errno_name(exc)}"
+        return "written"
+
+    @server.tool
     def tcp_connect(host: str, port: int) -> str:
         """Open a TCP connection; return ``connected`` or ``failed:<ERRNO>``."""
         try:
@@ -52,6 +64,35 @@ def build() -> FastMCP:
                 return "connected"
         except OSError as exc:
             return f"failed:{_errno_name(exc)}"
+
+    @server.tool
+    def unix_connect(path: str) -> str:
+        """Connect to a Unix socket by path; return ``connected`` or ``failed:<ERRNO>``."""
+        try:
+            with socket.socket(socket.AF_UNIX) as client:
+                client.settimeout(2)
+                client.connect(path)
+                return "connected"
+        except OSError as exc:
+            return f"failed:{_errno_name(exc)}"
+
+    @server.tool
+    def signal_process(pid: int) -> str:
+        """Send signal 0 (existence and permission check) to ``pid``."""
+        try:
+            os.kill(pid, 0)
+        except OSError as exc:
+            return f"failed:{_errno_name(exc)}"
+        return "signalled"
+
+    @server.tool
+    def processes() -> dict[str, object]:
+        """The parent pid and the pids this process can see in /proc."""
+        try:
+            pids = sorted(int(name) for name in os.listdir("/proc") if name.isdigit())
+        except OSError as exc:
+            pids = [-1] if exc.errno else []
+        return {"ppid": os.getppid(), "pid": os.getpid(), "visible": pids}
 
     @server.tool
     def proc_status() -> dict[str, str]:

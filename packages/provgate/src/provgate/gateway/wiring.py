@@ -111,7 +111,11 @@ def sandbox_spec(loaded: Loaded, transport: StdioTransport) -> SandboxSpec:
         read_only=tuple(str(loaded.path(p)) for p in box.read_only),
         read_write=tuple(str(loaded.path(p)) for p in box.read_write),
         rlimits=RLimitSpec(
-            limits.address_space_mb, limits.open_files, limits.processes, limits.cpu_seconds
+            limits.address_space_mb,
+            limits.open_files,
+            limits.processes,
+            limits.cpu_seconds,
+            limits.file_size_mb,
         ),
         env=tuple(sorted(env.items())),
     )

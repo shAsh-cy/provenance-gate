@@ -89,5 +89,6 @@ All under the namespace `io.github.shash-cy.provgate` (`wire.NS`):
 | `io.github.shash-cy.provgate/error` | denied result `_meta` | a fixed error code from `provgate.errors.ErrorCode` |
 | `io.github.shash-cy.provgate/approval-request` | denied result `_meta` | the approval id to wait for |
 | `io.github.shash-cy.provgate/approval-auto-denied` | denied result `_meta` | the id of an approval request that `approvals.auto_deny` refused at once (benchmark configs); it cannot be approved |
+| `io.github.shash-cy.provgate/relay-error` | relay error result `_meta` | a fixed code from `mcp_relay.errors` for an error the relay returns itself (unknown tool, upstream unavailable); the same code starts the result text |
 
 The gateway removes every key in this namespace from upstream results and from requests before they go upstream, so an upstream server cannot forge a decision id, a context or an approval request.

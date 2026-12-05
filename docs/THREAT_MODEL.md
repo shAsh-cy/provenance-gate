@@ -21,7 +21,7 @@ Provenance Gate sits between an MCP client and a set of MCP servers. This file n
 1. Between the gateway and each upstream server (stdio pipe or HTTP connection). Everything crossing inward is untrusted unless the operator pinned the server and marked a tool trusted.
 2. Between the gateway and the downstream client (stdio, or HTTP on 127.0.0.1 with a bearer token).
 3. In mode A, between the planner LLM and the quarantined parser LLM: the planner never receives a byte derived from a tool result.
-4. Between the gateway process and a sandboxed stdio server process (Landlock, namespaces, rlimits).
+4. Between the gateway process and a sandboxed stdio server process (private root, Landlock, namespaces, rlimits).
 
 ## Trusted computing base
 
@@ -43,7 +43,7 @@ Not in the TCB: upstream servers, their descriptions and annotations, any LLM (p
 | T5 | Server forges high-integrity labels or annotations to relax policy | ADV2 | Upstream labels restrict only unless the server is pinned with `trust_labels: true`; annotations are hints at pin time, never relax an approved spec |
 | T6 | Approval fatigue, approval replay, approval of a different call | ADV1, ADV2 | Approval bound to SHA-256 of the canonical call; single use; 120 s TTL; 5 per minute per context with excess collapsed into one batch summary; prompt shows the flow path and the policy |
 | T7 | Upstream credential leaks into a result, a log, the planner or the audit log | ADV1, ADV2 | Secrets by handle; resolved at spawn or per request; results scanned and redacted, including values split across content blocks; label raised to `secret` |
-| T8 | A stdio server reads files, opens network connections or exhausts resources | ADV2 | Sandbox launcher: Landlock filesystem rules, user and network namespace (`network: none`), rlimits, scrubbed environment, `PR_SET_NO_NEW_PRIVS`; refuse to start when a requested protection is missing unless `sandbox: best_effort` |
+| T8 | A stdio server reads files, opens network connections, reaches host sockets or processes, or exhausts resources | ADV2 | Sandbox launcher: a private root holding only the listed paths (mount namespace, so host Unix sockets outside them do not exist), a PID namespace with its own `/proc`, Landlock filesystem rules, user and network namespace (`network: none`), rlimits, scrubbed environment, `PR_SET_NO_NEW_PRIVS`; refuse to start when a requested protection is missing unless `sandbox: best_effort` (ADR 0044) |
 | T9 | A web page drives the localhost endpoint or reads the event stream | ADV3 | Bind 127.0.0.1; `Origin` and `Host` validation; 256-bit bearer tokens compared in constant time and stored as HMAC-SHA-256; body size and JSON depth limits; SSE requires a token |
 | T10 | Tampering with the audit log goes unnoticed | local attacker after the fact | Hash chain with `prev_hash`; checkpoint records on pruning; `provgate audit verify` |
 | T11 | Network attacker alters a remote upstream's traffic | ADV4 | TLS certificate fingerprint recorded in the pin; a change blocks the server until re-approval |
@@ -62,3 +62,4 @@ Not in the TCB: upstream servers, their descriptions and annotations, any LLM (p
 - Mode B is coarse: once any untrusted result enters a context, every later consequential call in that context needs approval. This over-blocks; it does not under-block.
 - Labelling of each tool is written by the operator (for the benchmark, by the author). A wrong sink spec is a wrong policy.
 - Plans fixed before reading data over-defend on tasks that need dynamic planning.
+- A sandboxed server can reach any Unix socket inside a path the operator lists and can fill its read-write paths with files up to `rlimits.file_size_mb` each.

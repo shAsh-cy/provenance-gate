@@ -59,6 +59,10 @@ LANDLOCK: Final = "landlock_filesystem"
 NETWORK_NAMESPACE: Final = "network_namespace"
 NO_NEW_PRIVS: Final = "no_new_privs"
 USER_NAMESPACE: Final = "user_namespace"
+PRIVATE_ROOT: Final = "private_root"
+"""A root holding only the listed paths (mount namespace, ``pivot_root``)."""
+PID_NAMESPACE: Final = "pid_namespace"
+"""Own process ids: the server cannot see or signal the user's other processes."""
 RLIMITS: Final = "rlimits"
 NEW_SESSION: Final = "new_session"
 SCRUBBED_ENVIRONMENT: Final = "scrubbed_environment"
@@ -78,6 +82,8 @@ class Capabilities:
     user_namespace: bool
     network_namespace: bool
     no_new_privs: bool
+    mount_namespace: bool
+    pid_namespace: bool
 
 
 @dataclass(frozen=True, slots=True)
@@ -103,6 +109,10 @@ class SandboxPlan:
     network_namespace: bool
     no_new_privs: bool
     landlock: LandlockPlan | None
+    private_root: bool
+    visible: tuple[str, ...]
+    """The paths the private root holds: the spec's read-only and read-write paths."""
+    pid_namespace: bool
     applied: tuple[str, ...]
     missing: tuple[str, ...]
     landlock_abi: int
@@ -150,11 +160,15 @@ def plan(spec: SandboxSpec, caps: Capabilities) -> SandboxPlan:
     user_ns = enforce and caps.user_namespace
     requested = {
         NETWORK_NAMESPACE: enforce and spec.network == "none",
+        PRIVATE_ROOT: enforce,
+        PID_NAMESPACE: enforce,
         NO_NEW_PRIVS: enforce,
         LANDLOCK: enforce,
     }
     granted = {
         NETWORK_NAMESPACE: caps.user_namespace and caps.network_namespace,
+        PRIVATE_ROOT: caps.user_namespace and caps.mount_namespace,
+        PID_NAMESPACE: caps.user_namespace and caps.pid_namespace,
         NO_NEW_PRIVS: caps.no_new_privs,
         LANDLOCK: caps.landlock_abi >= 1 and caps.no_new_privs,
     }
@@ -167,6 +181,9 @@ def plan(spec: SandboxSpec, caps: Capabilities) -> SandboxPlan:
         network_namespace=NETWORK_NAMESPACE in chosen,
         no_new_privs=NO_NEW_PRIVS in chosen,
         landlock=landlock_plan(spec, caps.landlock_abi) if LANDLOCK in chosen else None,
+        private_root=PRIVATE_ROOT in chosen,
+        visible=(*spec.read_only, *spec.read_write),
+        pid_namespace=PID_NAMESPACE in chosen,
         applied=(
             *ALWAYS_APPLIED,
             *((USER_NAMESPACE,) if user_ns else ()),

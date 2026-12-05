@@ -9,13 +9,23 @@ from mcp_relay.sandbox import plan as p
 from mcp_relay.sandbox.spec import SandboxSpec
 
 FULL = p.Capabilities(
-    landlock_abi=3, user_namespace=True, network_namespace=True, no_new_privs=True
+    landlock_abi=3,
+    user_namespace=True,
+    network_namespace=True,
+    no_new_privs=True,
+    mount_namespace=True,
+    pid_namespace=True,
 )
 
 
 def caps(abi=3, userns=True, netns=True, nnp=True):
     return p.Capabilities(
-        landlock_abi=abi, user_namespace=userns, network_namespace=netns, no_new_privs=nnp
+        landlock_abi=abi,
+        user_namespace=userns,
+        network_namespace=netns,
+        no_new_privs=nnp,
+        mount_namespace=userns,
+        pid_namespace=userns,
     )
 
 
@@ -31,10 +41,15 @@ def test_full_capabilities_apply_everything_requested():
         "scrubbed_environment",
         "user_namespace",
         "network_namespace",
+        "private_root",
+        "pid_namespace",
         "no_new_privs",
         "landlock_filesystem",
     )
     assert out.missing == ()
+    assert out.private_root
+    assert out.pid_namespace
+    assert out.visible == ("/usr", "/tmp/work")
     assert out.refuse is False
     assert out.network_namespace
     assert out.user_namespace
@@ -107,7 +122,7 @@ def test_network_none_without_namespaces_is_missing():
     out = p.plan(spec(), caps(userns=False, netns=False))
     assert out.network_namespace is False
     assert out.user_namespace is False
-    assert out.missing == ("network_namespace",)
+    assert out.missing == ("network_namespace", "private_root", "pid_namespace")
     assert out.refuse is True
     assert "user_namespace" not in out.applied
 
@@ -115,7 +130,7 @@ def test_network_none_without_namespaces_is_missing():
 def test_network_namespace_needs_the_user_namespace():
     out = p.plan(spec(mode="best_effort"), caps(userns=False, netns=True))
     assert out.network_namespace is False
-    assert out.missing == ("network_namespace",)
+    assert out.missing == ("network_namespace", "private_root", "pid_namespace")
     assert out.refuse is False
 
 
@@ -127,10 +142,13 @@ def test_network_host_does_not_request_a_network_namespace():
     assert out.refuse is False
 
 
-def test_network_host_without_user_namespace_is_not_refused():
+def test_network_host_without_user_namespace_misses_only_the_private_root_and_pids():
+    """Host networking needs no namespace, but the private root and own pids still do."""
     out = p.plan(spec(network="host"), caps(userns=False, netns=False))
     assert out.user_namespace is False
-    assert out.missing == ()
+    assert out.missing == ("private_root", "pid_namespace")
+    assert out.refuse is True
+    assert p.plan(spec(mode="best_effort", network="host"), caps(userns=False)).refuse is False
 
 
 def test_no_new_privs_missing_also_blocks_landlock():
@@ -176,7 +194,7 @@ def test_every_requested_protection_is_applied_or_missing(mode, network, abi, us
     out = p.plan(spec(mode=mode, network=network), caps(abi, userns, netns, nnp))
     requested = set()
     if mode != "off":
-        requested |= {"no_new_privs", "landlock_filesystem"}
+        requested |= {"no_new_privs", "landlock_filesystem", "private_root", "pid_namespace"}
         if network == "none":
             requested.add("network_namespace")
     assert requested <= set(out.applied) | set(out.missing)
@@ -185,6 +203,8 @@ def test_every_requested_protection_is_applied_or_missing(mode, network, abi, us
     assert out.refuse == (mode == "required" and bool(out.missing))
     assert (out.landlock is not None) == ("landlock_filesystem" in out.applied)
     assert out.network_namespace == ("network_namespace" in out.applied)
+    assert out.private_root == ("private_root" in out.applied)
+    assert out.pid_namespace == ("pid_namespace" in out.applied)
     if out.landlock is not None:
         assert out.landlock.abi == abi
         assert out.landlock.handled_access == p.handled_access(abi)

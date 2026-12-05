@@ -25,7 +25,7 @@ import logging
 import uuid
 from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from contextlib import asynccontextmanager
-from typing import Protocol, cast
+from typing import Final, Protocol, cast
 
 import mcp_types
 from mcp.server import Server
@@ -71,9 +71,15 @@ class ProcessContextResolver:
         return self._context_id
 
 
+RELAY_ERROR_CODE: Final = "io.github.shash-cy.provgate/relay-error"
+"""``_meta`` key holding the code of an error the relay itself returns. It sits in
+the gateway's namespace, which the gateway strips from upstream results, so an
+upstream server cannot forge it."""
+
+
 def error_result(code: str) -> ToolResult:
-    """The fixed error result for ``code``."""
-    return ToolResult.error(code, client_message(code))
+    """The fixed error result for ``code``, with the code in text and in ``_meta``."""
+    return ToolResult.error(code, client_message(code), {RELAY_ERROR_CODE: code})
 
 
 def _log_failure(where: str, exc: Exception) -> None:

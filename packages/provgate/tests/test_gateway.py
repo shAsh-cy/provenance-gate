@@ -338,6 +338,23 @@ async def test_mode_a_labels_from_meta_and_pc() -> None:
     assert request.control_label.integrity == Integrity.TRUSTED_TOOL
 
 
+async def test_mode_a_reads_request_labels_with_the_injected_fides_codec() -> None:
+    """The gateway's codecs are the ones mode A decodes with, not a private copy."""
+    decoded: list[JsonObject] = []
+
+    class SpyFides(FidesCodec):
+        def decode(self, meta: JsonObject) -> LabelMap | None:
+            decoded.append(meta)
+            return super().decode(meta)
+
+    config = GatewayConfig.model_validate({**CONFIG, "mode": "A"})
+    h = build_harness(config, codecs=(SpyFides(),))
+    h.pin("mail", MAIL_TOOLS)
+    meta = {**FidesCodec().encode(LabelMap.whole(BOTTOM)), wire.PC_LABEL: label_json(BOTTOM)}
+    await h.call("mail", "send_email", {"to": "bob"}, meta=meta)
+    assert any(wire.PC_LABEL in m for m in decoded)
+
+
 async def test_mode_a_ignores_results_for_control() -> None:
     h = _harness(mode="A")
     await h.call("mail", "read_inbox", meta={wire.PC_LABEL: label_json(BOTTOM)})
