@@ -6,6 +6,7 @@ import itertools
 from hypothesis import given
 from hypothesis import strategies as st
 from mcp_relay.types import JsonObject, ToolCall, ToolResult
+from provgate import wire
 from provgate.clock import ManualClock
 from provgate.codecs.agent_framework import AgentFrameworkCodec
 from provgate.codecs.fides import FidesCodec
@@ -14,8 +15,9 @@ from provgate.config import GatewayConfig, ToolSpec
 from provgate.gateway.contexts import ContextStore
 from provgate.gateway.events import EventBus
 from provgate.gateway.fakes import RecordingAudit, ScriptedUpstream, build_harness, tool_def
+from provgate.gateway.labeljson import label_json
 from provgate.gateway.labelling import LabellingStage
-from provgate.gateway.modes import ModeB
+from provgate.gateway.modes import ModeA, ModeB
 from provgate.gateway.recorder import Recorder
 from provgate.gateway.upstream_labels import MetaReader, UpstreamLabels
 from provgate.jsonpath import Path
@@ -187,3 +189,23 @@ def test_sep_hint_meta_is_stripped_from_forwarded_result() -> None:
     decoded = FidesCodec().decode(result.meta)
     assert decoded is not None
     assert decoded.root.integrity.name == "UNTRUSTED"
+
+
+@given(label_maps(), labels, st.sets(st.sampled_from(["to", "body", "cc"]), min_size=1))
+def test_mode_a_root_label_bounds_every_argument(
+    sent: LabelMap, pc: Label, names: set[str]
+) -> None:
+    meta: JsonObject = {**FidesCodec().encode(sent), wire.PC_LABEL: label_json(pc)}
+    call = ToolCall(
+        server_id="s",
+        tool="t",
+        arguments=dict.fromkeys(names, "x"),
+        context_id="c",
+        request_id="r",
+        meta=meta,
+    )
+    decoded = FidesCodec().decode(meta)
+    assert decoded is not None
+    root = dict(decoded.entries).get((), BOTTOM)
+    for arg in ModeA(FidesCodec()).labels_for(call).args:
+        assert root.flows_to(arg.label)

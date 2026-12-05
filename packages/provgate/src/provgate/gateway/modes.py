@@ -102,11 +102,17 @@ def _pc(call: ToolCall) -> Label:
 
 
 def _arg_label(decoded: LabelMap, name: str, pc: Label) -> Label:
-    """Join of the entries on, above (below the root) or inside ``$['arguments'][name]``."""
+    """Join of the root entry and the entries on, above or inside ``$['arguments'][name]``.
+
+    The root (``$``) labels the whole request, so it bounds every argument from
+    below: a client that labels the request untrusted cannot have an argument read
+    as trusted. Without an entry for the argument itself, ``pc`` is joined in too.
+    """
     target: Path = (*_ARGUMENTS, name)
+    root = [label for path, label in decoded.entries if not path]
     found = [
         label
         for path, label in decoded.entries
         if path and (is_prefix(path, target) or is_prefix(target, path))
     ]
-    return Label.join_all(found) if found else pc
+    return Label.join_all([*root, *(found or [pc])])
