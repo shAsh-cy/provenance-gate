@@ -19,11 +19,11 @@ from provgate.gateway.labeljson import label_json
 from provgate.gateway.labelling import LabellingStage
 from provgate.gateway.modes import ModeA, ModeB
 from provgate.gateway.recorder import Recorder
-from provgate.gateway.upstream_labels import MetaReader, UpstreamLabels
+from provgate.gateway.upstream_labels import TOOL_CAP, MetaReader, UpstreamLabels
 from provgate.jsonpath import Path
 from provgate.labelers.registry import LabelerRegistry
 from provgate.labelmap import LabelMap
-from provgate.labels import BOTTOM, Label
+from provgate.labels import BOTTOM, Integrity, Label
 from provgate.secrets.redactor import Redactor
 from provgate.testing import label_maps, labels
 
@@ -113,7 +113,21 @@ def test_i10_through_stage_unless_pinned_and_trusted(
 def test_pinned_trusted_server_labels_are_authoritative(own: LabelMap, upstream: LabelMap) -> None:
     meta = FidesCodec().encode(upstream)
     final = _stage(own, True, True).label(_CALL, ToolResult(content=[], meta=meta))
-    assert final == FidesCodec().decode(meta)
+    decoded = FidesCodec().decode(meta)
+    assert decoded is not None
+    assert final == decoded.restrict(TOOL_CAP)
+
+
+@given(label_maps(), label_maps())
+def test_no_upstream_label_reaches_trusted_user(own: LabelMap, upstream: LabelMap) -> None:
+    """Only the mode A client speaks for the user, even for a server with ``trust_labels``."""
+    meta = FidesCodec().encode(upstream)
+    trusting = _stage(own, True, True).label(_CALL, ToolResult(content=[], meta=meta))
+    assert all(label.integrity != Integrity.TRUSTED_USER for _, label in trusting)
+    for pinned, trusted in ((False, False), (False, True), (True, False)):
+        final = _stage(own, pinned, trusted).label(_CALL, ToolResult(content=[], meta=meta))
+        ceiling = max(label.integrity for _, label in own)
+        assert all(label.integrity <= ceiling for _, label in final)
 
 
 @given(st.lists(labels, max_size=12))

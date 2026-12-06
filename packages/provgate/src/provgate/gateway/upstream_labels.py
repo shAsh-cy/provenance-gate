@@ -14,8 +14,10 @@ the labelling stage:
 
 A label block that is present but malformed lowers the whole result to
 ``untrusted``; it is never ignored. It must not label anything the upstream
-did not send, and must not raise integrity above ``trusted_tool`` (no
-decoder can produce ``trusted_user``).
+did not send, and must not raise integrity above ``trusted_tool``: the
+fides-gateway extension can name ``trusted_user`` (ADR 0056), so trusted
+upstream maps are capped at ``trusted_tool``. Only the mode A client speaks
+for the user.
 """
 
 from __future__ import annotations
@@ -28,6 +30,10 @@ from mcp_relay.types import JsonObject, ToolResult
 from provgate.codecs.base import CodecError, LabelCodec
 from provgate.labelers.base import UNTRUSTED_CAP
 from provgate.labelmap import LabelMap
+from provgate.labels import ANY, Confidentiality, Integrity, Label
+
+TOOL_CAP = LabelMap.whole(Label(Integrity.TRUSTED_TOOL, Confidentiality.PUBLIC, ANY))
+"""Restricting with this lowers ``trusted_user`` to ``trusted_tool`` and changes nothing else."""
 
 
 class LabelReader(Protocol):
@@ -88,7 +94,7 @@ class UpstreamLabels:
         if malformed:
             base = own.restrict(UNTRUSTED_CAP)
         elif maps:
-            base = _restrict_all(maps[0], maps[1:])
+            base = _restrict_all(maps[0].restrict(TOOL_CAP), maps[1:])
         else:
             base = own
         hints, hint_malformed = _read_all(self._hints, result)

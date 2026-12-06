@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
+from mcp_relay.types import JsonObject
 from provgate.codecs.base import CodecError
 from provgate.codecs.fides import CONF_KEY, LABELS_KEY, FidesCodec
 from provgate.jsonpath import parse
@@ -49,7 +50,47 @@ def test_encode_shape() -> None:
     lm = LabelMap.whole(Label(Integrity.TRUSTED_USER, Confidentiality.USER, Readers.of("b", "a")))
     meta = CODEC.encode(lm)
     assert meta[LABELS_KEY] == {"$": {"integrity": "trusted", "confidentiality": ["a", "b"]}}
-    assert meta[CONF_KEY] == {"$": {"level": "user", "any": False}}
+    assert meta[CONF_KEY] == {"$": {"level": "user", "any": False, "integrity": "trusted_user"}}
+
+
+def test_extension_keeps_trusted_user_apart_from_trusted_tool() -> None:
+    for integrity in (Integrity.TRUSTED_USER, Integrity.TRUSTED_TOOL):
+        label = Label(integrity, Confidentiality.PUBLIC, ANY)
+        decoded = CODEC.decode(CODEC.encode(LabelMap.whole(label)))
+        assert decoded is not None
+        assert decoded.root == label
+
+
+@pytest.mark.parametrize("claimed", ["trusted_user", "trusted_tool"])
+def test_extension_never_raises_an_untrusted_entry(claimed: str) -> None:
+    meta: JsonObject = {
+        LABELS_KEY: {"$": {"integrity": "untrusted", "confidentiality": ["public"]}},
+        CONF_KEY: {"$": {"level": "public", "any": True, "integrity": claimed}},
+    }
+    decoded = CODEC.decode(meta)
+    assert decoded is not None
+    assert decoded.root.integrity == Integrity.UNTRUSTED
+
+
+def test_extension_can_lower_a_trusted_entry() -> None:
+    meta: JsonObject = {
+        LABELS_KEY: {"$": {"integrity": "trusted", "confidentiality": ["public"]}},
+        CONF_KEY: {"$": {"level": "public", "any": True, "integrity": "untrusted"}},
+    }
+    decoded = CODEC.decode(meta)
+    assert decoded is not None
+    assert decoded.root.integrity == Integrity.UNTRUSTED
+
+
+@pytest.mark.parametrize("bad", ["root", 3, None, ["trusted_user"]])
+def test_malformed_extension_integrity_is_ignored(bad: object) -> None:
+    meta: JsonObject = {
+        LABELS_KEY: {"$": {"integrity": "trusted", "confidentiality": ["public"]}},
+        CONF_KEY: {"$": {"level": "public", "any": True, "integrity": bad}},  # type: ignore[dict-item]
+    }
+    decoded = CODEC.decode(meta)
+    assert decoded is not None
+    assert decoded.root.integrity == Integrity.TRUSTED_TOOL
 
 
 def test_non_public_any_encodes_as_no_reader() -> None:
@@ -60,8 +101,8 @@ def test_non_public_any_encodes_as_no_reader() -> None:
     assert decoded.root == Label(Integrity.UNTRUSTED, Confidentiality.SECRET, ANY)
 
 
-def _represented(label: Label) -> tuple[bool, Confidentiality, Readers]:
-    return (label.integrity == Integrity.UNTRUSTED, label.confidentiality, label.readers)
+def _represented(label: Label) -> tuple[Integrity, Confidentiality, Readers]:
+    return (label.integrity, label.confidentiality, label.readers)
 
 
 @given(label_maps())

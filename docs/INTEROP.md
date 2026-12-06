@@ -26,14 +26,14 @@ How the gateway uses decoded upstream labels (invariant I10): a server's own lab
 
 | Internal | Wire | Decoded back |
 |---|---|---|
-| `trusted_user` or `trusted_tool` | `"trusted"` | `trusted_tool` |
+| `trusted_user` or `trusted_tool` | `"trusted"` | `trusted_tool`, or the exact integrity our extension names (ADR 0056) |
 | `untrusted` | `"untrusted"` | `untrusted` |
 | `public`, readers ANY | `["public"]` | `public`, ANY |
 | reader set `{a, b}` | `["a", "b"]` | `secret`, `{a, b}` (without our extension) |
 | reader set `{a, public}` | `["a", "~public"]` | `secret`, `{a, public}` (without our extension) |
 | `user` or `secret`, readers ANY | `[]` | `secret`, no readers (without our extension) |
 
-What is lost: the difference between `trusted_user` and `trusted_tool` (decoded as the lower `trusted_tool`), and confidentiality levels, which fides-gateway does not have. We carry the exact level and the ANY marker in our own key `_meta["io.github.shash-cy.provgate/confidentiality"]` (path to `{"level", "any"}`); a consumer that ignores it sees non-public data as having no or listed readers, never as public. The policy kernel reads labels the same way: readers ANY on `user` or `secret` data name no recipient (ADR 0049). A bare `public` on the wire always means anyone; a principal named `public`, or any name starting with `~`, is written with one more leading `~` (`~public`), and the decoder removes one, so every label round-trips (I11).
+What is lost to a plain fides-gateway consumer: the difference between `trusted_user` and `trusted_tool` (decoded as the lower `trusted_tool`), and confidentiality levels, which fides-gateway does not have. We carry the exact level, the ANY marker and the exact integrity in our own key `_meta["io.github.shash-cy.provgate/confidentiality"]` (path to `{"level", "any", "integrity"}`). The integrity field refines a `trusted` entry only (to `trusted_user`, or down to `untrusted`) and is ignored on an `untrusted` one, so it never raises what the fides-gateway block says. A result label from an upstream server is capped at `trusted_tool` even with `trust_labels`, so only the mode A client can name `trusted_user` (ADR 0056); a consumer that ignores it sees non-public data as having no or listed readers, never as public. The policy kernel reads labels the same way: readers ANY on `user` or `secret` data name no recipient (ADR 0049). A bare `public` on the wire always means anyone; a principal named `public`, or any name starting with `~`, is written with one more leading `~` (`~public`), and the decoder removes one, so every label round-trips (I11).
 
 Mode A clients send argument labels in this same convention on the `tools/call` request `_meta`, keyed by paths rooted at the params object (`$['arguments']['to']`).
 

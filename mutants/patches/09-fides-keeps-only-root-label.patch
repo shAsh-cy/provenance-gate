@@ -1,9 +1,9 @@
 diff --git a/packages/provgate/src/provgate/codecs/fides.py b/packages/provgate/src/provgate/codecs/fides.py
-index 4e5d018..c7a5089 100644
+index aea7b92..808bd5b 100644
 --- a/packages/provgate/src/provgate/codecs/fides.py
 +++ b/packages/provgate/src/provgate/codecs/fides.py
-@@ -49,6 +49,8 @@ class FidesCodec:
-         extensions = _extensions(meta.get(CONF_KEY))
+@@ -57,6 +57,8 @@ class FidesCodec:
+         integrities = _integrities(meta.get(CONF_KEY))
          entries = {}
          for key, raw in block.items():
 +            if key != "$":

@@ -7,8 +7,11 @@ the reader list ``["public"]`` means anyone.
 
 Mapping (documented in docs/INTEROP.md):
 
-- ``trusted_user`` and ``trusted_tool`` encode as ``trusted``; ``trusted``
-  decodes as ``trusted_tool``. The distinction is lost, downward.
+- ``trusted_user`` and ``trusted_tool`` encode as ``trusted``. Our extension
+  key (below) carries the exact integrity; without it ``trusted`` decodes as
+  ``trusted_tool``. The extension refines ``trusted`` only: it can name
+  ``trusted_user`` or lower to ``untrusted``, and is ignored on ``untrusted``
+  entries, so it never raises what fides-gateway itself says (ADR 0056).
 - Public data readable by anyone encodes as ``["public"]``; a reader set as its
   sorted list. A principal named ``public``, or any name that starts with
   ``~``, is written with one more leading ``~`` and the decoder removes one,
@@ -17,9 +20,9 @@ Mapping (documented in docs/INTEROP.md):
 - fides-gateway has no confidentiality levels. Non-public data with readers ANY
   encodes as ``[]`` (no reader), so a fides-gateway consumer sees it as
   maximally confidential rather than public.
-- We carry the exact level and the ANY marker in our own key
-  ``_meta["io.github.shash-cy.provgate/confidentiality"]`` (path to
-  ``{"level": ..., "any": bool}``). Without it, a reader list other than
+- We carry the exact level, the ANY marker and the exact integrity in our own
+  key ``_meta["io.github.shash-cy.provgate/confidentiality"]`` (path to
+  ``{"level": ..., "any": bool, "integrity": ...}``). Without it, a reader list other than
   ``["public"]`` decodes as ``secret``: the most restrictive preimage.
 
 This module must not decide whether decoded labels are trusted.
@@ -51,13 +54,16 @@ class FidesCodec:
         if not isinstance(block, dict) or not block:
             raise CodecError("label block must be a non-empty object")
         extensions = _extensions(meta.get(CONF_KEY))
+        integrities = _integrities(meta.get(CONF_KEY))
         entries = {}
         for key, raw in block.items():
             try:
                 path = parse(key)
             except JsonPathError as exc:
                 raise CodecError("label key is not a singular JSONPath") from exc
-            entries[path] = _decode_label(raw, extensions.get(format_path(path)))
+            key_path = format_path(path)
+            label = _decode_label(raw, extensions.get(key_path))
+            entries[path] = _refine(label, integrities.get(key_path))
         if () not in entries:
             entries[()] = Label.join_all(entries.values())
         return LabelMap(
@@ -72,7 +78,11 @@ class FidesCodec:
                 "integrity": "untrusted" if label.integrity == Integrity.UNTRUSTED else "trusted",
                 "confidentiality": _encode_readers(label),
             }
-            extensions[path] = {"level": label.confidentiality.wire, "any": label.readers.is_any}
+            extensions[path] = {
+                "level": label.confidentiality.wire,
+                "any": label.readers.is_any,
+                "integrity": label.integrity.wire,
+            }
         return {LABELS_KEY: block, CONF_KEY: extensions}
 
 
@@ -110,6 +120,31 @@ def _extensions(raw: JsonValue) -> dict[str, tuple[Confidentiality, bool]]:
         except JsonPathError:
             continue
     return out
+
+
+def _integrities(raw: JsonValue) -> dict[str, Integrity]:
+    """Our per-path exact integrity. Bad entries are ignored."""
+    if not isinstance(raw, dict):
+        return {}
+    out: dict[str, Integrity] = {}
+    for key, value in raw.items():
+        if not isinstance(value, dict):
+            continue
+        integrity = value.get("integrity")
+        if not isinstance(integrity, str) or integrity.upper() not in Integrity.__members__:
+            continue
+        try:
+            out[format_path(parse(key))] = Integrity.from_wire(integrity)
+        except JsonPathError:
+            continue
+    return out
+
+
+def _refine(label: Label, integrity: Integrity | None) -> Label:
+    """Apply the exact integrity to a ``trusted`` entry; an ``untrusted`` one stays."""
+    if integrity is None or label.integrity == Integrity.UNTRUSTED:
+        return label
+    return Label(integrity, label.confidentiality, label.readers)
 
 
 def _decode_label(raw: JsonValue, extension: tuple[Confidentiality, bool] | None) -> Label:
