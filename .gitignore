@@ -38,3 +38,6 @@ bench/runs/
 
 # Quickstart state
 .quickstart/
+
+# make full stage stamps (scripts/gate.py)
+.gate/

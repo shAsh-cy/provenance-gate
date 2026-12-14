@@ -18,7 +18,8 @@ SOAK_SECS ?= 60
 .PHONY: help sync check-fast check full lint-py text-lint fmt typecheck imports hook-test test-fast \
         test-cov dup web-lint web-typecheck web-test web-build web-size web-smoke doctor \
         test-full e2e mutants perf lighthouse bench-replay pip-audit npm-audit audit-crash soak \
-        bench-smoke bench-dev bench-project bench-regen keys-check screenshots spike
+        bench-smoke bench-dev bench-project bench-regen keys-check screenshots spike \
+        scripts-test mutants-check gate-status soak-short audits
 
 help: ## list targets
 	@awk 'BEGIN {FS = ":.*## "} /^[a-z][a-z0-9-]*:.*## / {printf "  %-16s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -29,7 +30,8 @@ sync: ## install Python and web dependencies from the lockfiles
 
 # ---- gates -------------------------------------------------------------------
 
-FAST := lint-py text-lint typecheck imports hook-test web-lint web-typecheck test-fast
+FAST := lint-py text-lint typecheck imports hook-test scripts-test mutants-check web-lint \
+        web-typecheck test-fast
 
 check-fast: ## lint, types, imports, unit tests (< 60 s); the steps run in parallel
 	$(MAKE) --no-print-directory -j4 --output-sync=target $(FAST)
@@ -38,7 +40,11 @@ check-fast-serial: $(FAST)
 
 check: check-fast-serial test-cov web-test dup web-build web-size web-smoke doctor ## merge gate: coverage, duplication, bundle budgets, Playwright smoke
 
-full: check test-full e2e audit-crash mutants perf lighthouse bench-replay soak pip-audit npm-audit ## main-branch gate
+full: ## main-branch gate: the stages in scripts/gate.py, resumable per commit (STAGE=name runs one)
+	$(RUN) python scripts/gate.py run $(if $(STAGE),--only $(STAGE))
+
+gate-status: ## which make full stages passed on HEAD; fails unless all did
+	$(RUN) python scripts/gate.py status
 
 # ---- Python ------------------------------------------------------------------
 
@@ -62,26 +68,45 @@ text-lint: ## public text: no em dashes, emoji, marketing words or tool mentions
 hook-test: ## the commit-msg hook rejects what it must
 	$(RUN) python scripts/test_commit_msg_hook.py
 
+scripts-test: ## unit tests of the build scripts (gate driver, worker count, property counts)
+	HYPOTHESIS_PROFILE=fast $(PYTEST) scripts/tests
+
+mutants-check: ## every mutant patch still applies to the working tree
+	$(RUN) python mutants/run.py --check
+
 test-fast: ## unit tests, no coverage, no subprocess or slow tests
 	HYPOTHESIS_PROFILE=fast $(PYTEST) packages -m "not e2e and not slow" -n 3
 
+# The long test stages run one package per process, with at most 3 xdist workers
+# and fewer when memory is short (scripts/workers.py). The audit-log crash tests
+# run once, in audit-crash, not again in test-full (ADR 0058).
+WORKERS = $$($(RUN) python scripts/workers.py)
+
 test-cov: ## all non-e2e tests per package with branch coverage >= 80%, Hypothesis at 200 examples
-	@for spec in $(PKGS); do \
+	@workers=$(WORKERS); \
+	for spec in $(PKGS); do \
 	  dir=$${spec%%:*}; mod=$${spec##*:}; \
-	  echo "== $$dir"; \
+	  echo "== $$dir ($$workers workers)"; \
 	  HYPOTHESIS_PROFILE=check $(PYTEST) packages/$$dir/tests -m "not e2e" \
+	    -n $$workers --dist worksteal \
 	    --cov=$$mod --cov-branch --cov-report=term:skip-covered \
 	    --cov-report=json:.coverage-$$mod.json --cov-fail-under=$(COV_MIN); \
 	done
 
-test-full: ## all tests with Hypothesis at 5,000 examples
-	HYPOTHESIS_PROFILE=full $(PYTEST) packages -m "not e2e"
+test-full: ## all non-e2e tests except the audit crash tests, Hypothesis full profile (ADR 0058)
+	@workers=$(WORKERS); \
+	for spec in $(PKGS); do \
+	  dir=$${spec%%:*}; \
+	  echo "== $$dir ($$workers workers)"; \
+	  HYPOTHESIS_PROFILE=full $(PYTEST) packages/$$dir/tests -m "not e2e" -k "not crash" \
+	    -n $$workers --dist worksteal; \
+	done
 
 e2e: ## end-to-end tests: real stdio servers through the sandbox, HTTP on localhost
 	HYPOTHESIS_PROFILE=check $(PYTEST) packages -m e2e
 
-audit-crash: ## audit log crash tests (writer killed mid-batch)
-	HYPOTHESIS_PROFILE=full $(PYTEST) packages/provgate/tests -k crash
+audit-crash: ## audit log crash tests (writer killed mid-batch), Hypothesis full profile
+	HYPOTHESIS_PROFILE=full $(PYTEST) packages -k crash -n $(WORKERS) --dist worksteal
 
 dup: ## jscpd duplication under 3% across Python and TypeScript
 	web/node_modules/.bin/jscpd --config .jscpd.json
@@ -125,6 +150,11 @@ perf: ## latency floor and gateway overhead, median of PERF_RUNS runs
 
 spike: ## passthrough floor spike: FastMCP proxy against raw SDK (ADR 0009)
 	$(RUN) python bench/perf/spike_passthrough.py
+
+soak-short: ## the soak inside make full: 60 s (ADR 0011)
+	$(MAKE) --no-print-directory soak SOAK_SECS=60
+
+audits: pip-audit npm-audit ## known vulnerabilities in both lockfiles (reported, not fatal)
 
 soak: ## gateway soak: mixed workload across 50 contexts, rotation and pruning on
 	$(RUN) python -m provgate_bench.integration.soak_gateway --seconds $(SOAK_SECS)

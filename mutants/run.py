@@ -6,8 +6,11 @@ does not apply is an error), check that the patched modules are the ones
 Python imports, run ``pytest packages -m "not e2e"`` with the ``check``
 Hypothesis profile against the worktree's code, record whether the suite
 caught the bug and the earliest failing test, then remove the worktree.
-Results go to ``mutants/results.json`` and ``mutants/RESULTS.md``. It must
-not contain tests or knowledge of any particular mutant.
+Results go to ``mutants/results.json`` and ``mutants/RESULTS.md``. With
+``--check`` it only runs ``git apply --check`` on every patch against the
+working tree (part of ``make check-fast``), so a patch broken by code drift
+fails at commit time. It must not contain tests or knowledge of any
+particular mutant.
 """
 
 from __future__ import annotations
@@ -242,11 +245,28 @@ def write_results(results: dict[str, Result]) -> None:
     RESULTS_MD.write_text("\n".join(lines), "utf-8")
 
 
+def check_all(only: set[str]) -> int:
+    """``git apply --check`` every patch against the working tree; 1 if any has drifted."""
+    patches = discover(only)
+    drifted = 0
+    for number, name, patch in patches:
+        out = _run([_git(), "apply", "--check", str(patch)], ROOT)
+        if out.returncode != 0:
+            drifted += 1
+            sys.stderr.write(f"mutant {number}-{name} does not apply: {out.stderr.strip()}\n")
+    applied = len(patches) - drifted
+    sys.stdout.write(f"mutants: {applied} of {len(patches)} patches apply to the working tree\n")
+    return 1 if drifted else 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--only", action="append", default=[], help="run only mutant NN")
     parser.add_argument("--timeout", type=int, default=DEFAULT_TIMEOUT, help="seconds per mutant")
+    parser.add_argument("--check", action="store_true", help="only check that every patch applies")
     args = parser.parse_args(argv)
+    if args.check:
+        return check_all(set(args.only))
     results = _load_previous()
     failed = False
     for number, name, patch in discover(set(args.only)):

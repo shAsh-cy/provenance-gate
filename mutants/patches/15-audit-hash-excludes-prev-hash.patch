@@ -2,12 +2,8 @@ diff --git a/packages/provgate/src/provgate/audit/record.py b/packages/provgate/
 index ee091f4..4124f13 100644
 --- a/packages/provgate/src/provgate/audit/record.py
 +++ b/packages/provgate/src/provgate/audit/record.py
-@@ -66,7 +66,7 @@ class AuditRecord:
- 
- 
+@@ -68,3 +68,3 @@ class AuditRecord:
  def chain_hash(unsealed: JsonObject, prev_hash: str) -> str:
 -    return sha256_hex(canonical_bytes(unsealed) + prev_hash.encode("ascii"))
 +    return sha256_hex(canonical_bytes(unsealed))
  
- 
- def seal(seq: int, ts_ms: int, kind: AuditKind, body: JsonObject, prev_hash: str) -> AuditRecord:

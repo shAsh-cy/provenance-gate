@@ -2,12 +2,8 @@ diff --git a/packages/provgate/src/provgate/gateway/labelling.py b/packages/prov
 index fd05e7e..a147a04 100644
 --- a/packages/provgate/src/provgate/gateway/labelling.py
 +++ b/packages/provgate/src/provgate/gateway/labelling.py
-@@ -132,7 +132,7 @@ class LabellingStage:
-         compiled = self._registry.lookup(call.server_id, call.tool)
-         own = compiled.labeler.label(call, raw, compiled.spec)
+@@ -134,3 +134,3 @@ class LabellingStage:
          pinned = self._pins.tool_pinned(call.server_id, call.tool)
 -        if pinned and call.server_id in self._trusting:
 +        if pinned or call.server_id in self._trusting:
              labels = self._upstream.trusting(own, raw)
-         else:
-             labels = self._upstream.restrict(own, raw)

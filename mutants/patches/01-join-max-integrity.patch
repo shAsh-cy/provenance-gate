@@ -1,13 +1,9 @@
 diff --git a/packages/provgate/src/provgate/labels.py b/packages/provgate/src/provgate/labels.py
-index deae239..da679db 100644
+index 497e709..5ab3eed 100644
 --- a/packages/provgate/src/provgate/labels.py
 +++ b/packages/provgate/src/provgate/labels.py
-@@ -109,7 +109,7 @@ class Label:
-     def join(self, other: Label) -> Label:
-         """Least upper bound: min integrity, max confidentiality, readers intersected."""
+@@ -121,3 +121,3 @@ class Label:
          return Label(
 -            integrity=min(self.integrity, other.integrity),
 +            integrity=max(self.integrity, other.integrity),
              confidentiality=max(self.confidentiality, other.confidentiality),
-             readers=self.readers.meet(other.readers),
-         )

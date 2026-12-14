@@ -1,13 +1,9 @@
 diff --git a/packages/provgate/src/provgate/approvals/broker.py b/packages/provgate/src/provgate/approvals/broker.py
-index 9ba508e..dd0d275 100644
+index 7c19976..394b961 100644
 --- a/packages/provgate/src/provgate/approvals/broker.py
 +++ b/packages/provgate/src/provgate/approvals/broker.py
-@@ -176,7 +176,7 @@ class ApprovalBrokerImpl:
-         )
- 
+@@ -190,3 +190,3 @@ class ApprovalBrokerImpl:
      def _hold(self, request: ApprovalRequest, *, is_batch: bool) -> _Entry:
 -        entry = _Entry(request, self._clock.monotonic() + self._config.ttl_seconds, is_batch)
 +        entry = _Entry(request, float("inf"), is_batch)
          self._entries[request.approval_id] = entry
-         while len(self._entries) > self._max:
-             self._drop(next(iter(self._entries)))

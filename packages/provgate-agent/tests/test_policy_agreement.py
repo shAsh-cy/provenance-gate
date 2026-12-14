@@ -5,6 +5,11 @@ runtime's transport would send, decoded by the gateway's mode A strategy,
 recipients and endorsed recipients (ADR 0063) from the gateway's recipient
 table, and the kernel's decision. With declassification turned off on both
 sides they agree as well.
+
+A third property draws mostly ``trusted_user`` labels and sinks that require
+``trusted_user``: the case where the fides-gateway wire once lost the exact
+integrity (ADR 0056). Drawn uniformly, it took 5,000 examples to reach that
+case; biased, the ``check`` profile's 200 do.
 """
 
 from hypothesis import given
@@ -63,6 +68,18 @@ SPECS = st.builds(
 TYPED = st.builds(Label, st.just(Integrity.TRUSTED_USER), st.sampled_from(list(Confidentiality)))
 LABELS = st.one_of(kst.labels, TYPED)
 """Labels with ``trusted_user`` drawn often, so endorsement takes part."""
+TRUST_BIASED = st.sampled_from(
+    [Integrity.TRUSTED_USER] * 4 + [Integrity.TRUSTED_TOOL, Integrity.UNTRUSTED]
+)
+BIASED_LABELS = st.builds(Label, TRUST_BIASED, kst.confidentialities, kst.readers)
+BIASED_SPECS = st.builds(
+    ToolSpec,
+    consequential=st.booleans(),
+    required_integrity=st.sampled_from(["trusted_user"] * 4 + ["trusted_tool", "untrusted"]),
+    recipient_args=st.lists(st.sampled_from(SELECTORS), max_size=2, unique=True).map(tuple),
+    open_world=st.booleans(),
+)
+"""Sinks that mostly require ``trusted_user`` (ADR 0056)."""
 
 
 def runtime_check(spec, arguments, labels, pc, endorse: Endorse = user_endorsed):
@@ -112,6 +129,26 @@ def test_agreement_holds_with_declassification_off(spec, arguments, data, pc):
     decision, endorsed = gateway_check(spec, arguments, labels, pc, NoEndorsement())
     assert endorsed == ()
     assert_agree(found, decision)
+
+
+@given(BIASED_SPECS, ARGUMENTS, st.data(), BIASED_LABELS)
+def test_agreement_holds_where_trusted_user_is_required(spec, arguments, data, pc):
+    labels = {name: data.draw(BIASED_LABELS) for name in arguments}
+    found, runtime_endorsed = runtime_check(spec, arguments, labels, pc)
+    decision, gateway_endorsed = gateway_check(spec, arguments, labels, pc)
+    assert runtime_endorsed == gateway_endorsed
+    assert_agree(found, decision)
+
+
+def test_a_mode_a_trusted_user_argument_meets_a_trusted_user_sink():
+    """ADR 0056: both sides allow a call whose arguments the user typed."""
+    spec = ToolSpec(required_integrity="trusted_user")
+    arguments = {"body": "pay the rent"}
+    labels = {"body": USER_INPUT}
+    found, _ = runtime_check(spec, arguments, labels, BOTTOM)
+    assert found == ()
+    decision, _ = gateway_check(spec, arguments, labels, BOTTOM)
+    assert decision.allowed, decision
 
 
 def test_a_typed_recipient_may_receive_user_data_on_both_sides():

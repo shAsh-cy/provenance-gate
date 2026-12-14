@@ -2,9 +2,7 @@ diff --git a/packages/provgate/src/provgate/approvals/broker.py b/packages/provg
 index 7c19976..02a9644 100644
 --- a/packages/provgate/src/provgate/approvals/broker.py
 +++ b/packages/provgate/src/provgate/approvals/broker.py
-@@ -67,17 +67,7 @@ def canonical_call_hash(call: ToolCall, arg_labels: Iterable[ArgLabel], control:
-     labels: list[JsonValue] = sorted(
-         ([a.path, *_label_json(a.label)] for a in arg_labels), key=canonical_hash
+@@ -69,13 +69,3 @@ def canonical_call_hash(call: ToolCall, arg_labels: Iterable[ArgLabel], control:
      )
 -    return canonical_hash(
 -        {
@@ -19,5 +17,3 @@ index 7c19976..02a9644 100644
 -    )
 +    return canonical_hash({"tool": call.tool})
  
- 
- @dataclass(slots=True)

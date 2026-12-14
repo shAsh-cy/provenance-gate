@@ -2,12 +2,8 @@ diff --git a/packages/provgate-agent/src/provgate_agent/interpreter.py b/package
 index d73d6de..efce891 100644
 --- a/packages/provgate-agent/src/provgate_agent/interpreter.py
 +++ b/packages/provgate-agent/src/provgate_agent/interpreter.py
-@@ -295,7 +295,7 @@ class Interpreter:
-     async def _if(self, state: RunState, node: IfNode, scope: Scope, ctx: Ctx) -> None:
-         where = (*node.where, "cond")
+@@ -297,3 +297,3 @@ class Interpreter:
          cond, edge = self._eval(scope, node.cond, ctx, where)
 -        inner = Ctx(ctx.pc.join(cond.label), (*ctx.controls, Edge(edge.source, cond.label)))
 +        inner = Ctx(ctx.pc, (*ctx.controls, Edge(edge.source, cond.label)))
          try:
-             holds = _condition(cond.data, node.equals, where)
-         except ExecutionError as fault:

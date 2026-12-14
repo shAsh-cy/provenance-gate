@@ -2,12 +2,8 @@ diff --git a/packages/mcp-relay/src/mcp_relay/sandbox/plan.py b/packages/mcp-rel
 index 4d97143..bbd9c24 100644
 --- a/packages/mcp-relay/src/mcp_relay/sandbox/plan.py
 +++ b/packages/mcp-relay/src/mcp_relay/sandbox/plan.py
-@@ -163,7 +163,7 @@ def plan(spec: SandboxSpec, caps: Capabilities) -> SandboxPlan:
-         PRIVATE_ROOT: enforce,
-         PID_NAMESPACE: enforce,
+@@ -165,3 +165,3 @@ def plan(spec: SandboxSpec, caps: Capabilities) -> SandboxPlan:
          NO_NEW_PRIVS: enforce,
 -        LANDLOCK: enforce,
 +        LANDLOCK: enforce and caps.landlock_abi >= max(RIGHTS_ADDED_BY_ABI),
      }
-     granted = {
-         NETWORK_NAMESPACE: caps.user_namespace and caps.network_namespace,

@@ -1,12 +1,8 @@
 diff --git a/packages/provgate/src/provgate/gateway/modes.py b/packages/provgate/src/provgate/gateway/modes.py
-index 8221d27..091b417 100644
+index 1f9973d..b2032e1 100644
 --- a/packages/provgate/src/provgate/gateway/modes.py
 +++ b/packages/provgate/src/provgate/gateway/modes.py
-@@ -60,6 +60,7 @@ class ModeB:
-         self._contexts = contexts
- 
+@@ -61,2 +61,3 @@ class ModeB:
      def labels_for(self, call: ToolCall) -> CallLabels:
 +        self._contexts.reset(call.context_id)
          context = self._contexts.label(call.context_id)
-         return CallLabels(_uniform(call, context), context)
- 

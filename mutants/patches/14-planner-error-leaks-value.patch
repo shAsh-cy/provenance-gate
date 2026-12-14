@@ -1,14 +1,10 @@
 diff --git a/packages/provgate-agent/src/provgate_agent/interpreter.py b/packages/provgate-agent/src/provgate_agent/interpreter.py
-index ce28d3b..37dd1a3 100644
+index d73d6de..bee385f 100644
 --- a/packages/provgate-agent/src/provgate_agent/interpreter.py
 +++ b/packages/provgate-agent/src/provgate_agent/interpreter.py
-@@ -569,7 +569,8 @@ def _call_label(prepared: _Prepared) -> Label:
- def _condition(data: JsonValue, equals: str | None, where: Where) -> bool:
-     if equals is None:
+@@ -625,3 +625,4 @@ def _condition(data: JsonValue, equals: str | None, where: Where) -> bool:
          if not isinstance(data, bool):
 -            raise ExecutionError(ErrorCode.PLAN_TYPE_MISMATCH, pointer(*where))
 +            got = str(data)[:40]
 +            raise ExecutionError(ErrorCode.PLAN_TYPE_MISMATCH, f"{pointer(*where)} (got {got})")
          return data
-     if not isinstance(data, str):
-         raise ExecutionError(ErrorCode.PLAN_TYPE_MISMATCH, pointer(*where))
