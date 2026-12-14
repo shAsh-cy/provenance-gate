@@ -1,6 +1,6 @@
 # 0049: IFC defaults: non-public data without named readers, unlisted tools, fetched pages
 
-- Status: accepted
+- Status: accepted, amended by 0063
 - Date: 2026-12-05
 
 ## Context

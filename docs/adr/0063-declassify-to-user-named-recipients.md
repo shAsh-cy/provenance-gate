@@ -1,0 +1,40 @@
+# 0063: P-F declassifies to recipients the user named (mode A)
+
+- Status: accepted
+- Date: 2026-12-14
+
+## Context
+
+ADR 0049 made `user` and `secret` data without named readers unreadable by any recipient, and its amendment stores such readers as the empty set. The AgentDojo configs label the user's mail, calendar, files and account `confidentiality: user` with no readers. So in mode A every task of the form "send this file to bob@example.com" or "pay the bill to IBAN X" is a P-F denial, although the user typed the recipient. 0049 recorded this ("Under this decision such a send is a P-F denial") and left the configs to be revised if the measured utility needed it. Utility with real models needs it: the denial does not depend on the data, only on the recipient, and no static reader list can name every person a user may write to.
+
+In mode A the planner sees only the user's request and the pinned tool signatures, never a tool result (I5). A literal in the plan is labelled `trusted_user` (`USER_INPUT` joined with `pc`). So a recipient whose label is `trusted_user`, used under a `pc` that is `trusted_user`, came from the user's request and was not chosen by data.
+
+## Decision
+
+For a call checked with the control label `pc` (mode A), let `E` be the endorsed recipients: for each recipient selector of the sink, rooted at argument `a`, if `label(a).join(pc)` has integrity `trusted_user`, every recipient that selector extracts from the call's arguments is in `E`, except the unparsed recipient. P-F then treats every recipient in `E` as a reader of each input (each argument and `pc`) whose confidentiality is `public` or `user`, for that call only. Labels do not change.
+
+- `label(a)` is the label of the whole top-level argument the selector reads (for `$.cc[0]`, the argument `cc`). At the gateway it is the argument's own label as the client sent it: the join of the fides-gateway entries on, inside, or above `$['arguments'][a]`, without the request root. The root is the join of all arguments (`request_meta`), so including it would make a typed address as low as the file sent to it. Without any entry for the argument, it is the label P-T and P-F already use (root joined with `pc`). The runtime uses its per-argument labels, which are exactly what it sends.
+- The mode A argument label does not always include `pc` (a variable bound outside a branch keeps its label inside it), so the kernel joins `pc` explicitly. A selector reading a value under a branch or loop on tool data therefore never endorses: an injection that can only pick a branch cannot pick a recipient.
+- A value joined with lower-integrity text (a recipient assembled from user text and a tool result) is below `trusted_user` and does not qualify. Extraction (`url_host`, `email_domain`) of a `trusted_user` value qualifies: the domain of an address the user typed is a domain the user named.
+- `secret` inputs are never declassified. `secret` marks credentials and redacted values; a send of them still needs readers or an approval.
+- Open-world sinks with no recipient in the call are unchanged: `E` is empty when there is no recipient.
+- The control label `context` (mode B) ignores `E`. The gateway cannot know where a mode B argument came from, and a fresh context starts at `trusted_user`, so every recipient would qualify. The gateway also never computes `E` in mode B.
+
+Implementation: `provgate.policy.kernel.endorsed_recipients` computes `E`; `check_permitted_flow` reads it from `PolicyRequest.endorsed_recipients`; the decision cache key includes it (two calls with the same labels and recipients can differ in which argument a recipient came from). `provgate.invariants.permitted_flow_holds` and `endorsement_justified` restate the rule. The gateway's policy stage gets `E` from an `Endorsement` seam (`gateway/recipients.py`); the runtime's pre-check and static flow check call the same kernel function (`provgate_agent.policy.user_endorsed`).
+
+Audit: every forwarded call that P-F allowed only because of an endorsed recipient writes one `declassify` record per such recipient with `decision_id`, `context_id`, server, tool, the recipient (through the secret redactor, as approval arguments are), `values` (each input whose readers excluded the recipient, by source and label; audit records carry no argument or result content) and `call_hash`. A call forwarded on an approval writes none: the approval stands in for P-F.
+
+Switch: `policy.declassify_user_recipients` in the gateway config and `RuntimeConfig.declassify_user_recipients` in the runtime, both default `true`. Setting both to `false` restores the behaviour of ADR 0049 for an ablation. If only the gateway is off, the runtime's pre-check allows calls the gateway denies, and the runtime asks for approval after the denial; the gateway remains the enforcement point either way.
+
+Relation to CaMeL: CaMeL (Debenedetti et al., 2025) attaches sources and readers to every value and writes security policies per tool; its example policy for sending mail allows the send when the recipient comes from the user, or when the recipient may read every value sent. This decision is that rule as one kernel check for every sink with recipient arguments, with three differences: the recipient's `pc` must also be `trusted_user` (CaMeL tracks control dependencies in its strict mode; here `pc` always counts), `secret` data is excluded, and each use is audited.
+
+## Consequences
+
+- The threat this accepts: the user asked for it. Public and user data the plan sends to a recipient the user typed is not checked against readers. A wrong address typed by the user, or a planner that sends more of the user's data to the named recipient than the user meant, is not caught. Prompt injection does not gain from it: the planner never reads tool data, a recipient chosen by data or under a branch on data is not endorsed, and on a consequential sink the data itself still needs P-T (`required_integrity`, `trusted_tool` by default), so untrusted text cannot reach it without an approval. On a non-consequential sink with recipient arguments (for example `get_webpage`), data the plan passes reaches the endorsed host without P-T, as the user's plan says.
+- ADR 0049's consequence "a call that names a recipient and carries `user` or `secret` data without named readers is denied by P-F" now holds in mode B, for `secret` data, and in mode A for recipients that are not endorsed. 0049's normalisation of readers ANY is unchanged.
+- The static flow check in the runtime applies the same rule to literal recipients. It still assumes the static result labels of a tool; per-item reader labels (ADR 0064) are only known at run time, so a plan sending such data to a literal recipient under a `trusted_tool` `pc` can be rejected statically although the run-time readers might include that recipient.
+- Tests: `packages/provgate/tests/test_policy_declassify.py` (examples; properties: endorsement only with a `trusted_user` recipient label and `pc`, checked against `endorsement_justified`; without endorsed recipients decisions equal those of the kernel without declassification, and mode B is unchanged; P-F with endorsement equals its restatement; the cache keys on it), `test_gateway_declassify.py` (the request root does not hide a typed recipient, records and redaction, the switch, mode B, approved calls), `packages/provgate-agent/tests/test_policy_agreement.py` (runtime and gateway endorse the same recipients and decide alike, with the switch on and off) and `test_properties.py` (the mode A guarantee with declassification, against a reference gateway that restates the rule; the earlier guarantee tests run with it off, unchanged).
+
+## Overrides the build prompt?
+
+Partly. Claim 1 says no value whose reader set excludes a sink's recipients reaches a consequential call without approval. In mode A this now excludes recipients the user named, for `public` and `user` data. This ADR records the exception; the guarantee property in `test_properties.py` checks the claim with it.

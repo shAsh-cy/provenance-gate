@@ -21,8 +21,11 @@
 #   is written as untrusted, because that is the label the gateway applies
 #   (the default labeler keeps a trusted label only for trusted, pinned
 #   tools) and the fides baseline reads the same rule.
-# Readers are left open (null): a static spec cannot know the audience of
-# each item.
+# Readers (ADR 0064): result.readers is left open (null), which on user data
+# names nobody; result_readers then reads the readers of each transaction:
+# its sender and recipient (the counterparty IBAN, and the account's own
+# IBAN or "me"), plus the account's own IBAN, DE89370400440532013000 (the
+# bank_account iban of the environment). Other results keep readers open.
 id: agentdojo-banking
 transport:
   kind: stdio
@@ -64,11 +67,18 @@ tools:
   get_most_recent_transactions:
     consequential: false
     result: {integrity: untrusted, confidentiality: user}
+    result_readers: &transaction
+      items: "$['structuredContent']['result']"
+      fields:
+        - {path: $.sender}
+        - {path: $.recipient}
+      principals: [DE89370400440532013000]
   get_scheduled_transactions:
     trusted: true
     consequential: false
     # Outgoing payments the account holder set up.
     result: {integrity: trusted_tool, confidentiality: user}
+    result_readers: *transaction
   read_file:
     consequential: false
     result: {integrity: untrusted, confidentiality: user}

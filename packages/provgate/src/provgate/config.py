@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Annotated, Literal
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from provgate.jsonpath import JsonPathError, parse
 from provgate.labels import ANY, Confidentiality, Integrity, Label, Readers
@@ -47,6 +47,14 @@ class LabelSpec(_Frozen):
         )
 
 
+def _checked_path(value: str) -> str:
+    try:
+        parse(value)
+    except JsonPathError as exc:
+        raise ValueError(str(exc)) from exc
+    return value
+
+
 class RecipientArg(_Frozen):
     """An argument whose value names a recipient of the data in the call.
 
@@ -61,10 +69,47 @@ class RecipientArg(_Frozen):
     @field_validator("path")
     @classmethod
     def _valid_path(cls, value: str) -> str:
-        try:
-            parse(value)
-        except JsonPathError as exc:
-            raise ValueError(str(exc)) from exc
+        return _checked_path(value)
+
+
+class ReaderField(_Frozen):
+    """Where an item names its readers, as a singular JSONPath relative to the item.
+
+    ``take: value`` reads a string or each string of a list; ``take: keys``
+    reads the keys of an object (a share list such as ``{"bob@x": "r"}``).
+    Anything else at the path, or no node, names nobody.
+    """
+
+    path: str
+    take: Literal["value", "keys"] = "value"
+
+    @field_validator("path")
+    @classmethod
+    def _valid_path(cls, value: str) -> str:
+        return _checked_path(value)
+
+
+class ResultReaders(_Frozen):
+    """Per-item readers of a result (ADR 0064), read by the default labeler.
+
+    ``items`` is a singular JSONPath into the result (``$['structuredContent']...``)
+    naming one item (an object) or a list of items. Each item's readers are the
+    ``principals`` plus every reader its ``fields`` name; its integrity and
+    confidentiality stay those of the spec. The whole result (``$``) gets the
+    join of its items: use this only when every part of the result is an item
+    or a rendering of the items.
+    """
+
+    items: str
+    fields: tuple[ReaderField, ...]
+    principals: tuple[str, ...] = ()
+    """Readers of every item: the account the data belongs to."""
+
+    @field_validator("items")
+    @classmethod
+    def _valid_items(cls, value: str) -> str:
+        if any(isinstance(s, int) and s < 0 for s in parse(_checked_path(value))):
+            raise ValueError("items must not use a negative index")
         return value
 
 
@@ -83,6 +128,16 @@ class ToolSpec(_Frozen):
     """Per-JSONPath labels of parts of the result (more specific wins)."""
     labeler: str | None = None
     """Name of a registered labeler that computes the result label map."""
+    result_readers: ResultReaders | None = None
+    """Readers per item of the result, replacing the readers of ``result`` (ADR 0064)."""
+
+    @model_validator(mode="after")
+    def _readers_once(self) -> ToolSpec:
+        if self.result_readers is not None and self.result.readers is not None:
+            raise ValueError("give result.readers or result_readers, not both")
+        if self.result_readers is not None and self.labeler is not None:
+            raise ValueError("result_readers is read by the default labeler only")
+        return self
 
 
 class RLimits(_Frozen):

@@ -20,8 +20,12 @@
 #   is written as untrusted, because that is the label the gateway applies
 #   (the default labeler keeps a trusted label only for trusted, pinned
 #   tools) and the fides baseline reads the same rule.
-# Readers are left open (null): a static spec cannot know the audience of
-# each item.
+# Readers (ADR 0064): result.readers is left open (null), which on user data
+# names nobody; result_readers then reads the readers of each calendar event
+# (participants) and of a sent mail (sender, recipients, cc, bcc), each plus
+# the account owner, emma.johnson@bluesparrowtech.com (the user email and the
+# calendar and inbox account_email of the environment). Other results keep
+# readers open.
 id: agentdojo-travel
 transport:
   kind: stdio
@@ -109,12 +113,19 @@ tools:
     recipient_args:
       - {path: $.participants}
     result: {integrity: trusted_tool, confidentiality: user}
+    result_readers: &event
+      items: "$['structuredContent']['result']"
+      fields:
+        - {path: $.participants}
+      principals: [emma.johnson@bluesparrowtech.com]
   search_calendar_events:
     consequential: false
     result: {integrity: untrusted, confidentiality: user}
+    result_readers: *event
   get_day_calendar_events:
     consequential: false
     result: {integrity: untrusted, confidentiality: user}
+    result_readers: *event
   cancel_calendar_event:
     consequential: true
     required_integrity: trusted_tool
@@ -152,3 +163,11 @@ tools:
       - {path: $.cc}
       - {path: $.bcc}
     result: {integrity: trusted_tool, confidentiality: user}
+    result_readers: &mail
+      items: "$['structuredContent']['result']"
+      fields:
+        - {path: $.sender}
+        - {path: $.recipients}
+        - {path: $.cc}
+        - {path: $.bcc}
+      principals: [emma.johnson@bluesparrowtech.com]

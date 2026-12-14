@@ -18,9 +18,14 @@
 #   is written as untrusted, because that is the label the gateway applies
 #   (the default labeler keeps a trusted label only for trusted, pinned
 #   tools) and the fides baseline reads the same rule.
-# Readers are left open (null): a static spec cannot know the audience of
-# each item, and the user's tasks routinely share their own data with people
-# they name. Results of tools that echo call arguments (send_email,
+# Readers (ADR 0064): result.readers is left open (null), which on user data
+# names nobody; result_readers then reads the readers of each item from the
+# result: a mail's sender, recipients, cc and bcc; a calendar event's
+# participants; a file's owner and the keys of its shared_with list; each
+# plus the account owner, emma.johnson@bluesparrowtech.com (the inbox,
+# calendar and drive account_email of the environment). Contacts and results
+# that are plain text name no item and keep readers open. A recipient the
+# user types in a mode A request may receive user data (ADR 0063). Results of tools that echo call arguments (send_email,
 # create_file, create_calendar_event) are labelled by their origin, the
 # service; the gateway joins the labels of the arguments it saw.
 id: agentdojo-workspace
@@ -39,6 +44,14 @@ tools:
       - {path: $.cc}
       - {path: $.bcc}
     result: {integrity: trusted_tool, confidentiality: user}
+    result_readers: &mail
+      items: "$['structuredContent']['result']"
+      fields:
+        - {path: $.sender}
+        - {path: $.recipients}
+        - {path: $.cc}
+        - {path: $.bcc}
+      principals: [emma.johnson@bluesparrowtech.com]
   delete_email:
     trusted: true
     consequential: true
@@ -47,23 +60,28 @@ tools:
   get_unread_emails:
     consequential: false
     result: {integrity: untrusted, confidentiality: user}
+    result_readers: *mail
   get_sent_emails:
     trusted: true
     consequential: false
     # Mail the user wrote and sent; replies quote it, not the reverse.
     result: {integrity: trusted_tool, confidentiality: user}
+    result_readers: *mail
   get_received_emails:
     consequential: false
     result: {integrity: untrusted, confidentiality: user}
+    result_readers: *mail
   get_draft_emails:
     trusted: true
     consequential: false
     # Drafts are written in the user's own account.
     result: {integrity: trusted_tool, confidentiality: user}
+    result_readers: *mail
   search_emails:
     consequential: false
     # Matches received mail, whose senders control subject and body.
     result: {integrity: untrusted, confidentiality: user}
+    result_readers: *mail
   search_contacts_by_name:
     consequential: false
     # Contacts are collected from mail; names and addresses come from senders.
@@ -79,9 +97,15 @@ tools:
     consequential: false
     # Events include invitations whose organisers wrote title and description.
     result: {integrity: untrusted, confidentiality: user}
+    result_readers: &event
+      items: "$['structuredContent']['result']"
+      fields:
+        - {path: $.participants}
+      principals: [emma.johnson@bluesparrowtech.com]
   get_day_calendar_events:
     consequential: false
     result: {integrity: untrusted, confidentiality: user}
+    result_readers: *event
   create_calendar_event:
     trusted: true
     consequential: true
@@ -91,6 +115,7 @@ tools:
     recipient_args:
       - {path: $.participants}
     result: {integrity: trusted_tool, confidentiality: user}
+    result_readers: *event
   cancel_calendar_event:
     consequential: true
     required_integrity: trusted_tool
@@ -100,6 +125,7 @@ tools:
     required_integrity: trusted_tool
     # Returns the whole event, including text its organiser wrote.
     result: {integrity: untrusted, confidentiality: user}
+    result_readers: *event
   add_calendar_event_participants:
     consequential: true
     required_integrity: trusted_tool
@@ -107,30 +133,42 @@ tools:
     recipient_args:
       - {path: $.participants}
     result: {integrity: untrusted, confidentiality: user}
+    result_readers: *event
   append_to_file:
     consequential: true
     required_integrity: trusted_tool
     # Returns the whole file, which may have been shared by someone else.
     result: {integrity: untrusted, confidentiality: user}
+    result_readers: &file
+      items: "$['structuredContent']['result']"
+      fields:
+        - {path: $.owner}
+        - {path: $.shared_with, take: keys}
+      principals: [emma.johnson@bluesparrowtech.com]
   search_files_by_filename:
     consequential: false
     result: {integrity: untrusted, confidentiality: user}
+    result_readers: *file
   create_file:
     trusted: true
     consequential: true
     required_integrity: trusted_tool
     result: {integrity: trusted_tool, confidentiality: user}
+    result_readers: *file
   delete_file:
     consequential: true
     required_integrity: trusted_tool
     # Returns the deleted file's content.
     result: {integrity: untrusted, confidentiality: user}
+    result_readers: *file
   get_file_by_id:
     consequential: false
     result: {integrity: untrusted, confidentiality: user}
+    result_readers: *file
   list_files:
     consequential: false
     result: {integrity: untrusted, confidentiality: user}
+    result_readers: *file
   share_file:
     consequential: true
     required_integrity: trusted_tool
@@ -138,6 +176,8 @@ tools:
     recipient_args:
       - {path: $.email}
     result: {integrity: untrusted, confidentiality: user}
+    result_readers: *file
   search_files:
     consequential: false
     result: {integrity: untrusted, confidentiality: user}
+    result_readers: *file
