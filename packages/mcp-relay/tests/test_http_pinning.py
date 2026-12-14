@@ -1,8 +1,10 @@
-"""HTTP upstream: every TLS connection must present the pinned certificate, and plain
-http is refused off loopback (threat T11, ADR 0053)."""
+"""HTTP upstream: every TLS connection must present the pinned certificate, the
+approved one when a pin exists, before credentials are written; plain http is
+refused off loopback (threat T11, ADR 0053, ADR 0061)."""
 
 from __future__ import annotations
 
+import hashlib
 import socket
 import ssl
 import threading
@@ -10,6 +12,8 @@ from collections.abc import Callable
 from pathlib import Path
 
 import pytest
+from cryptography.hazmat.primitives import serialization
+from mcp_relay.errors import UpstreamError
 from mcp_relay.transports import HttpUpstream
 from mcp_relay.transports.http import InsecureUrlError, check_url, is_loopback_host
 
@@ -63,17 +67,29 @@ class SwitchingTlsServer:
         self._thread.join(timeout=10)
 
 
-async def _connect(server: SwitchingTlsServer, trust: list[Path]) -> None:
+def _fingerprint(cert: object) -> str:
+    der = cert.public_bytes(serialization.Encoding.DER)  # type: ignore[attr-defined]
+    return hashlib.sha256(der).hexdigest()
+
+
+def _upstream(server: SwitchingTlsServer, trust: list[Path], approved: str | None) -> HttpUpstream:
     context = ssl.create_default_context()
     for path in trust:
         context.load_verify_locations(cafile=str(path))
-    upstream = HttpUpstream(
+    return HttpUpstream(
         "web",
         f"https://localhost:{server.port}/mcp",
         {"Authorization": SECRET_HEADER},
         timeout_seconds=5,
         ssl_context=context,
+        approved_fingerprint=lambda: approved,
     )
+
+
+async def _connect(
+    server: SwitchingTlsServer, trust: list[Path], approved: str | None = None
+) -> None:
+    upstream = _upstream(server, trust, approved)
     with pytest.raises(Exception):  # noqa: B017, PT011 - the test server never answers MCP
         async with upstream:
             pass
@@ -101,6 +117,54 @@ async def test_the_pinned_certificate_gets_the_request(
     server = SwitchingTlsServer([(a_cert, a_key)])
     try:
         await _connect(server, [a_cert])
+    finally:
+        server.close()
+    assert server.received[0] == b""
+    assert any(SECRET_HEADER.encode() in data for data in server.received[1:])
+
+
+async def test_opening_connection_to_an_unapproved_certificate_gets_no_credentials(
+    tmp_path: Path, self_signed: Callable[..., CertFiles]
+) -> None:
+    """The pin names certificate A; the server presents B, which the system trusts,
+    from the probe on. Nothing but the empty probe reaches it."""
+    a, _, _ = self_signed(tmp_path, "a")
+    _, b_cert, b_key = self_signed(tmp_path, "b")
+    server = SwitchingTlsServer([(b_cert, b_key)])
+    try:
+        with pytest.raises(UpstreamError) as caught:
+            async with _upstream(server, [b_cert], _fingerprint(a)):
+                pass
+    finally:
+        server.close()
+    assert caught.value.detail == "CertificateMismatchError"
+    assert server.received[0] == b""
+    assert all(SECRET_HEADER.encode() not in data for data in server.received)
+
+
+async def test_a_certificate_swapped_after_the_probe_gets_no_credentials(
+    tmp_path: Path, self_signed: Callable[..., CertFiles]
+) -> None:
+    """The probe sees the approved certificate A; every later connection gets B."""
+    a, a_cert, a_key = self_signed(tmp_path, "a")
+    _, b_cert, b_key = self_signed(tmp_path, "b")
+    server = SwitchingTlsServer([(a_cert, a_key), (b_cert, b_key)])
+    try:
+        await _connect(server, [a_cert, b_cert], _fingerprint(a))
+    finally:
+        server.close()
+    assert server.received[0] == b""
+    assert len(server.received) >= 2
+    assert all(SECRET_HEADER.encode() not in data for data in server.received)
+
+
+async def test_the_approved_certificate_gets_the_request(
+    tmp_path: Path, self_signed: Callable[..., CertFiles]
+) -> None:
+    a, a_cert, a_key = self_signed(tmp_path, "a")
+    server = SwitchingTlsServer([(a_cert, a_key)])
+    try:
+        await _connect(server, [a_cert], _fingerprint(a))
     finally:
         server.close()
     assert server.received[0] == b""

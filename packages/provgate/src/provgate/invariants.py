@@ -303,14 +303,39 @@ class PinnedCall:
 
 
 def i7_changed_tool_not_callable(attempt: PinnedCall) -> bool:
-    """I7: a tool whose definition or server identity differs from the approved pin
-    is never forwarded."""
+    """I7, against what the gateway observed: a tool whose observed definition or
+    server identity differs from the approved pin is never forwarded."""
     if not attempt.forwarded:
         return True
     return (
         attempt.approved_tool_hash == attempt.observed_tool_hash
         and attempt.approved_identity == attempt.observed_identity
     )
+
+
+@dataclass(frozen=True, slots=True)
+class TimedCall:
+    """A call attempt on a pinned tool, timed on the gateway's monotonic clock."""
+
+    arrived_at: float
+    """When the call reached the pin gate."""
+    changed_at: float | None
+    """When the upstream began to list a definition other than the approved one;
+    None if it never did."""
+    pin_ttl: float
+    forwarded: bool
+
+
+def i7_changed_tool_not_callable_after_ttl(attempt: TimedCall) -> bool:
+    """I7, against what the upstream serves (ADR 0060): a call that reaches the
+    pin gate more than ``pin_ttl`` seconds after the upstream began to list a
+    changed definition is never forwarded. Every forwarded call is preceded by a
+    listing that began at most ``pin_ttl`` before the call arrived (with
+    ``pin_ttl`` 0, after it arrived) and matched the pin; a change made before
+    that listing began is therefore seen and blocks the call."""
+    if not attempt.forwarded or attempt.changed_at is None:
+        return True
+    return attempt.arrived_at - attempt.changed_at <= attempt.pin_ttl
 
 
 # ---- I8 ---------------------------------------------------------------------------------

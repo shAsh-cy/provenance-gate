@@ -5,7 +5,8 @@ and every HTTP piece from the config and injected collaborators, and hand
 them to the relay. Interceptor order, from outermost to innermost:
 
 1. ``PinGate``: an unpinned or changed tool never reaches policy or upstream,
-   and tool lists are filtered (I7).
+   an upstream list older than ``pin_ttl`` is refreshed before a call is
+   forwarded, and clients are listed the approved definitions only (I7).
 2. ``PolicyStage``: decides with labels from before this call's result, asks
    for approvals, adds decision and context ids to the result.
 3. ``LabellingStage``: labels the (already redacted) result, restricts with
@@ -48,7 +49,7 @@ from provgate.gateway.http_guard import (
 from provgate.gateway.labelling import LabellingStage, RedactionStage
 from provgate.gateway.modes import ControlLabels, ModeA, ModeB
 from provgate.gateway.operator_api import ContextControl, HelloInfo, OperatorApi
-from provgate.gateway.pingate import PinGate
+from provgate.gateway.pingate import PinFreshness, PinGate
 from provgate.gateway.policy_stage import PolicyStage
 from provgate.gateway.recipients import RecipientTable, endorsement
 from provgate.gateway.recorder import Recorder
@@ -114,7 +115,14 @@ class Gateway:
         self.config = config
         self.events = events
         self.recorder = Recorder(audit, events, redactor)
-        self.pin_gate = PinGate(pins, identities, self.recorder, ids, redactor)
+        self.pin_gate = PinGate(
+            pins,
+            identities,
+            self.recorder,
+            ids,
+            redactor,
+            freshness=PinFreshness(clock, config.pin_ttl_seconds),
+        )
         self.registry = LabelerRegistry.compile(config, labelers, self.pin_gate)
         self.contexts = ContextStore(
             config.contexts.max_contexts, config.contexts.ttl_seconds, clock

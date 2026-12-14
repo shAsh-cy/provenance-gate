@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 from mcp_relay.transports import HttpUpstream, StdioUpstream
+from mcp_relay.upstream import UpstreamIdentity
 from provgate.cli.services import ServicesUnavailableError
 from provgate.config import StdioTransport
 from provgate.gateway.wiring import (
@@ -19,6 +20,8 @@ from provgate.gateway.wiring import (
     load,
     sandbox_spec,
 )
+from provgate.pins.store import PinStoreImpl
+from provgate.storage import FileStore
 
 
 def _config(tmp: Path, extra: dict[str, object] | None = None) -> Path:
@@ -82,6 +85,17 @@ def test_http_upstream_resolves_header_handles(tmp_path: Path) -> None:
     upstream = build_upstream(loaded, loaded.config.server("web"))
     assert isinstance(upstream, HttpUpstream)
     assert "s3cret-value" not in json.dumps(upstream.identity().to_json())
+
+
+def test_http_upstream_checks_connections_against_the_approved_pin(tmp_path: Path) -> None:
+    loaded = load(_config(tmp_path))
+    upstream = build_upstream(loaded, loaded.config.server("web"))
+    assert isinstance(upstream, HttpUpstream)
+    assert upstream._approved() is None
+    pins = PinStoreImpl(FileStore(loaded.state_dir / "pins"))
+    identity = UpstreamIdentity("http", url="https://x/mcp", tls_fingerprint_sha256="ab" * 32)
+    pins.approve("web", pins.observe("web", identity, []).manifest_sha256 or "")
+    assert upstream._approved() == "ab" * 32
 
 
 def test_handle_without_secrets_file_is_refused(tmp_path: Path) -> None:

@@ -64,10 +64,9 @@ class RecordingAudit:
     def __init__(self) -> None:
         self.records: list[tuple[str, JsonObject]] = []
 
-    def append(self, kind: str, body: JsonObject) -> str:
+    def append(self, kind: str, body: JsonObject) -> None:
         check_body(body)
         self.records.append((kind, body))
-        return canonical_hash({"kind": kind, "body": body})
 
     def kinds(self) -> list[str]:
         return [kind for kind, _ in self.records]
@@ -84,8 +83,16 @@ class SequentialIds:
 
 
 class StaticIdentities:
+    """A fixed identity per server; ``tools`` is what each server lists now."""
+
+    def __init__(self) -> None:
+        self.tools: dict[str, list[ToolDef]] = {}
+
     def identity(self, server_id: str) -> UpstreamIdentity:
         return UpstreamIdentity(kind="memory", argv=(server_id,))
+
+    async def list_tools(self, server_id: str) -> list[ToolDef]:
+        return list(self.tools.get(server_id, []))
 
 
 def hash_call(call: ToolCall, arg_labels: tuple[ArgLabel, ...], control: Label, /) -> str:
@@ -189,6 +196,7 @@ class FakePins:
 
     def __init__(self) -> None:
         self.approved: dict[str, dict[str, str]] = {}
+        self.approved_defs: dict[str, list[ToolDef]] = {}
         self.observed: dict[str, list[ToolDef]] = {}
 
     def observe(
@@ -206,12 +214,13 @@ class FakePins:
         if sha256 != self.digest(server_id):
             raise ValueError("observed manifest changed")
         self.approved[server_id] = {t.name: t.description for t in self.observed[server_id]}
+        self.approved_defs[server_id] = list(self.observed[server_id])
 
     def digest(self, server_id: str) -> str:
         return canonical_hash([[t.name, t.description] for t in self.observed[server_id]])
 
     def approved_tools(self, server_id: str) -> list[ToolDef]:
-        return [t for t in self.observed.get(server_id, []) if t.name in self.approved[server_id]]
+        return list(self.approved_defs.get(server_id, []))
 
 
 def _changes(pinned: dict[str, str], seen: dict[str, str]) -> tuple[ToolChange, ...]:
@@ -251,8 +260,11 @@ class Harness:
     clock: ManualClock
     events: EventBus
     tokens: TokenStore
+    identities: StaticIdentities
 
     def list_tools(self, server_id: str, tools: Sequence[ToolDef]) -> list[ToolDef]:
+        """The server now lists ``tools``; run a client's tools/list through the stages."""
+        self.identities.tools[server_id] = list(tools)
         listed = list(tools)
         for interceptor in self.gateway.interceptors():
             listed = interceptor.on_list_tools(server_id, listed)
@@ -294,13 +306,14 @@ def build_harness(
     policy = policy if policy is not None else KernelPolicy()
     broker, pins, audit = FakeBroker(clock), FakePins(), RecordingAudit()
     tokens = TokenStore(MemoryStore(), b"k" * 32, clock)
+    identities = StaticIdentities()
     gateway = Gateway(
         config,
         policy=policy,
         approvals=broker,
         pins=pins,
         audit=audit,
-        identities=StaticIdentities(),
+        identities=identities,
         call_hasher=hash_call,
         redactor=Redactor(secret_values),
         tokens=tokens,
@@ -311,4 +324,6 @@ def build_harness(
         version="0.1.0-test",
         codecs=codecs,
     )
-    return Harness(gateway, policy, broker, pins, audit, ScriptedUpstream(), clock, events, tokens)
+    return Harness(
+        gateway, policy, broker, pins, audit, ScriptedUpstream(), clock, events, tokens, identities
+    )

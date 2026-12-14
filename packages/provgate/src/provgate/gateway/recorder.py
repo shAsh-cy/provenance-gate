@@ -13,9 +13,10 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from mcp_relay.types import JsonObject, JsonValue
+from mcp_relay.types import JsonObject, JsonValue, ToolCall
 
 from provgate.audit.record import AuditKind
+from provgate.errors import ErrorCode
 from provgate.gateway.events import EventBus
 from provgate.gateway.labeljson import label_json
 from provgate.labelmap import LabelMap
@@ -101,6 +102,23 @@ class Recorder:
                 "call_hash": call_hash,
             },
         )
+
+    def pin_blocked(self, decision_id: str, call: ToolCall, code: ErrorCode) -> None:
+        """A call the pin gate refused: a decision with rule ``pin:changed`` or
+        ``pin:not-pinned`` and no labels, since none were computed."""
+        rule = "pin:changed" if code is ErrorCode.TOOL_CHANGED else "pin:not-pinned"
+        fields: JsonObject = {
+            "decision_id": decision_id,
+            "context_id": call.context_id,
+            "server": call.server_id,
+            "tool": call.tool,
+            "allowed": False,
+            "rule": rule,
+            "code": code.value,
+            "path": [],
+        }
+        self._audit.append(AuditKind.DECISION.value, fields)
+        self._bus.publish("decision", dict(fields))
 
     def labelled(self, context_id: str, server: str, tool: str, labels: LabelMap) -> None:
         fields: JsonObject = {

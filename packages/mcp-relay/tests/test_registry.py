@@ -111,6 +111,16 @@ async def test_duplicate_and_excess_tools_per_server_are_dropped(fake, text, mon
     up.list_tools = doubled
     r = reg.UpstreamRegistry([up])
     assert [e.name for e in await r.refresh(keep)] == ["a", "b"]
+    assert [t.name for t in await r.fetch("s")] == ["a", "b"]
+
+
+async def test_fetch_lists_one_server_without_changing_routes(fake, text):
+    r = reg.UpstreamRegistry([fake("s", a=text("a")), fake("t", b=text("b"))])
+    await r.refresh(keep)
+    assert [t.name for t in await r.fetch("t")] == ["b"]
+    assert [e.name for e in r.exposed] == ["a", "b"]
+    with pytest.raises(RegistryError):
+        await r.fetch("missing")
 
 
 class Connecting:

@@ -184,6 +184,12 @@ class PinStoreImpl:
             return []
         return [approved.tool_def(name) for name in sorted(approved.tools)]
 
+    def approved_tls_fingerprint(self, server_id: str) -> str | None:
+        """The leaf certificate SHA-256 in the approved identity, if any (ADR 0061)."""
+        approved = self._load(server_id, _APPROVED)
+        value = None if approved is None else approved.identity.get("tls_fingerprint_sha256")
+        return value if isinstance(value, str) else None
+
     def status(self, server_id: str) -> PinStatus:
         """Status of the most recent observation against the approved pin."""
         approved = self._load(server_id, _APPROVED)

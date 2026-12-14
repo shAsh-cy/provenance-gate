@@ -3,12 +3,17 @@
 Responsibility: connect an SDK ``Client`` to a Streamable HTTP endpoint with
 fixed request headers and a timeout. For ``https`` URLs it records the SHA-256
 fingerprint of the server's leaf certificate on a probe connection that sends
-nothing, then checks every TLS connection the HTTP client opens against that
-fingerprint before any request byte is written, so the certificate a pin
-approved is the one every request talks to (threat T11, ADR 0053). Plain
-``http`` URLs are refused unless the host is a loopback address. Header values
-are credentials: they are never logged and never appear in ``identity()``. It
-must not follow redirects off the endpoint's origin (the SDK enforces this).
+nothing, for ``identity()``. Every TLS connection the HTTP client opens,
+including the opening one, is then checked after its handshake and before any
+request byte is written: against the approved fingerprint when the caller
+supplies one (the pinned certificate), otherwise against the probed one. A
+connection that presents another certificate is closed, so credentials in the
+headers only ever reach the approved certificate (threat T11, ADR 0061). When
+the probe already sees another certificate than the approved one, the client
+is not built at all. Plain ``http`` URLs are refused unless the host is a
+loopback address. Header values are credentials: they are never logged and
+never appear in ``identity()``. It must not follow redirects off the
+endpoint's origin (the SDK enforces this).
 """
 
 from __future__ import annotations
@@ -17,7 +22,7 @@ import hashlib
 import ipaddress
 import socket
 import ssl
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from contextlib import AsyncExitStack
 from urllib.parse import urlsplit
 
@@ -163,8 +168,20 @@ def pinned_transport(context: ssl.SSLContext, fingerprint: str) -> httpx2.AsyncH
     return transport
 
 
+type ApprovedFingerprint = Callable[[], str | None]
+"""The SHA-256 (hex) of the approved leaf certificate, or None when none is approved."""
+
+
+def _none() -> str | None:
+    return None
+
+
 class HttpUpstream(ClientUpstream):
-    """A Streamable HTTP server at ``url``."""
+    """A Streamable HTTP server at ``url``.
+
+    ``approved_fingerprint`` is read on each connect; when it names a
+    certificate, every TLS connection must present exactly that one.
+    """
 
     def __init__(
         self,
@@ -173,12 +190,15 @@ class HttpUpstream(ClientUpstream):
         headers: Mapping[str, str] | None = None,
         timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS,
         ssl_context: ssl.SSLContext | None = None,
+        *,
+        approved_fingerprint: ApprovedFingerprint = _none,
     ) -> None:
         check_url(url)
         super().__init__(server_id, timeout_seconds)
         self._url = url
         self._headers = dict(headers or {})
         self._ssl_context = ssl_context
+        self._approved = approved_fingerprint
         self._fingerprint: str | None = None
 
     def identity(self) -> UpstreamIdentity:
@@ -193,7 +213,10 @@ class HttpUpstream(ClientUpstream):
             self._fingerprint = await anyio.to_thread.run_sync(
                 leaf_certificate_sha256, self._url, context, self._timeout
             )
-            pinned = pinned_transport(context, self._fingerprint)
+            expected = self._approved() or self._fingerprint
+            if expected != self._fingerprint:
+                raise CertificateMismatchError("upstream certificate is not the approved one")
+            pinned = pinned_transport(context, expected)
         http = await stack.enter_async_context(
             httpx2.AsyncClient(
                 headers=self._headers,

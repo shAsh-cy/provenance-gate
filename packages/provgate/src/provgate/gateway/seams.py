@@ -1,8 +1,8 @@
 """Small seams the gateway needs from its wiring.
 
 Responsibility: Protocols for collaborators that are not in ``provgate.ports``
-(decision ids, call hashing, upstream identity lookup) and the default id
-source. It must not contain gateway behaviour.
+(decision ids, call hashing, upstream identity and tool list lookup) and the
+default id source. It must not contain gateway behaviour.
 """
 
 from __future__ import annotations
@@ -10,7 +10,7 @@ from __future__ import annotations
 import secrets
 from typing import Protocol
 
-from mcp_relay.types import ToolCall
+from mcp_relay.types import ToolCall, ToolDef
 from mcp_relay.upstream import UpstreamIdentity
 
 from provgate.labels import Label
@@ -42,4 +42,9 @@ class CallHasher(Protocol):
 class IdentitySource(Protocol):
     def identity(self, server_id: str) -> UpstreamIdentity:
         """How ``server_id`` is reached, as recorded in its pin."""
+        ...
+
+    async def list_tools(self, server_id: str) -> list[ToolDef]:
+        """The tools ``server_id`` lists now, as the relay's listing would pass them
+        to the interceptors. Raises the relay's ``UpstreamError`` on failure."""
         ...

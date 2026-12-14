@@ -174,21 +174,27 @@ class UpstreamRegistry:
         # damaged, so the next connect in the same task is cancelled.
         await self.aclose()
 
+    async def fetch(self, server_id: str) -> list[ToolDef]:
+        """One upstream's list, bounded and without repeated names, as ``refresh`` sees
+        it. Does not change the routes. Raises ``UpstreamError`` when listing fails."""
+        tools = await self.get(server_id).list_tools()
+        return _unique_per_server(server_id, tools)
+
     async def refresh(self, transform: ListTransform) -> list[ExposedTool]:
         """Fetch every list concurrently, transform each, and rebuild the routes."""
         lists: dict[str, list[ToolDef]] = {}
 
-        async def fetch(server_id: str, upstream: Upstream) -> None:
+        async def fetch(server_id: str) -> None:
             try:
-                tools = await upstream.list_tools()
+                tools = await self.fetch(server_id)
             except UpstreamError as exc:
                 logger.warning("listing %s failed: %s", server_id, exc.code)
                 return
-            lists[server_id] = transform(server_id, _unique_per_server(server_id, tools))
+            lists[server_id] = transform(server_id, tools)
 
         async with anyio.create_task_group() as tg:
-            for server_id, upstream in self._upstreams.items():
-                tg.start_soon(fetch, server_id, upstream)
+            for server_id in self._upstreams:
+                tg.start_soon(fetch, server_id)
         exposed = expose(lists)
         self._by_name = {entry.name: entry for entry in exposed}
         self._listed = True

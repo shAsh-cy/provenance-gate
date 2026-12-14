@@ -205,9 +205,9 @@ class _TimedAudit:
     def __init__(self, inner: AuditSink) -> None:
         self._inner = inner
 
-    def append(self, kind: str, body: JsonObject) -> str:
+    def append(self, kind: str, body: JsonObject) -> None:
         with leaf_timer("audit"):
-            return self._inner.append(kind, body)
+            self._inner.append(kind, body)
 
 
 class _TimedCodec:

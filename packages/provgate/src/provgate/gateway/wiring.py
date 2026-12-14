@@ -25,6 +25,7 @@ import urllib.request
 from collections.abc import Mapping
 from contextlib import suppress
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 
 import uvicorn
@@ -32,7 +33,7 @@ from mcp_relay.registry import UpstreamRegistry
 from mcp_relay.sandbox.spec import RLimitSpec, SandboxSpec
 from mcp_relay.server import RelayServer
 from mcp_relay.transports import HttpUpstream, StdioUpstream
-from mcp_relay.types import JsonObject, JsonValue, ToolCall
+from mcp_relay.types import JsonObject, JsonValue, ToolCall, ToolDef
 from mcp_relay.upstream import Upstream, UpstreamIdentity
 from starlette.applications import Starlette
 from starlette.requests import Request
@@ -136,8 +137,17 @@ def _stdio(loaded: Loaded, server: ServerConfig, transport: StdioTransport) -> U
 
 
 def _http(loaded: Loaded, server: ServerConfig, transport: HttpTransport) -> Upstream:
+    """Every TLS connection must present the certificate in the approved pin, when
+    there is one, before the headers are sent (ADR 0061)."""
     headers = _resolve(transport.headers, loaded.secrets())
-    return HttpUpstream(server.id, transport.url, headers, transport.timeout_seconds)
+    pins = PinStoreImpl(FileStore(loaded.state_dir / "pins"))
+    return HttpUpstream(
+        server.id,
+        transport.url,
+        headers,
+        transport.timeout_seconds,
+        approved_fingerprint=partial(pins.approved_tls_fingerprint, server.id),
+    )
 
 
 def build_upstream(loaded: Loaded, server: ServerConfig) -> Upstream:
@@ -157,6 +167,9 @@ class RegistryIdentities:
 
     def identity(self, server_id: str) -> UpstreamIdentity:
         return self._registry.get(server_id).identity()
+
+    async def list_tools(self, server_id: str) -> list[ToolDef]:
+        return await self._registry.fetch(server_id)
 
 
 def call_hasher(call: ToolCall, arg_labels: tuple[ArgLabel, ...], control: Label, /) -> str:

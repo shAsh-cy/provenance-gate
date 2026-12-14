@@ -115,12 +115,16 @@ def test_random_interleavings_with_crashes_verify(
 
 def test_rotation_prunes_with_checkpoint(tmp_path: Path) -> None:
     log = AuditLog(tmp_path, config(segment_bytes=300, keep=2), ManualClock())
-    hashes = [log.append("decision", {"i": i, "pad": "x" * 80}) for i in range(30)]
+    for i in range(30):
+        log.append("decision", {"i": i, "pad": "x" * 80})
+    head = log.head
     log.close()
     segments = list_segments(tmp_path)
     assert len(segments) <= 3
     records = read_records(tmp_path)
-    assert records[-1].hash == hashes[-1] or records[-1].kind == AuditKind.CHECKPOINT
+    assert records[-1].hash == head
+    decisions = [r.body["i"] for r in records if r.kind == AuditKind.DECISION]
+    assert decisions == list(range(30 - len(decisions), 30))
     checkpoints = [r for r in records if r.kind == AuditKind.CHECKPOINT]
     assert checkpoints
     assert records[0].prev_hash != GENESIS
@@ -311,6 +315,76 @@ def test_sigkill_crash_mid_batch_leaves_a_valid_prefix(tmp_path: Path) -> None:
     log.append("context_reset", {"context": "c1"})
     log.close()
     assert_verifies(tmp_path)
+
+
+_BLOCKED_SEAL = """
+import sys, time
+from pathlib import Path
+import provgate.audit.writer as writer
+from provgate.audit.anchor import anchor_key
+from provgate.clock import SystemClock
+from provgate.config import AuditConfig
+directory, stop_at = Path(sys.argv[1]), int(sys.argv[2])
+def mark(name, text):
+    (directory / (name + ".tmp")).write_text(text)
+    (directory / (name + ".tmp")).rename(directory / name)
+real_seal = writer.seal
+def seal(seq, *rest):
+    if seq == stop_at:
+        mark("sealing", str(seq))
+        time.sleep(3600)
+    return real_seal(seq, *rest)
+writer.seal = seal
+log = writer.AuditLog(directory, AuditConfig(segment_bytes=4096, keep_segments=3,
+                      fsync_interval_ms=5), SystemClock(), anchor_key=anchor_key(b"s" * 32))
+for i in range(stop_at + 200):
+    log.append("decision", {"i": i, "pad": "p" * (i % 97)})
+    if i % 16 == 0:
+        time.sleep(0.001)
+mark("queued", "done")
+time.sleep(3600)
+"""
+
+
+def contiguous(values: list[int]) -> bool:
+    return values == list(range(values[0], values[0] + len(values))) if values else True
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("stop_at", [0, 1, 37, 300])
+def test_crash_between_enqueue_and_hash_leaves_whole_records(tmp_path: Path, stop_at: int) -> None:
+    """ADR 0062: the writer thread is stopped while it hashes record ``stop_at``,
+    with more records queued behind it, and the process is killed. Every record
+    is either absent or present and valid, and the chain and anchor verify."""
+    proc = subprocess.Popen(
+        [sys.executable, "-c", _BLOCKED_SEAL, str(tmp_path), str(stop_at)], env=dict(os.environ)
+    )
+    try:
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline and not (
+            (tmp_path / "sealing").exists() and (tmp_path / "queued").exists()
+        ):
+            time.sleep(0.01)
+    finally:
+        proc.send_signal(signal.SIGKILL)
+        proc.wait()
+    assert (tmp_path / "sealing").read_text() == str(stop_at)
+    assert (tmp_path / "queued").exists(), "the hot path blocked behind the writer"
+    result = verify_dir(tmp_path, KEY)
+    assert result.ok, result
+    records = read_records(tmp_path)
+    seqs = [r.seq for r in records]
+    assert contiguous(seqs)
+    assert all(seq < stop_at for seq in seqs)
+    decisions = [r.body["i"] for r in records if r.kind == AuditKind.DECISION]
+    assert contiguous(decisions)
+    assert i8_audit_chain_verifies(raw_records(tmp_path))
+    log = AuditLog(tmp_path, config(segment_bytes=4096, keep=3), ManualClock(), anchor_key=KEY)
+    log.append("context_reset", {"context": "c1"})
+    log.close()
+    assert verify_dir(tmp_path, KEY).ok
+    reset = [r for r in read_records(tmp_path) if r.kind == AuditKind.CONTEXT_RESET]
+    assert [r.seq for r in reset] == [seqs[-1] + 1 if seqs else 0]
 
 
 # ---- keyed head anchor (ADR 0051) ---------------------------------------------------

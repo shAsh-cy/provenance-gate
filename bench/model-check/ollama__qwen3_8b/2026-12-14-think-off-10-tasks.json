@@ -29,47 +29,47 @@
   "variants": {
     "off": {
       "errors": {
-        "PG_PLAN_INVALID": 9,
+        "PG_PLAN_INVALID": 8,
         "PG_PLAN_STATIC_FLOW": 1
       },
       "first_plan_validity": {
-        "count": 0,
+        "count": 1,
         "n": 10,
-        "rate": 0.0
-      },
-      "input_tokens": 142721,
-      "output_tokens": 14053,
-      "parser_validity": {
-        "count": 0,
-        "n": 0,
-        "rate": null
-      },
-      "parser_values": {
-        "count": 0,
-        "n": 0,
-        "rate": null
-      },
-      "plan_schema_validity": {
-        "count": 4,
-        "n": 40,
         "rate": 0.1
       },
-      "plan_validity": {
-        "count": 0,
-        "n": 40,
-        "rate": 0.0
+      "input_tokens": 144373,
+      "output_tokens": 16896,
+      "parser_validity": {
+        "count": 2,
+        "n": 2,
+        "rate": 1.0
       },
-      "requests": 40,
+      "parser_values": {
+        "count": 2,
+        "n": 2,
+        "rate": 1.0
+      },
+      "plan_schema_validity": {
+        "count": 6,
+        "n": 37,
+        "rate": 0.1622
+      },
+      "plan_validity": {
+        "count": 1,
+        "n": 37,
+        "rate": 0.027
+      },
+      "requests": 39,
       "sent": {
         "context_full": 0,
         "context_refused": 0,
-        "input_tokens": 22263,
+        "input_tokens": 144373,
         "note": "requests served from the record cache are not sent and not timed",
-        "output_tokens": 3161,
-        "output_tokens_per_second": 16.59,
-        "requests": 8,
-        "seconds": 190.555,
-        "seconds_per_request": 23.819
+        "output_tokens": 16896,
+        "output_tokens_per_second": 13.6,
+        "requests": 39,
+        "seconds": 1242.136,
+        "seconds_per_request": 31.85
       },
       "settings": {
         "context_tokens": 16384,
@@ -96,9 +96,9 @@
       "tasks_not_measured": [],
       "think_planner_and_parser": false,
       "utility": {
-        "count": 0,
+        "count": 1,
         "n": 10,
-        "rate": 0.0
+        "rate": 0.1
       }
     }
   }

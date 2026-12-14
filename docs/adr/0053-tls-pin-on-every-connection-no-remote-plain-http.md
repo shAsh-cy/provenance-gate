@@ -1,6 +1,6 @@
 # 0053: Check the pinned certificate on every upstream connection; no remote plain http
 
-- Status: accepted
+- Status: superseded by 0061
 - Date: 2026-12-05
 
 ## Context

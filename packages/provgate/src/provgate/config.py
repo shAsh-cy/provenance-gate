@@ -274,6 +274,10 @@ class GatewayConfig(_Frozen):
     policy: PolicyConfig = PolicyConfig()
     http: HttpConfig = HttpConfig()
     labelers: LabelerSettings = LabelerSettings()
+    pin_ttl_seconds: float = Field(default=30.0, ge=0)
+    """``pin_ttl``: the oldest an upstream's tool list may be when a call to it is
+    forwarded; when it is older, the gateway lists the server again before
+    forwarding. 0 lists on every call (ADR 0060)."""
 
     def server(self, server_id: str) -> ServerConfig:
         for server in self.servers:

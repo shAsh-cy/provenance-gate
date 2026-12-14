@@ -1,9 +1,12 @@
 """The audit log writer: JSON Lines segments, rotation, pruning and verification.
 
-Responsibility: implement :class:`provgate.ports.AuditSink`. ``append`` extends
-the hash chain in memory under a lock (microseconds) and queues the line; a
-background thread writes queued lines in batches and fsyncs at most once per
-``fsync_interval_ms``, so a crash loses at most that window. Writes only ever
+Responsibility: implement :class:`provgate.ports.AuditSink`. ``append``
+checks the body, gives the record its sequence number and timestamp under a
+lock and queues it; it does no serialisation or hashing (ADR 0062). A
+background thread takes queued records in order, serialises them, extends the
+hash chain, writes them in batches and fsyncs at most once per
+``fsync_interval_ms``, so a crash loses at most that window: a record queued but
+not yet hashed is lost whole, never written in part. Writes only ever
 append whole lines, and recovery drops a torn final line, so a crash never
 leaves an invalid chain prefix. Segments rotate at ``segment_bytes`` (checked
 after each batch). When rotation leaves more than ``keep_segments`` segments,
@@ -43,7 +46,7 @@ SEGMENT_RE = re.compile(r"^audit-(\d{8})\.jsonl$")
 FILE_MODE = 0o600
 DIR_MODE = 0o700
 MAX_QUEUE = 65536
-"""Queued lines above which ``append`` flushes synchronously (back-pressure)."""
+"""Queued records above which ``append`` flushes synchronously (back-pressure)."""
 _CHUNK = 65536
 _MS_PER_DAY = 86_400_000
 
@@ -60,21 +63,29 @@ class AuditCorruptError(RuntimeError):
     """Recovery found a complete line that is not a valid record."""
 
 
+_SCALARS: frozenset[type] = frozenset({str, int, bool, type(None)})
+
+
 def check_body(value: JsonValue) -> None:
-    """Raise AuditBodyError unless ``value`` holds only str, int, bool, None, list, dict."""
-    if value is None or isinstance(value, str | bool | int):
-        return
-    if isinstance(value, list):
-        for item in value:
-            check_body(item)
-        return
-    if isinstance(value, dict):
-        for key, item in value.items():
-            if not isinstance(key, str):
+    """Raise AuditBodyError unless ``value`` holds only str, int, bool, None, list, dict.
+
+    Runs on the request path, so it walks with a stack and tests exact types;
+    only subclasses (string enums) take the slower ``isinstance`` test.
+    """
+    stack: list[JsonValue] = [value]
+    while stack:
+        item = stack.pop()
+        kind = type(item)
+        if kind in _SCALARS:
+            continue
+        if isinstance(item, dict):
+            if not all(type(key) is str or isinstance(key, str) for key in item):
                 raise AuditBodyError("non-string key")
-            check_body(item)
-        return
-    raise AuditBodyError(f"audit bodies may not hold {type(value).__name__}")
+            stack.extend(item.values())
+        elif isinstance(item, list):
+            stack.extend(item)
+        elif not isinstance(item, str | int):
+            raise AuditBodyError(f"audit bodies may not hold {kind.__name__}")
 
 
 def segment_name(index: int) -> str:
@@ -171,6 +182,19 @@ class _Segment:
 
 
 @dataclass(frozen=True, slots=True)
+class _Pending:
+    """A record as ``append`` queues it: numbered and timed, not yet serialised or hashed.
+
+    The body belongs to the log from ``append`` on; callers must not change it.
+    """
+
+    seq: int
+    ts_ms: int
+    kind: AuditKind
+    body: JsonObject
+
+
+@dataclass(frozen=True, slots=True)
 class _Queued:
     line: bytes
     hash: str
@@ -181,7 +205,7 @@ class _Queued:
 class AuditLog:
     """Append-only, hash-chained audit log in ``directory``.
 
-    Bounds: at most ``MAX_QUEUE`` queued lines in memory (``append`` then flushes
+    Bounds: at most ``MAX_QUEUE`` queued records in memory (``append`` then flushes
     synchronously); one open segment file; segment metadata for at most
     ``keep_segments`` plus one segments on disk.
     """
@@ -204,7 +228,7 @@ class AuditLog:
         self._chain_lock = threading.Lock()
         self._io_lock = threading.Lock()
         self._wake = threading.Condition(self._chain_lock)
-        self._queue: list[_Queued] = []
+        self._queue: list[_Pending] = []
         self._segments = self._recover()
         tail = next((s for s in reversed(self._segments) if s.last_hash is not None), None)
         self._head = GENESIS if tail is None else str(tail.last_hash)
@@ -236,10 +260,13 @@ class AuditLog:
 
     @property
     def head(self) -> str:
-        return self._head
+        """Hash of the newest record, after writing everything queued."""
+        with self._io_lock:
+            self._flush_locked()
+            return self._head
 
-    def append(self, kind: str, body: JsonObject) -> str:
-        """Extend the chain and queue the record. Returns its hash."""
+    def append(self, kind: str, body: JsonObject) -> None:
+        """Number, time and queue the record; the writer thread hashes it in order."""
         try:
             record_kind = AuditKind(kind)
         except ValueError as exc:
@@ -248,22 +275,27 @@ class AuditLog:
         with self._chain_lock:
             if self._closed:
                 raise AuditClosedError("audit log is closed")
-            queued = self._seal_locked(record_kind, body)
-            self._queue.append(queued)
+            self._queue.append(self._pending_locked(record_kind, body))
             backlog = len(self._queue)
             self._wake.notify()
         self._ensure_thread()
         if backlog >= MAX_QUEUE:
             self.flush()
-        return queued.hash
 
-    def _seal_locked(self, kind: AuditKind, body: JsonObject) -> _Queued:
-        ts_ms = int(self._clock.now() * 1000)
-        record = seal(self._seq, ts_ms, kind, body, self._head)
-        queued = _Queued(record.to_line().encode("utf-8") + b"\n", record.hash, record.seq, ts_ms)
-        self._head = record.hash
+    def _pending_locked(self, kind: AuditKind, body: JsonObject) -> _Pending:
+        pending = _Pending(self._seq, int(self._clock.now() * 1000), kind, body)
         self._seq += 1
-        return queued
+        return pending
+
+    def _seal(self, pending: _Pending) -> _Queued:
+        """Serialise ``pending`` and chain it to the head. Only under the io lock, in order."""
+        record = seal(pending.seq, pending.ts_ms, pending.kind, pending.body, self._head)
+        self._head = record.hash
+        line = record.to_line().encode("utf-8") + b"\n"
+        return _Queued(line, record.hash, record.seq, record.ts_ms)
+
+    def _seal_all(self, batch: list[_Pending]) -> list[_Queued]:
+        return [self._seal(pending) for pending in batch]
 
     # ---- writing -----------------------------------------------------------------
 
@@ -332,7 +364,7 @@ class AuditLog:
             self.flush()
             self._stop.wait(interval)
 
-    def _drain(self) -> list[_Queued]:
+    def _drain(self) -> list[_Pending]:
         with self._chain_lock:
             batch, self._queue = self._queue, []
         return batch
@@ -342,7 +374,7 @@ class AuditLog:
         batch = self._drain()
         if not batch:
             return
-        self._write(batch)
+        self._write(self._seal_all(batch))
         self._anchor()
         self._prune()
 
@@ -457,8 +489,8 @@ class AuditLog:
         }
         with self._chain_lock:
             batch, self._queue = self._queue, []
-            batch.append(self._seal_locked(AuditKind.CHECKPOINT, body))
-        self._write(batch)
+            batch.append(self._pending_locked(AuditKind.CHECKPOINT, body))
+        self._write(self._seal_all(batch))
 
 
 # ---- reading and verification ----------------------------------------------------------

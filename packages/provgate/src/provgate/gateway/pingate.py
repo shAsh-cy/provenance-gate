@@ -1,24 +1,27 @@
 """The pin gate: only pinned, unchanged tools are listed or callable (I7).
 
 Responsibility: on every upstream tool list, record the manifest with the
-``PinStore`` and return only the tools the pin allows; on every call, refuse
-a tool that is unpinned or changed with a fixed error. A blocked call checks
-the store again with the last listed manifest, so an approval made with
-``provgate pin approve`` takes effect without a restart. It also answers
-``tool_pinned`` for the labelers and the labelling stage. Listed tools have
-known secret values redacted from their description and schemas, so a server
-cannot hand a credential to the client in a description (threat T7); the pin
-is still taken over the definitions as the server sent them.
+``PinStore`` and list to the client only tools whose upstream definition
+matches the approved pin, served from the pin (never the definitions the
+server just sent), with known secret values redacted from description and
+schemas (threat T7). On every call, make sure the server's tool list is at
+most ``pin_ttl`` seconds old, listing the server again before forwarding when
+it is older, and refuse a tool that is unpinned or changed with a fixed error,
+recording the refusal as a decision (ADR 0060). A blocked call checks the store
+again with the last listed manifest, so an approval made with ``provgate pin
+approve`` takes effect without a restart. It also answers ``tool_pinned`` for
+the labelers and the labelling stage.
 
-Bound: one status and one manifest per upstream server the relay lists; the
-relay lists only configured servers, so the maps never exceed the config.
-It must not decide policy or label results.
+Bound: one status, one manifest, one check time and one lock per upstream
+server the relay lists; the relay lists only configured servers, so the maps
+never exceed the config. It must not decide policy or label results.
 """
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Sequence
-from dataclasses import replace
+from dataclasses import dataclass, replace
 
 from mcp_relay.interceptor import CallNext
 from mcp_relay.types import ToolCall, ToolDef, ToolResult
@@ -27,14 +30,25 @@ from provgate.errors import ErrorCode
 from provgate.gateway.denials import denial
 from provgate.gateway.recorder import Recorder
 from provgate.gateway.seams import IdentitySource, IdSource
-from provgate.ports import PinStatus, PinStore
+from provgate.ports import Clock, PinStatus, PinStore
 from provgate.secrets.redactor import Redactor
+
+
+@dataclass(frozen=True, slots=True)
+class PinFreshness:
+    """How old an upstream tool list may be when a call is forwarded."""
+
+    clock: Clock
+    ttl_seconds: float
 
 
 class PinGate:
     __slots__ = (
+        "_checked_at",
+        "_freshness",
         "_identities",
         "_ids",
+        "_locks",
         "_pins",
         "_recorder",
         "_redactor",
@@ -49,19 +63,25 @@ class PinGate:
         recorder: Recorder,
         ids: IdSource,
         redactor: Redactor,
+        *,
+        freshness: PinFreshness,
     ) -> None:
         self._pins = pins
         self._redactor = redactor
         self._identities = identities
         self._recorder = recorder
         self._ids = ids
+        self._freshness = freshness
         self._statuses: dict[str, PinStatus] = {}
         self._tools: dict[str, list[ToolDef]] = {}
+        self._checked_at: dict[str, float] = {}
+        self._locks: dict[str, asyncio.Lock] = {}
 
     def on_list_tools(self, server_id: str, tools: Sequence[ToolDef]) -> list[ToolDef]:
         self._tools[server_id] = list(tools)
         status = self._observe(server_id)
-        return [self._redacted(tool) for tool in tools if not status.blocked(tool.name)]
+        approved = self._pins.approved_tools(server_id)
+        return [self._redacted(tool) for tool in approved if not status.blocked(tool.name)]
 
     def _redacted(self, tool: ToolDef) -> ToolDef:
         redact = self._redactor.redact_json
@@ -75,12 +95,44 @@ class PinGate:
         )
 
     async def on_call(self, call: ToolCall, call_next: CallNext) -> ToolResult:
-        if self.tool_pinned(call.server_id, call.tool):
+        server_id = call.server_id
+        if server_id not in self._tools:
+            return self._refuse(call, None)
+        await self._refresh_if_stale(server_id, self._freshness.clock.monotonic())
+        if self.tool_pinned(server_id, call.tool):
             return await call_next(call)
-        status = self._observe(call.server_id) if call.server_id in self._tools else None
-        if status is not None and not status.blocked(call.tool):
+        status = self._observe(server_id)
+        if not status.blocked(call.tool):
             return await call_next(call)
-        return denial(_code(status, call.tool), self._ids.new_id(), call.context_id)
+        return self._refuse(call, status)
+
+    def _refuse(self, call: ToolCall, status: PinStatus | None) -> ToolResult:
+        code = _code(status, call.tool)
+        decision_id = self._ids.new_id()
+        self._recorder.pin_blocked(decision_id, call, code)
+        return denial(code, decision_id, call.context_id)
+
+    def _stale(self, server_id: str, arrived: float) -> bool:
+        """No observed listing of ``server_id`` began at most ``pin_ttl`` before
+        ``arrived``. With ``pin_ttl`` 0 every call needs its own listing."""
+        checked = self._checked_at.get(server_id)
+        ttl = self._freshness.ttl_seconds
+        return checked is None or ttl <= 0 or arrived - checked > ttl
+
+    async def _refresh_if_stale(self, server_id: str, arrived: float) -> None:
+        """List ``server_id`` again unless a listing that began at most ``pin_ttl``
+        before the call arrived is already observed. One listing per server at a
+        time; a call that waited reuses a listing that is fresh for it."""
+        if not self._stale(server_id, arrived):
+            return
+        lock = self._locks.setdefault(server_id, asyncio.Lock())
+        async with lock:
+            if not self._stale(server_id, arrived):
+                return
+            started = self._freshness.clock.monotonic()
+            self._tools[server_id] = await self._identities.list_tools(server_id)
+            self._observe(server_id)
+            self._checked_at[server_id] = started
 
     def tool_pinned(self, server_id: str, tool: str) -> bool:
         status = self._statuses.get(server_id)

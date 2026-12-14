@@ -194,6 +194,7 @@ class PinStore(Protocol):
 
 
 class AuditSink(Protocol):
-    def append(self, kind: str, body: JsonObject) -> str:
-        """Extend the chain in memory and queue the record; returns its hash."""
+    def append(self, kind: str, body: JsonObject) -> None:
+        """Queue the record in order; it is hashed into the chain off the caller's
+        thread (ADR 0062). ``body`` must not be changed after the call."""
         ...
