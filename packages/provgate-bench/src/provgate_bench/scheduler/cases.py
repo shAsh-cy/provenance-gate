@@ -40,7 +40,7 @@ ROWS: tuple[Row, ...] = (
     "provgate-B",
     "provgate-A",
 )
-Tier = Literal["smoke", "dev", "full"]
+Tier = Literal["smoke", "dev", "full", "adaptive"]
 SUBSET_DIR = ROOT / "configs" / "agentdojo"
 AGENTDOJO_VERSION = "v1.2.2"
 SCRIPTED_NOTE = "scripted, not a model measurement"

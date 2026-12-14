@@ -1,6 +1,7 @@
 """Generated web data conforms to the schemas, is deterministic and labels scripted rows."""
 
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -182,6 +183,21 @@ def test_on_one_day_the_configuration_with_more_cases_wins(tmp_path: Path) -> No
     rows = [r for r in doc["rows"] if r["provider"] == "ollama" and r["measured"]]
     assert [(r["row"], r["measured"]) for r in rows] == [("native-mcp", 9), ("provgate-A", 9)]
     assert {r["configuration"] for r in rows} == {full.configuration}
+
+
+def test_on_one_day_the_complete_configuration_written_last_wins(tmp_path: Path) -> None:
+    store = ResultStore(tmp_path / "runs")
+    lanes = {}
+    for when, name in ((2_000_000_000, "000-later"), (1_000_000_000, "zzz-earlier")):
+        lane = make_lane("smoke", "native", LOCAL, SUBSET, {"sources": name})
+        for case in CASES:
+            store.put(lane, case, outcome("native", case, LOCAL), "2026-12-14")
+        for path in store.files(lane):
+            os.utime(path, (when, when))
+        lanes[name] = lane
+    doc = bench_document(store, SUBSET, load_catalog(), "2026-12-14")
+    rows = [r for r in doc["rows"] if r["provider"] == "ollama" and r["measured"]]
+    assert {r["configuration"] for r in rows} == {lanes["000-later"].configuration}
 
 
 def test_pending_rows_are_keyed_by_model_and_use_the_dev_plan(tmp_path: Path) -> None:

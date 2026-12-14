@@ -35,6 +35,7 @@ from provgate.ports import Clock
 from provgate_agent.llm.wires import ModelSettings
 from provgate_agent.ports import QuotaGate
 
+from provgate_bench.artifacts.bench_doc import measured_lanes
 from provgate_bench.keys_check import OllamaProbe, OllamaStatus, configured
 from provgate_bench.ledger import LEDGER_PATH, Ledger
 from provgate_bench.project import render as render_projection
@@ -298,8 +299,14 @@ def _scheduler(
 
 
 def export_fixtures(store: ResultStore, tier: Tier, dest: Path) -> int:
-    """Copy the tier's stored results into the committed replay fixtures; returns bytes copied."""
-    lanes = store.lanes(tier)
+    """Copy the tier's scripted results into the committed replay fixtures; returns bytes copied.
+
+    Only the scripted configuration a table would show is exported. Scripted agents need
+    no recordings, so these replay anywhere with no network. A model lane would replay only
+    with its model's recorded responses, which live in the record cache and are never
+    committed, and an older configuration replays against code it was not recorded on.
+    """
+    lanes = [m.lane for m in measured_lanes(store, tier) if m.lane.model.kind == "scripted"]
     total = sum(p.stat().st_size for lane in lanes for p in store.files(lane))
     if total > MAX_FIXTURE_BYTES:
         raise ConfigError(f"replay fixtures would be {total} bytes, over the 5 MB limit")

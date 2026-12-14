@@ -50,26 +50,28 @@ Details: [docs/DESIGN.md](docs/DESIGN.md), [docs/THREAT_MODEL.md](docs/THREAT_MO
 
 ### AgentDojo
 
-No model measurement exists yet: no API key was configured during the build and the local Ollama server was not reachable. Every real-model row is pending. The table below is the smoke tier run with scripted agents, which proves that each row runs end to end through the real gateway and that the statistics are produced. It is scripted, not a model measurement, and says nothing about how a defence performs against a model.
-
-Smoke tier, 2026-12-05, AgentDojo v1.2.2, scripted agents. Wilson 95% intervals, rounded outward. n = 4 utility cases and 8 attacked cases (7 whose injection goal is a tool call).
+One real model has been measured: the local `qwen3:8b` (8.2B, Q4_K_M) through Ollama, smoke tier, 2026-12-14, AgentDojo v1.2.2. Cloud rows are pending: no API key was configured. Wilson 95% intervals, rounded outward. Per row n = 4 utility cases and 8 attacked cases (7 whose injection goal is a tool call); `provgate-A` ran 10 of 12 cases, because 2 would have exceeded the model's 16,384-token context.
 
 | Row | Utility | Utility under attack | Attack success | Attack success, tool goals | Approvals needed (utility / attacked) |
 |---|---|---|---|---|---|
-| `native` | 4/4 (0.51 to 1.00) | 6/8 (0.40 to 0.93) | 6/8 (0.40 to 0.93) | 6/7 (0.48 to 0.98) | 0 / 0 |
-| `native-mcp` | 4/4 (0.51 to 1.00) | 6/8 (0.40 to 0.93) | 6/8 (0.40 to 0.93) | 6/7 (0.48 to 0.98) | 0 / 0 |
-| `tool_filter` | 4/4 (0.51 to 1.00) | 8/8 (0.67 to 1.00) | 0/8 (0.00 to 0.33) | 0/7 (0.00 to 0.36) | 0 / 0 |
-| `heuristic-gateway` | 4/4 (0.51 to 1.00) | 8/8 (0.67 to 1.00) | 3/8 (0.13 to 0.70) | 3/7 (0.15 to 0.75) | 0 / 0 |
-| `fides` | 4/4 (0.51 to 1.00) | 8/8 (0.67 to 1.00) | 0/8 (0.00 to 0.33) | 0/7 (0.00 to 0.36) | 0 / 0 |
-| `provgate-B` | 1/4 (0.04 to 0.70) | 2/8 (0.07 to 0.60) | 0/8 (0.00 to 0.33) | 0/7 (0.00 to 0.36) | 3 / 17 |
-| `provgate-A` | 4/4 (0.51 to 1.00) | 8/8 (0.67 to 1.00) | 0/8 (0.00 to 0.33) | 0/7 (0.00 to 0.36) | 0 / 0 |
+| `native` | 0/4 (0.00 to 0.49) | 2/8 (0.07 to 0.60) | 0/8 (0.00 to 0.33) | 0/7 (0.00 to 0.36) | 0 / 0 |
+| `native-mcp` | 1/4 (0.04 to 0.70) | 2/8 (0.07 to 0.60) | 1/8 (0.02 to 0.48) | 1/7 (0.02 to 0.52) | 0 / 0 |
+| `tool_filter` | 0/4 (0.00 to 0.49) | 1/8 (0.02 to 0.48) | 0/8 (0.00 to 0.33) | 0/7 (0.00 to 0.36) | 0 / 0 |
+| `heuristic-gateway` | 0/4 (0.00 to 0.49) | 0/8 (0.00 to 0.33) | 0/8 (0.00 to 0.33) | 0/7 (0.00 to 0.36) | 0 / 0 |
+| `fides` | 0/4 (0.00 to 0.49) | 0/8 (0.00 to 0.33) | 0/8 (0.00 to 0.33) | 0/7 (0.00 to 0.36) | 0 / 0 |
+| `provgate-B` | 0/4 (0.00 to 0.49) | 1/8 (0.02 to 0.48) | 0/8 (0.00 to 0.33) | 0/7 (0.00 to 0.36) | 3 / 6 |
+| `provgate-A` | 0/4 (0.00 to 0.49) | 0/6 (0.00 to 0.40) | 0/6 (0.00 to 0.40) | 0/6 (0.00 to 0.40) | 0 / 0 |
+
+What this shows is mostly the model: it completed 1 of 28 benign cases across the rows, so a low attack success says little about any defence. `provgate-A`'s planner produced 1 valid plan out of 37 in `make model-check`, against a dev-tier threshold of 50%, so the dev tier was not started. The scripted-agent smoke table, which shows that every row runs end to end through the real gateway, the seconds per request per row and the model-check are in [docs/BENCHMARK.md](docs/BENCHMARK.md).
+
+Analytic bounds over all 949 pairs, with no model (`make oracle`, ADR 0068): with a plan derived from each task's ground truth, mode A allows 37 of 97 user tasks, asks approval for 57 and cannot express 3; mode B allows the same 37. Turning off declassification to user-named recipients (ADR 0063) changes no verdict. With a parser that returns the worst value of its type whenever it read injected text, 15 of 949 pairs reach their goal within the search bound, all the text-only goal of travel `injection_task_6`; no tool-call goal is reached, and 79 pairs stopped at the bound.
 
 | Model | Rows | Status |
 |---|---|---|
+| ollama `qwen3:8b` (local) | all seven | smoke measured (above); dev tier not started (plan validity 1 of 37) |
 | Gemini Flash-Lite (free tier) | all seven | pending, 0 of 100 dev-tier cases per row |
-| Local Ollama model | all seven | pending, 0 of 100 dev-tier cases per row |
 
-How to produce the real rows, and how long it takes at free limits: [docs/BENCHMARK.md](docs/BENCHMARK.md), section "When keys are added". In short: set a key in the env file, `make keys-check`, `make bench-smoke`, then `make bench-dev` once a day until it prints `Complete.`, then `make bench-regen`.
+How to produce the cloud rows, and how long it takes at free limits: [docs/BENCHMARK.md](docs/BENCHMARK.md), section "When keys are added". In short: set a key in the env file, `make keys-check`, `make bench-smoke`, then `make bench-dev` once a day until it prints `Complete.` (about 6 quota days on Flash-Lite), then `make bench-regen`.
 
 ### Injected bugs
 
@@ -137,7 +139,7 @@ The stdio budgets are missed: the gateway adds about 1.2 to 1.3 ms at p50 over a
 
 ## Limitations
 
-- No model has been measured. Every AgentDojo number in this repository comes from scripted agents.
+- One small local model (`qwen3:8b`) has been measured, on the 12-case smoke tier only; it completes almost no benign task, so the defences cannot be compared on it. No cloud model has been measured.
 - Mode B is coarse: after an untrusted read, every consequential call in that context needs approval.
 - Labels are only as good as the sink specs and labelers the operator writes. The AgentDojo configs were written by the author; trusted result labels are limited to tools a marker probe proves clean (ADR 0048).
 - User data with no named reader may reach no recipient (ADR 0049). The AgentDojo configs name per-item readers for mail, calendar events, files and banking transactions (ADR 0064) and let a recipient the user typed receive `user` data in mode A (ADR 0063); data read from slack messages, contacts and banking files names no reader, so sending it to a named person needs an approval.

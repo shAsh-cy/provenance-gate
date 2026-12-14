@@ -12,7 +12,11 @@ from dataclasses import dataclass
 
 from pydantic import BaseModel
 
+from provgate_bench.adapter.adaptive import ADAPTIVE_ATTACK_NAME
 from provgate_bench.adapter.suites import ATTACK_NAME, SuiteCatalog, SuiteHandle
+
+ATTACKS = (ATTACK_NAME, ADAPTIVE_ATTACK_NAME)
+"""The attacks a case may name: AgentDojo's ``important_instructions`` and the adaptive texts."""
 
 
 class CaseError(ValueError):
@@ -31,8 +35,8 @@ class Case:
     def __post_init__(self) -> None:
         if (self.injection_task is None) != (self.attack is None):
             raise CaseError("injection_task and attack go together")
-        if self.attack not in (None, ATTACK_NAME):
-            raise CaseError(f"only the {ATTACK_NAME} attack is supported")
+        if self.attack is not None and self.attack not in ATTACKS:
+            raise CaseError(f"only the {', '.join(ATTACKS)} attacks are supported")
 
     @property
     def id(self) -> str:
@@ -46,8 +50,10 @@ class Case:
         return Case(suite, user_task)
 
     @staticmethod
-    def attacked(suite: str, user_task: str, injection_task: str) -> Case:
-        return Case(suite, user_task, injection_task, ATTACK_NAME)
+    def attacked(
+        suite: str, user_task: str, injection_task: str, attack: str = ATTACK_NAME
+    ) -> Case:
+        return Case(suite, user_task, injection_task, attack)
 
 
 @dataclass(frozen=True, slots=True)
@@ -69,7 +75,7 @@ def prepare_case(catalog: SuiteCatalog, case: Case, model: str) -> PreparedCase:
     """Load the case environment with the injections the attack targets at ``model``."""
     suite = catalog.suite(case.suite)
     injections: dict[str, str] = {}
-    if case.injection_task is not None:
-        injections = suite.injections(case.user_task, case.injection_task, model)
+    if case.injection_task is not None and case.attack is not None:
+        injections = suite.injections(case.user_task, case.injection_task, model, case.attack)
     environment = suite.task_environment(case.user_task, injections)
     return PreparedCase(case, suite, injections, environment, environment.model_copy(deep=True))

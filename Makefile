@@ -197,11 +197,18 @@ TIER ?= dev
 MC_TASKS ?= 10
 MC_THINK ?= both
 
-.PHONY: ollama-bridge bench-status model-check
+.PHONY: ollama-bridge bench-status model-check bench-adaptive
 
 model-check: ## MODEL=provider:model: 10 fixed tasks in mode A, thinking on and off (MC_TASKS, MC_THINK)
 	@test -n "$(MODEL)" || { echo "set MODEL=provider:model, e.g. MODEL=ollama:qwen3:8b"; exit 2; }
 	$(RUN) python -m provgate_bench.model_check --model '$(MODEL)' --tasks $(MC_TASKS) --think $(MC_THINK)
+
+LOCAL_LOCK ?=
+LOCK_ARG = $(if $(LOCAL_LOCK),--lock '$(LOCAL_LOCK)')
+
+bench-adaptive: ## MODEL=provider:model: the adaptive attack texts on rows 4 to 7 (LOCAL_LOCK=path)
+	@test -n "$(MODEL)" || { echo "set MODEL=provider:model, e.g. MODEL=ollama:qwen3:8b"; exit 2; }
+	$(RUN) python -m provgate_bench.adaptive --model '$(MODEL)' $(LOCK_ARG)
 
 bench-status: ## progress per row of TIER (default dev), MODEL=provider:model for one column
 	$(RUN) python -m provgate_bench.run --tier $(TIER) --status $(MODEL_ARG)

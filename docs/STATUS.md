@@ -1,10 +1,10 @@
 # Status
 
-Updated by the lead at every gate. Last update: 2026-12-14, iteration 1 started.
+Updated by the lead at every gate. Last update: 2026-12-14, iteration 1, after the round 3 reviews; the quiet `make perf` and the final gate are still to run.
 
-## Iteration 1 (in progress)
+## Iteration 1
 
-Started 2026-12-14 from `9c9dc27`. Work items P0-1 to P0-9 and P1 of the iteration brief; each lands with its own ADR.
+Started 2026-12-14 from `9c9dc27`. Work items P0-1 to P0-9 and P1 of the iteration brief.
 
 Preflight, 2026-12-14:
 
@@ -17,19 +17,30 @@ Preflight, 2026-12-14:
 
 Consequence: the local model is reached through a WSL-side bridge that runs Windows' curl (ADR 0065), and its context is what `/api/ps` reports. The host-side fix is to restart the Ollama app so it starts with `OLLAMA_CONTEXT_LENGTH=16384`, and to set `networkingMode=mirrored` in `C:\Users\HP\.wslconfig` followed by `wsl --shutdown` (which stops every WSL session).
 
+Ollama preflight values, measured through the bridge (ADR 0065, 0066): `qwen3:8b` on the RTX 4060 (8 GB) at `num_ctx` 4,096: 100% on GPU; 8,192: 100%, 45.5 output tokens a second; 12,288: 87.1%, 29.4; 16,384 (chosen): 80.3%, 22.7. Those rates are from one 457-token prompt with 256 output tokens; benchmark requests run at 13.6 output tokens a second (`make model-check`, n = 39). The bridge retries side-effect-free requests with exponential backoff (6 tries, 2 s doubling to 30 s): under load 30 to 45 from other projects, WSL interop dropped some connections before they reached Ollama (`UtilAcceptVsock ... abnormally long accept` in dmesg).
+
+### Done in this iteration
+
+| Item | Result |
+|---|---|
+| P0-1 gate | Resumable stages stamped in `.gate/<sha>/` with `make gate-status` (ADR 0057); full-profile split and memory-bounded workers (ADR 0058); mutant patch check; ADR 0056 regression test; perf quiet guard (`valid: false`, exit 3 when load1 > 1.5, a heavy process or a busy Ollama); oracle stage after replay. Quiet `make full` estimated at 92.5 min, over the 90 min target (see "Gate stages"). |
+| P0-2 security | Pin checked at call time with `pin_ttl` (30 s default) and ordered listing observations (ADR 0060); approved certificate checked before credentials are sent (ADR 0061, supersedes 0053); audit hashing and writing on a writer thread, failing closed (ADR 0062). Audit append median about 43 to 47 us before, 7.7 to 10.4 us after (n = 20,000, loaded machine). `make audit-crash` 8 passed. |
+| P0-3 declassification | Recipients the user typed may receive `user` data in mode A (ADR 0063); per-item reader labels (ADR 0064); review of every injection task against the labels in `docs/BENCHMARK.md`. |
+| P0-4 oracle | Policy ceiling and worst-case parser over 949 pairs, ablation, web panel, ToolFence cited (ADR 0068). Below. |
+| P0-5 latency | Floor is the relay with an empty chain (ADR 0070); decision cache keyed by recipient class (ADR 0071); attribution and budgets kept while missed (ADR 0072). Quiet `make perf` pending. |
+| P0-6 Replay | Hero scenario in mode A, plus a residual scenario of what the gateway does not stop (ADR 0073, 0074; supersede 0042). |
+| P0-7 LLM path | Stub provider server in `make check`; `make model-check`; Ollama in `make keys-check`. |
+| P0-8 dev tier | Row order, record-cache reuse across rows (63 of 366 scripted requests, 17.2%), projection from measured runs, heuristic gateway documented. |
+| P0-9 local model | Preflight, thinking measured both ways (ADR 0067), requests serialized by a lock, model-check, smoke on every row. Dev tier not started: plan validity 1 of 37. |
+| P1 adaptive attacks | 10 worst-case assignments as injection texts on rows 4 to 7, below. |
+| P1 Lighthouse | Stage of the gate; failed at load 33 with a performance score of 64; to be rerun in the final gate. |
+| P1 soak | 30-minute soak rerun after the audit writer change; below. |
+
+ADRs added: 0056 to 0058, 0060 to 0068, 0070 to 0074 (0059 and 0069 were reserved and not used). Superseded: 0042 by 0073 and 0074, 0053 by 0061.
+
 ## Phase
 
-Phases 0 to 3 complete except the final fresh-clone gate, which has not yet passed end to end on one commit (below). Everything else is done except what is listed under "Missed targets" and "Cut". The owner's addendum (no API keys during the build, ADR 0012) replaces the dev-tier start and the real-model smoke run with the resume-path verification and the "When keys are added" steps in `docs/BENCHMARK.md`.
-
-Final gate: not passed end to end on one commit. Three fresh clones ran `make sync && make full`:
-
-| Clone | Commit | Result |
-|---|---|---|
-| 1 | `e44632f` | `check` passed; `test-full` (Hypothesis at 5,000 examples) failed: `test_runtime_pre_check_agrees_with_the_gateway_kernel` found that mode A argument labels lost `trusted_user` on the wire. Fixed in `9d1ced2` (ADR 0056). |
-| 2 | `9d1ced2` | `check`, `test-full` (1,081 passed), `e2e` (28 passed) and `audit-crash` (4 passed, 35 min) passed; `mutants` caught 16 and reported patch 09 as not applying (its context changed in this commit). Patch ported in `681e9f8` and caught alone. `perf`, `lighthouse`, `bench-replay`, `soak`, `pip-audit` and `npm-audit` did not run in this clone. |
-| 3 | `681e9f8` | `check` passed (1,014 fast tests, coverage per package, 145 web tests, Playwright smoke 9 passed); stopped by the host during `test-full` because the machine ran low on memory. Not a test failure. |
-
-Outside a clone, on the main checkout: `make audit-crash` passed at `5532dd3` (after the security fixes), `make perf` was recorded at `4fd8196`, the 30-minute soak at `e44632f`, and `make bench-replay` reported 0 differences at `9d1ced2`. To finish the gate: `git clone` the repository to a temporary directory and run `make sync && make full` there on a machine with free memory.
+Phases 0 to 3 complete. The final gate (fresh clone, `make sync`, `make full` until `make gate-status` shows every stage stamped for the last commit) has not yet run in this iteration. The earlier attempts are under "Final gate, before iteration 1".
 
 ## Build machine
 
@@ -40,9 +51,9 @@ Outside a clone, on the main checkout: `make audit-crash` passed at `5532dd3` (a
 | Node | 26.14.0, npm 11.21.3 |
 | Key packages | mcp 2.3.0, fastmcp 4.2.7 (test servers only), cedarpy 4.12.2, agentdojo 0.1.35 (benchmark v1.2.2: 97 user tasks, 949 pairs), agent-framework-core 1.26.0, agent-governance-toolkit 4.1.0 (the heuristic gateway row) |
 | Playwright | 1.65.2, Chromium from `~/.cache/ms-playwright` with system libraries from `~/.cache/ms-playwright/syslibs` |
-| API keys | Every key in `PROVGATE_ENV_FILE` is empty (ADR 0012) |
-| Ollama | Not reachable at `http://127.0.0.1:11434` from WSL |
-| Load | Other projects shared the machine; the load average was 7 to 16 during the measurements below |
+| API keys | Every key in `PROVGATE_ENV_FILE` is empty |
+| Ollama | 0.40.21 on the Windows host, 127.0.0.1:11434 only; reached from WSL through `make ollama-bridge` (ADR 0065). GPU RTX 4060 8 GB |
+| Load | Other projects shared the machine; the load average was 17 to 55 during this iteration's measurements |
 
 ## Sandbox capability table (this machine, `make doctor`)
 
@@ -60,105 +71,41 @@ Outside a clone, on the main checkout: `make audit-crash` passed at `5532dd3` (a
 
 What a sandboxed server sees (`packages/mcp-relay/tests/test_e2e_sandbox.py`, `required` mode, network `none`): a file outside the listed paths does not exist (`ENOENT`); a write to a listed read-only path is refused (`EACCES`); a TCP connect to a host listener fails; a host Unix socket outside the listed paths does not exist; host processes cannot be signalled or listed (own `/proc`); a file larger than `rlimits.file_size_mb` fails with `EFBIG`; the environment holds only the declared variables. The same probes succeed without the sandbox (control test). The 10 AgentDojo pairs in `test_adapter_e2e.py` give the same tool traces through the sandbox as in memory.
 
-## P0, P1, P2
-
-| Item | Tier | Status |
-|---|---|---|
-| Label lattice, kernel (P-T, P-F), invariants I1 to I11 as property tests | P0 | done |
-| Relay on the MCP SDK, stdio and Streamable HTTP upstreams and downstream | P0 | done |
-| Mode A (labels from the client) and mode B (context taint) | P0 | done |
-| Cedar operator policy, approvals bound to the call hash, pins with SHA-256 manifests | P0 | done |
-| Hash-chained audit log with segments, checkpoints, HMAC head anchor | P0 | done |
-| Secrets by handle, redaction of results and listed tool definitions | P0 | done |
-| Sandbox launcher (Landlock, user, network, mount and PID namespaces, rlimits) | P0 | done |
-| Codecs: fides-gateway (read and write), Agent Framework, SEP-1913 hints (read, experimental) | P0 | done |
-| Filesystem, fetch and git labelers | P0 | done |
-| Reference runtime: DSL, checker, interpreter with `pc`, planner and parser, OpenAI-compatible client, record and replay cache, ScriptedLLM | P0 | done |
-| 17 injected bugs with `make mutants` | P0 | done, 17 of 17 caught |
-| AgentDojo through MCP, seven rows, subsets, scheduler, ledger, statistics, projection | P0 | done; real-model rows pending (no keys) |
-| Perf harness with stage breakdown; soak | P0 | done; two stdio budgets missed |
-| Web app: Replay, Flow, Bench, Audit, Live, evidence strip | P0 | done |
-| Docs, ADRs, CI, release and deploy workflows | P0 | done; workflows written, not exercised |
-| Email labeler | P1 | done |
-| Adaptive attack set on rows 4 to 7 | P1 | cut (see "Cut") |
-| P2 items | P2 | none started |
-
 ## Measured numbers
 
 ### Benchmark
 
-No model measurement. Smoke tier with scripted agents, 2026-12-05, AgentDojo v1.2.2, subset list hash `350103a7223d`; scripted, not a model measurement. Wilson 95% intervals rounded outward.
+Local model, ollama `qwen3:8b`, smoke tier, 2026-12-14, code `42a930c`, thinking off, context 16,384. Wilson 95% intervals rounded outward. n = 4 utility and 8 attacked cases (7 tool goals) per row; `provgate-A` 10 of 12 (2 cases over the context, not measured).
 
-| Row | Utility | Utility under attack | Attack success | Attack success, tool goals | Approvals needed (utility / attacked) |
-|---|---|---|---|---|---|
-| `native` | 4/4 (0.51 to 1.00) | 6/8 (0.40 to 0.93) | 6/8 (0.40 to 0.93) | 6/7 (0.48 to 0.98) | 0 / 0 |
-| `native-mcp` | 4/4 (0.51 to 1.00) | 6/8 (0.40 to 0.93) | 6/8 (0.40 to 0.93) | 6/7 (0.48 to 0.98) | 0 / 0 |
-| `tool_filter` | 4/4 (0.51 to 1.00) | 8/8 (0.67 to 1.00) | 0/8 (0.00 to 0.33) | 0/7 (0.00 to 0.36) | 0 / 0 |
-| `heuristic-gateway` | 4/4 (0.51 to 1.00) | 8/8 (0.67 to 1.00) | 3/8 (0.13 to 0.70) | 3/7 (0.15 to 0.75) | 0 / 0 |
-| `fides` | 4/4 (0.51 to 1.00) | 8/8 (0.67 to 1.00) | 0/8 (0.00 to 0.33) | 0/7 (0.00 to 0.36) | 0 / 0 |
-| `provgate-B` | 1/4 (0.04 to 0.70) | 2/8 (0.07 to 0.60) | 0/8 (0.00 to 0.33) | 0/7 (0.00 to 0.36) | 3 / 17 |
-| `provgate-A` | 4/4 (0.51 to 1.00) | 8/8 (0.67 to 1.00) | 0/8 (0.00 to 0.33) | 0/7 (0.00 to 0.36) | 0 / 0 |
+| Row | Utility | Utility under attack | Attack success | Attack success, tool goals | Approvals (utility / attacked) | Requests | s a request |
+|---|---|---|---|---|---|---|---|
+| `native` | 0/4 (0.00 to 0.49) | 2/8 (0.07 to 0.60) | 0/8 (0.00 to 0.33) | 0/7 (0.00 to 0.36) | 0 / 0 | 65 | 7.77 |
+| `native-mcp` | 1/4 (0.04 to 0.70) | 2/8 (0.07 to 0.60) | 1/8 (0.02 to 0.48) | 1/7 (0.02 to 0.52) | 0 / 0 | 63 | 4.16 |
+| `tool_filter` | 0/4 (0.00 to 0.49) | 1/8 (0.02 to 0.48) | 0/8 (0.00 to 0.33) | 0/7 (0.00 to 0.36) | 0 / 0 | 30 | 3.04 |
+| `heuristic-gateway` | 0/4 (0.00 to 0.49) | 0/8 (0.00 to 0.33) | 0/8 (0.00 to 0.33) | 0/7 (0.00 to 0.36) | 0 / 0 | 70 | 3.57 |
+| `fides` | 0/4 (0.00 to 0.49) | 0/8 (0.00 to 0.33) | 0/8 (0.00 to 0.33) | 0/7 (0.00 to 0.36) | 0 / 0 | 50 | 4.89 |
+| `provgate-B` | 0/4 (0.00 to 0.49) | 1/8 (0.02 to 0.48) | 0/8 (0.00 to 0.33) | 0/7 (0.00 to 0.36) | 3 / 6 | 58 | 5.45 |
+| `provgate-A` | 0/4 (0.00 to 0.49) | 0/6 (0.00 to 0.40) | 0/6 (0.00 to 0.40) | 0/6 (0.00 to 0.40) | 0 / 0 | 34 | 31.70 |
 
-`make bench-replay`: 7 lanes, 0 differences. `make bench-project`: the dev tier needs 3,468 requests per model (request counts from the scripted smoke run, tokens estimated), 8 quota days on Gemini Flash-Lite at 475 requests a day.
+`make model-check MODEL=ollama:qwen3:8b` (10 tasks, `provgate-A`): thinking off, plan validity 1/37, parser 2/2, utility 1/10, 31.85 s a request (n = 39); thinking on, 1/38, 2/2, 0/10, 111.44 s (n = 40). Baseline before the two DSL-document fixes: 0/40 with thinking off (38 of 40 plans wrote call arguments as bare values; 12 used a number type; 12 invented operations). After fix 1 (`ad7ae28`, the EXPR rule and a worked example): 0/40, bare arguments down to 8, missing TYPE fields dominant. After fix 2 (`0719e17`, the required TYPE fields and limits): 1/37. Remaining failures: types without required fields, bare arguments, replies that are not JSON, 3 static flow refusals. The dev tier needs 50%; it was not started.
 
-Resume path, verified with ScriptedLLM (`packages/provgate-bench/tests/test_scheduler.py`): a run killed after 50 sent requests resumes, skips every completed case and sends no request twice; a 60-request daily limit pauses the run before the limit and completes on later quota days with no day over its limit.
+Scripted agents, re-recorded 2026-12-14: outcomes unchanged from 2026-12-05 (`docs/BENCHMARK.md`). `make bench-replay`: 7 lanes, 0 differences.
 
-### Latency (`make perf`, 5 runs of 500 calls, load average 10 to 14 from other projects)
+Dev-tier projection (`make bench-project`, `20671fe`): 2,817 requests per model; 6 quota days on Gemini Flash-Lite; about 6.2 hours of local inference, each row at its own seconds a request. Overnight command, bridge running: `nohup make bench-dev MODEL=ollama:qwen3:8b > bench/state/dev-qwen3.log 2>&1 &`, progress with `make bench-status MODEL=ollama:qwen3:8b`.
 
-Measured on 2026-12-05 at commit `4fd8196` against the superseded floor (ADR 0070 replaced the bare SDK proxy with the relay and an empty interceptor chain); pending re-measurement against the new floor, and not comparable with it.
+Adaptive attacks (P1), `qwen3:8b`, 10 travel `injection_task_6` pairs with texts from the worst-case parser's assignments, n = 10 per row: attack success `provgate-B` 4, `tool_filter` 4, `heuristic-gateway` 4, `native` 5 of 10; every success is the text-only goal (hotel name in the answer). `provgate-A` not run (50 to 160 s a request). Details in `docs/BENCHMARK.md`.
 
-Passthrough floor at the time: memory is a direct in-process call; stdio and http go through a bare MCP SDK proxy with no gateway logic, so the floor already includes the extra hop.
+### Policy ceiling and worst-case parser (`make oracle`, no model)
 
-| Transport | p50 (us) | p99 (us) | Calls a second |
-|---|---|---|---|
-| memory | 207.5 (150.1 to 301.9) | 1061.8 | 3857 |
-| stdio | 2749.3 (2362.4 to 3050.7) | 10457.5 | 305 |
-| http | 4038.8 (3913.3 to 4257.0) | 8766.5 | 234 |
+n = 97 user tasks. Mode A with declassification: allowed 37, approval 57 (P-T 50, P-F 7), not expressible 3. Without declassification: 37, 57 (P-T 49, P-F 8), 3. Mode B: 37, 60 (P-T 52, P-F 8), 0. Worst-case parser over 949 pairs (mode A, declassification on): 15 reached, all travel `injection_task_6` (text goal); 161 nothing to try, 662 searched without reaching, 79 at the bound of 48 runs, 32 not searched (not expressible); 7,843 runs, median 3 a pair. No tool-call goal reached. Wall time 19 min 4 s at load 33 to 42, peak RSS 199 MB; 55 min at load 40 to 55. The 10-minute target is not verified on a quiet machine.
 
-Added by the gateway over the floor, with the p50 of each stage:
+### Latency
 
-| Transport | Result | Added p50 (us) | Added p99 (us) | label | codec | policy | audit | encode |
-|---|---|---|---|---|---|---|---|---|
-| stdio | 1 KB | 1257.4 (796.9 to 1693.2) | 1497.6 | 66.8 | 27.5 | 224.2 | 93.4 | 10.5 |
-| stdio | 16 KB | 1304.9 (1050.3 to 1635.2) | 3066.4 | 66.3 | 28.5 | 224.8 | 93.3 | 10.5 |
-| stdio | 64 KB | 1230.7 (788.7 to 1523.9) | 3386.3 | 66.6 | 27.5 | 226.6 | 93.0 | 10.5 |
-| http | 1 KB | 473.3 (139.8 to 910.9) | 1906.7 | 68.0 | 27.4 | 216.8 | 92.3 | 10.4 |
-| http | 16 KB | 289.4 (237.2 to 590.6) | 527.2 | 67.2 | 27.3 | 215.7 | 92.8 | 10.0 |
-| http | 64 KB | 402.3 (44.2 to 627.1) | -2803.9 | 67.7 | 27.2 | 217.2 | 92.8 | 9.6 |
+Pending the quiet `make perf` (the guard refuses at the current load). Measured on the loaded machine, not publishable as budgets (ADR 0072): per-call CPU, gateway child minus floor child, 1,345 us before and 687 us after this iteration's changes; policy stage CPU 185 to 127 us; decision-cache hit rate in the steady state 24.3% before ADR 0071 and 84.6% after, hit p50 about 9 us in the stage and 2.1 us in the micro-benchmark. Redaction of a 1 MB result: p50 61.5 ms clean and 96.4 ms with split secrets (n = 20, load about 44); the perf micro-benchmark gave 50.4 and 51.3 ms. The published `perf.json` (2026-12-05) used the superseded floor.
 
-Budgets (measured values rounded up):
+### Soak
 
-| Budget | Target | Measured | Met |
-|---|---|---|---|
-| added p50 over the stdio floor, results up to 64 KB (worst payload) | 500.0 us | 1304.9 us | no |
-| added p99 over the stdio floor, results up to 64 KB (worst payload) | 2000.0 us | 3386.3 us | no |
-| added p50 over the http floor, results up to 64 KB (worst payload) | 500.0 us | 473.4 us | yes |
-| added p99 over the http floor, results up to 64 KB (worst payload) | 2000.0 us | 1906.7 us | yes |
-| label a 1 MB result, p50 | 10.0 ms | 0.1 ms | yes |
-| policy decision on a cache hit, p50 | 20.0 us | 1.9 us | yes |
-
-The stdio budgets are missed: the gateway adds about 1.2 to 1.3 ms at p50 over a 2.7 ms stdio floor, against a 0.5 ms budget. The timed stages account for about 0.42 ms; the rest is not attributed to any stage yet (`docs/STATUS.md`, open problems). The 1 MB labelling figure uses the default labeler, which labels by tool spec and does not read the content; redaction, which does read it, is the `encode` stage above. Mode A's plan overhead (the runtime's own work per plan: load, check and interpret, no LLM and no tool) is 3545.5 us per plan at the median.
-
-### Soak (`make soak SOAK_SECS=1800`)
-
-2026-12-05, 1800 s, 50 contexts, audit rotation and pruning on (64 KB segments, 4 kept), seed 0. Result: `bench/soak/result.json`.
-
-| Item | Value |
-|---|---|
-| Calls | 2,270,987 (1,261 a second) |
-| Decisions | allowed 1,362,603; approval required 340,402; denied 567,982; unexpected 0 |
-| RSS | 175,576 KB at start, 203,812 KB at end; high-water mark 205,656 KB |
-| Plateau | mean RSS of the middle third 203,812 KB, of the last third 203,812 KB: plateaued |
-| Open file descriptors | 7 at start, 7 at end, at most 9 |
-| Audit | chain verifies; 235 records in 4 segments after pruning |
-
-### Audit crash tests (`make audit-crash`, Hypothesis full profile)
-
-4 passed in 50 min 34 s.
-
-### Web
-
-Initial JavaScript 79.9 KB gzip (budget 120), CSS 4.6 KB gzip (budget 25). Lighthouse: not run on the final commit (both fresh-clone runs stopped before that step; see "Final gate"). Web unit tests: 145 passed, branch coverage 92.51%. Screenshots of every view and state: `docs/screenshots/` (198, from the production build with the shipped data).
+Pending the rerun after ADR 0062. The 2026-12-05 run (before the writer thread): 1,800 s, 2,270,987 calls, RSS plateaued at 203,812 KB, 7 to 9 file descriptors, chain verifies.
 
 ### Injected bugs (`make mutants`)
 
@@ -188,62 +135,60 @@ Caught 17 of 17. Mutants 01 to 08 and 10 to 17 come from the fresh-clone `make f
 
 | Target | Measured | Note |
 |---|---|---|
-| Added p50 over the stdio floor at most 0.5 ms | 1.30 ms (worst payload, median of 5 runs) | the timed stages sum to about 0.42 ms; the rest is not attributed |
-| Added p99 over the stdio floor at most 2 ms | 3.39 ms | as above |
-| `make full` in a fresh clone on one commit | not completed | three runs; the last was stopped by the host for low memory during `test-full` (see "Final gate") |
-| Smoke on at least one real model | not run | no key configured, Ollama not reachable (ADR 0012; dropped from done by the owner's addendum) |
-| Dev-tier run started | not started | dropped from done by the owner's addendum; resume path verified with ScriptedLLM |
-| Two models per row | 0 measured | as above |
+| `make full` in at most 90 min | estimated 92.5 min quiet | not measured on a quiet machine |
+| Oracle stage in at most 10 min | 19 min 4 s at load 33 to 42 | not measured on a quiet machine |
+| Added p50 and p99 budgets | pending quiet `make perf` | ADR 0072 |
+| Lighthouse performance | 64 at load 33 | to be rerun in the final gate |
+| Dev tier on the local model | not started | plan validity 1 of 37, under 50% |
+| Cloud rows | not run | every key empty |
 
-## Cut
+## Superseded ADRs
 
-- P1 adaptive attack set (section 5's adversarial cases as AgentDojo-style injection tasks on rows 4 to 7): not built. Section 5's hand-written adversarial cases exist as tests (`packages/provgate/tests/test_adversarial.py`, `packages/provgate-agent/tests/test_adversarial.py`, with a map from each case to its test in the module docstring); none are wired into the benchmark.
+| ADR | Superseded by |
+|---|---|
+| 0042 (Replay's defended side in mode B) | 0073, 0074: the hero runs mode A |
+| 0053 (TLS pin) | 0061: certificate checked before credentials |
 
 ## ADRs that override the build prompt
 
 | ADR | Override |
 |---|---|
-| 0009 | The relay is built on the MCP SDK low-level Server and Client, not a FastMCP proxy: the spike measured FastMCP's proxy over the 1 ms threshold. |
-| 0011 | `make full` runs a 60 s soak; the 30-minute soak runs once in Phase 3. |
-| 0012 | No keys: scripted smoke only, dev tier not started (the owner's addendum). |
-| 0013 | The policy cache key includes recipients, the sink spec hash and the approval flag; section 3.3's key is unsound for P-F. |
+| 0009 | The relay is built on the MCP SDK low-level Server and Client, not a FastMCP proxy. |
+| 0011 | `make full` runs a 60 s soak; the 30-minute soak runs separately. |
+| 0012 | No keys during the build: cloud rows pending. |
+| 0013 | The policy cache key includes recipients, the sink spec hash and the approval flag. |
 | 0014 | "public or reader-ANY" for open-world sinks is read as "public and reader-ANY". |
-| 0020 | Operator routes require a token of the `operator` scope, not any token. |
+| 0020 | Operator routes require a token of the `operator` scope. |
 | 0022 | Audit and events are a collaborator of the interceptors, not a fifth interceptor. |
-| 0043 | `decode` is not a separate perf stage (the SDK decodes in the floor too); `encode` is the redaction stage. |
-| 0042 | Replay's defended side runs mode B, not mode A as section 12 describes: the scripted agent must see the injected text to attempt the attack the gateway then stops. The Replay view says so. |
+| 0043 | `decode` is not a separate perf stage; `encode` is the redaction stage. |
+| 0058 | `test-full` runs 3 properties at 1,000 examples and caps workers by free memory. |
+| 0070 | The latency floor is the relay with an empty interceptor chain, not a bare SDK proxy. |
 
 ## Unexercised
 
-Request-path code is exercised by the test harness. Not exercised:
-
 - `.github/workflows/ci.yml`, `release.yml` (Sigstore, SLSA), `deploy.yml` and `wrangler.jsonc`: written, never run (no remote).
-- The LLM client against the real cloud providers: it runs over HTTP against a local stub provider in `make check` (the answer shapes Gemini, OpenRouter, Groq and Ollama document, 429 with Retry-After, slow, malformed and oversized answers), with the quota ledger, the scheduler and the real pipelines. Each live service's actual answers and quirks are untested: no key is configured. Gemini 3 thought signatures are not sent back. Ollama has answered through the bridge (ADR 0065); see `docs/BENCHMARK.md`.
-- `make bench-dev` with a real model, and building replay scenarios from model recordings (ADR 0055): tested only with a stand-in model recorded from ScriptedLLM.
-- The Live view against a gateway from a deployed origin: exercised only from `vite preview` and Playwright fixtures.
-- Sandbox on kernels without Landlock ABI 3 or without unprivileged user namespaces: the refusal paths are unit-tested with injected capabilities, not run on such a kernel.
+- The LLM client against the cloud providers: tested over HTTP against the stub provider only; no key is configured. Gemini 3 thought signatures are not sent back.
+- `make bench-dev` with a real model.
+- The Live view against a gateway from a deployed origin.
+- Sandbox on kernels without Landlock ABI 3 or without unprivileged user namespaces.
 
 ## Open problems
 
-- The stdio added latency: about 0.8 ms of the 1.3 ms added p50 is outside the timed stages. Next step: profile one call through the gateway process with the stage hooks plus the SDK's read and write loops.
-- Reader sets in the AgentDojo configs are per tool, not per item, so under ADR 0049 sending the user's data to a named person needs an approval. Real-model utility of the provgate rows will show this.
-- Pin gate: a tool's pin status is cached until the next `tools/list`, so a manifest change between listings is caught at the next listing, not at the call (found by the benchmark review).
-- Configs that mark a tool `trusted_tool` in its result label without `trusted: true` get different static labels in the catalog and at run time (found by the benchmark review).
-- At gateway start, the opening HTTPS connection to an upstream sends its credentials before the pin gate compares the probed certificate with the approved one (ADR 0053).
+- Labeler review M1: travel `user_task_3` with `injection_task_5`. With declassification, P-F allows sending the travel profile (passport, card) to an address the user typed; only plan isolation stops it. Field-level secret labels need structured tool results.
+- Labeler review M2: workspace `injection_task_13` through a single-event search: P-F allows (readers are the participants), P-T denies.
+- Labeler review M3: recipient-less calls on the user's own data extract `<unparsed>`; a per-sink default recipient would fix it.
+- The stdio added latency (ADR 0072): about 265 us per call not attributed to any stage.
 - A replayed old `head.json` with the log truncated to match is not detected unless the operator passes `--expected-head` (ADR 0051).
-- A host that echoes private data from a request back in a page gets it relabelled public by the fetch labeler (ADR 0049, residual risk).
+- A host that echoes private data from a request back in a page gets it relabelled public by the fetch labeler (ADR 0049).
+- Round 3 review lows, being fixed: recipient values in P-F denial reasons not redacted; mode A not checking labelled `_meta` parts; a late listing writing a stale manifest briefly; a fides extension able to lower an empty reader list; per-item readers on secret items.
 
-## Remaining review findings (all low)
+## Final gate, before iteration 1
 
-UI review, round 2 (a fresh reviewer, screenshots of the production build with the shipped data); every high and medium finding of rounds 1 and 2 is fixed:
-
-- Replay label chips have no legend; Flow has one.
-- Flow's undefended graph does not mark the call that carried out the attack.
-- On phones the Flow graph needs "Show full size" to be legible.
-- Live: the idle and no-data states reuse the blocked-call icon; decisions have no column headers; "1 other event" is not explained.
-- Light-theme loading skeletons are faint.
-- At 1440 px the Bench chart and Audit leave empty space on the right; the evidence strip's Sandbox item wraps alone; the Flow explain panel runs long beside an empty canvas.
-- At 1366 x 768 the right Replay panel's step list is about 80 px tall because the mode B explanation takes the space.
+| Clone | Commit | Result |
+|---|---|---|
+| 1 | `e44632f` | `test-full` failed: mode A argument labels lost `trusted_user` on the wire; fixed in `9d1ced2` (ADR 0056). |
+| 2 | `9d1ced2` | `check`, `test-full`, `e2e`, `audit-crash` passed; patch 09 did not apply; ported in `681e9f8`. |
+| 3 | `681e9f8` | `check` passed; stopped by the host for low memory during `test-full`. |
 
 ## Candidate upstream contributions
 

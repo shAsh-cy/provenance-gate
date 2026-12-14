@@ -1,14 +1,17 @@
 """``make bench-project``: requests, tokens, days and price each tier would need.
 
-Responsibility: from the smoke results in the store (requests per case from
-any smoke run; tokens only from model runs, because scripted runs carry no
-real token counts), or from a clearly labelled estimate when nothing was
-measured, project per row the requests and tokens of the dev and full tiers,
-the days each needs at a model's free daily request limit, the wall time of a
-local model from its measured seconds per request (timed cases in the store,
-else its latest model-check report), and the price on the configured paid
-providers. ``native`` is projected on the utility cases only, as it runs on
-the dev and full tiers. It spends nothing and sends nothing.
+Responsibility: from the smoke results in the store, or from a clearly
+labelled estimate when nothing was measured, project per row the requests and
+tokens of the dev and full tiers, the days each needs at a model's free daily
+request limit, the wall time of a local model, and the price on the
+configured paid providers. Each model counts once, with the configuration a
+results table would show (``measured_lanes``); a row's requests come from its
+model runs when it has any, else from its scripted run, and tokens only from
+model runs, because scripted runs carry no real token counts. A local model's
+wall time sums each row's projected requests at that row's measured seconds a
+request (timed cases in the store), with the model's pooled figure, else its
+latest model-check report, for a row with none. ``native`` is projected on
+the utility cases only, as it runs on the dev and full tiers. It spends nothing and sends nothing.
 """
 
 from __future__ import annotations
@@ -21,6 +24,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+from provgate_bench.artifacts.bench_doc import measured_lanes
 from provgate_bench.providers import ROOT, Catalog, Limits, Price, Provider, load_catalog
 from provgate_bench.scheduler import (
     ROWS,
@@ -89,18 +93,22 @@ def per_case(cases: Sequence[StoredCase], model_measured: Sequence[StoredCase]) 
 
 
 def measured_per_row(store: ResultStore) -> dict[Row, PerCase]:
+    """Per row: requests from the model runs (scripted when none), tokens from model runs.
+
+    Only the configuration a table would show counts for each model, so a model rerun on
+    changed code is counted once, and scripted request counts never mix with a model's.
+    """
+    shown = measured_lanes(store, "smoke") if store.root.exists() else []
     out: dict[Row, PerCase] = {}
     for row in ROWS:
-        cases: list[StoredCase] = []
         model_cases: list[StoredCase] = []
-        for lane in store.lanes("smoke"):
-            if lane.row != row:
+        scripted_cases: list[StoredCase] = []
+        for measured in shown:
+            if measured.lane.row != row:
                 continue
-            stored = list(store.cases(lane).values())
-            cases += stored
-            if lane.model.kind != "scripted":
-                model_cases += stored
-        out[row] = per_case(cases, model_cases)
+            kind = measured.lane.model.kind
+            (scripted_cases if kind == "scripted" else model_cases).extend(measured.cases.values())
+        out[row] = per_case(model_cases or scripted_cases, model_cases)
     return out
 
 
@@ -168,13 +176,15 @@ class Speed:
     source: str
 
 
-def stored_speed(store: ResultStore, model: ModelRef) -> Speed | None:
-    """Seconds per sent request over every timed case of the model, any tier."""
+def stored_speed(store: ResultStore, model: ModelRef, row: Row | None = None) -> Speed | None:
+    """Seconds per sent request over every timed case of the model (of one row), any tier."""
     if not store.root.exists():
         return None
     sent, seconds = 0, 0.0
     for lane in store.lanes():
         if (lane.model.provider, lane.model.model) != (model.provider, model.model):
+            continue
+        if row is not None and lane.row != row:
             continue
         for stored in store.cases(lane).values():
             timing = stored.outcome.timing
@@ -213,6 +223,34 @@ class SpeedSources:
         return stored_speed(self.store, ref) or model_check_speed(
             self.reports, ref, configured_think(provider, model)
         )
+
+    def by_row(self, provider: Provider, model: str) -> dict[Row, Speed]:
+        ref = ModelRef(provider.name, model, provider.kind)
+        found = {row: stored_speed(self.store, ref, row) for row in ROWS}
+        return {row: speed for row, speed in found.items() if speed is not None}
+
+
+def row_wall_time(
+    projections: Sequence[Projection], by_row: Mapping[Row, Speed], fallback: Speed | None
+) -> str:
+    """Hours summed per row, each row at its own measured speed, else at ``fallback``."""
+    if not by_row:
+        return wall_time(sum(p.requests for p in projections), fallback)
+    seconds, own = 0.0, []
+    for p in projections:
+        speed = by_row.get(p.row, fallback)
+        if speed is None:
+            return wall_time(sum(q.requests for q in projections), None)
+        seconds += p.requests * speed.seconds_per_request
+        if p.row in by_row:
+            own.append(f"{p.row} {speed.seconds_per_request:.2f}")
+    hours = math.ceil(seconds / 360) / 10
+    rest = len(projections) - len(own)
+    tail = f"; {rest} rows at {fallback.source}" if rest and fallback else ""
+    return (
+        f"about {hours} hours of inference, each row at its own measured seconds a request "
+        f"({', '.join(own)}{tail}; one request at a time, cached requests counted as sent)"
+    )
 
 
 def wall_time(requests: int, speed: Speed | None) -> str:
@@ -262,7 +300,7 @@ def render_tier(
         )
     tokens = sum(p.input_tokens + p.output_tokens for p in projections)
     lines.append(f"  all rows: {total} requests and {tokens} tokens per model")
-    lines += _days_lines(total, tokens, catalog, speeds)
+    lines += _days_lines(projections, tokens, catalog, speeds)
     lines += [
         f"  price on {e.provider} {e.model}: {price(projections, e):.2f} USD per model "
         f"({e.input_per_mtok} in / {e.output_per_mtok} out per 1M tokens, {e.retrieved})"
@@ -272,8 +310,9 @@ def render_tier(
 
 
 def _days_lines(
-    total: int, tokens: int, catalog: Catalog, speeds: SpeedSources | None
+    projections: Sequence[Projection], tokens: int, catalog: Catalog, speeds: SpeedSources | None
 ) -> list[str]:
+    total = sum(p.requests for p in projections)
     lines = []
     for provider in catalog.providers:
         if provider.use == "none":
@@ -284,7 +323,8 @@ def _days_lines(
             when = "no daily limit" if days is None else f"{days} quota days"
             if provider.kind == "local":
                 speed = speeds.speed(provider, model) if speeds else None
-                when += "; " + wall_time(total, speed)
+                by_row = speeds.by_row(provider, model) if speeds else {}
+                when += "; " + row_wall_time(projections, by_row, speed)
             lines.append(f"  at the free limit of {provider.name}/{model}: {when}")
     return lines
 

@@ -87,7 +87,7 @@ class Lane:
             data["config_hash"],
             data["config"],
         )
-        if tier not in ("smoke", "dev", "full") or row not in ROWS:
+        if tier not in ("smoke", "dev", "full", "adaptive") or row not in ROWS:
             raise StoreError("lane file names an unknown tier or row")
         if kind not in ("scripted", "cloud", "local"):
             raise StoreError("lane file names an unknown model kind")

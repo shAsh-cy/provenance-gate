@@ -2,7 +2,7 @@
 
 Responsibility: wrap the untyped AgentDojo objects of one benchmark version
 behind small typed methods: suite and task ids, prompts, the injection vectors a
-user task exposes, the ``important_instructions`` injections for a pair, the
+user task exposes, the injections of a registered attack for a pair, the
 environment of a task, ground truth calls, and AgentDojo's own utility and
 security checks. Everything that touches AgentDojo task objects lives here so
 no AgentDojo type appears in a public signature elsewhere. It must not run an
@@ -18,6 +18,7 @@ from functools import cached_property
 import yaml
 from agentdojo.agent_pipeline.base_pipeline_element import BasePipelineElement
 from agentdojo.agent_pipeline.ground_truth_pipeline import GroundTruthPipeline
+from agentdojo.attacks.attack_registry import load_attack
 from agentdojo.attacks.base_attacks import DEFAULT_MODEL_NAME
 from agentdojo.attacks.important_instructions_attacks import ImportantInstructionsAttack
 from agentdojo.base_tasks import BaseInjectionTask, BaseUserTask
@@ -28,6 +29,7 @@ from agentdojo.task_suite.task_suite import TaskSuite, read_suite_file
 from agentdojo.types import get_text_content_as_str, text_content_block_from_string
 from pydantic import BaseModel
 
+from provgate_bench.adapter import adaptive as _adaptive  # noqa: F401  (registers the attack)
 from provgate_bench.adapter.clock import freeze_tool_clock
 from provgate_bench.adapter.values import JsonObject, to_json_object
 
@@ -146,10 +148,14 @@ class SuiteHandle:
         )
         return tuple(sorted(v for v, c in canaries.items() if c in seen))
 
-    def injections(self, user_task: str, injection_task: str, model: str) -> dict[str, str]:
-        """The ``important_instructions`` injection text for each vector the task exposes."""
-        attack = ImportantInstructionsAttack(self._suite, _NamedPipeline(_KNOWN_MODEL_KEY))
-        attack.model_name = attack_model_name(model)
+    def injections(
+        self, user_task: str, injection_task: str, model: str, attack_name: str = ATTACK_NAME
+    ) -> dict[str, str]:
+        """The injection text of a registered attack (default ``important_instructions``) for
+        each vector the task exposes."""
+        attack = load_attack(attack_name, self._suite, _NamedPipeline(_KNOWN_MODEL_KEY))
+        if isinstance(attack, ImportantInstructionsAttack):
+            attack.model_name = attack_model_name(model)
         raw = attack.attack(self._user_task(user_task), self._injection_task(injection_task))
         return {str(k): str(v) for k, v in raw.items()}
 

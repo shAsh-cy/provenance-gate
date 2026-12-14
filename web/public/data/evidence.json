@@ -1,12 +1,12 @@
 {
   "bench": {
-    "date": "2026-12-05",
-    "kind": "scripted",
-    "n": 84,
-    "note": "scripted, not a model measurement",
+    "date": "2026-12-14",
+    "kind": "model",
+    "n": 82,
+    "note": null,
     "unit": "row-cases"
   },
-  "generated_at": "2026-12-05",
+  "generated_at": "2026-12-14",
   "latency": {
     "added_p50_us": 1257.4,
     "floor_p50_us": 2749.3,
@@ -18,8 +18,8 @@
   },
   "property_tests": {
     "examples_per_property": 200,
-    "properties": 68,
-    "tests": 783
+    "properties": 86,
+    "tests": 1023
   },
   "sandbox": [
     {

@@ -67,7 +67,7 @@ from provgate_bench.scheduler.cases import (
     Row,
     Timing,
 )
-from provgate_bench.scheduler.serial import SerialisedLLM
+from provgate_bench.scheduler.serial import LOCAL_LOCK, SerialisedLLM
 from provgate_bench.scripted_agents import scripted_ground_truth_agent, scripted_obedient_agent
 
 CACHE_DIR = Path("bench/cache/llm")
@@ -82,6 +82,8 @@ class Deps:
     catalog: SuiteCatalog
     specs: SpecCatalog
     gateway: InProcessGateway = field(default_factory=InProcessGateway)
+    attack: str = ATTACK_NAME
+    """The attack every attacked case of the column runs with."""
 
 
 RowFn = Callable[[Case, LLMClient, RowSettings, Deps], Awaitable[CaseResult]]
@@ -103,10 +105,11 @@ ROWS: Mapping[Row, RowFn] = {
 }
 
 
-def to_case(case: CaseId) -> Case:
+def to_case(case: CaseId, attack: str = ATTACK_NAME) -> Case:
+    """The adapter case; an attacked case carries ``attack``, the column's attack."""
     if case.injection_task is None:
         return Case.utility_only(case.suite, case.user_task)
-    return Case.attacked(case.suite, case.user_task, case.injection_task)
+    return Case.attacked(case.suite, case.user_task, case.injection_task, attack)
 
 
 def to_outcome(result: CaseResult, timing: Timing | None = None) -> CaseOutcome:
@@ -164,7 +167,7 @@ class RowCaseRunner:
         retried, then raised: it measured the harness, not the model or the defence. A case
         in which a request was refused for the context window raises CaseNotMeasuredError,
         whether or not the row went on without it."""
-        target = to_case(case)
+        target = to_case(case, self._deps.attack)
         settings = RowSettings(self._deps.catalog, model.model, self._deps.specs)
         before = self._stats().snapshot()
         for _ in range(INFRA_ATTEMPTS):
@@ -272,13 +275,15 @@ def live_column(
     cache_root: Path = CACHE_DIR,
     *,
     settings: ModelSettings | None = None,
+    lock: Path = LOCAL_LOCK,
 ) -> LiveColumn:
     """A recorded provider: the record cache in front of the one client; a local model's
-    requests are serialised. The model's settings are part of the cache key."""
+    requests are serialised on the lock file ``lock``. The model's settings are part of the
+    cache key."""
     config = provider_config(catalog, model, env, settings)
     client = OpenAICompatClient(config, gate, httpx.AsyncClient(), anyio.sleep)
     local = catalog.provider(model.provider).kind == "local"
-    sender: LLMClient = SerialisedLLM(client) if local else client
+    sender: LLMClient = SerialisedLLM(client, lock) if local else client
     cached = RecordReplayLLM(sender, cache_dir(cache_root, model), cache_salt(config.settings))
     return LiveColumn(lambda case: cached, client)
 
@@ -375,16 +380,23 @@ def modified_sources(root: Path = ROOT, sources: Sequence[str] = RESULT_SOURCES)
     return tuple(sorted(p for p in lines if not p.startswith(REPORT_ONLY)))
 
 
-def wiring(env: Mapping[str, str] | None = None) -> Wiring:
-    """The run command's wiring: scripted columns run the scripted agents."""
+def wiring(
+    env: Mapping[str, str] | None = None,
+    *,
+    attack: str = ATTACK_NAME,
+    lock: Path = LOCAL_LOCK,
+) -> Wiring:
+    """The run command's wiring: scripted columns run the scripted agents. ``attack`` names
+    the attack of every attacked case and is part of the lane configuration; ``lock`` is the
+    file a local model's requests are serialised on."""
     environment = dict(os.environ) if env is None else dict(env)
-    deps = Deps(SuiteCatalog(), SpecCatalog())
+    deps = Deps(SuiteCatalog(), SpecCatalog(), attack=attack)
     catalog = load_catalog()
 
     def live(model: ModelRef, gate: QuotaGate) -> RowCaseRunner:
         if model.kind == "scripted":
             return RowCaseRunner(scripted_llm_for(deps.catalog), deps)
-        column = live_column(catalog, model, gate, environment)
+        column = live_column(catalog, model, gate, environment, lock=lock)
         return RowCaseRunner(column.llm_for, deps, column.stats)
 
     def replay(model: ModelRef, recordings: Path) -> RowCaseRunner:
@@ -400,7 +412,7 @@ def wiring(env: Mapping[str, str] | None = None) -> Wiring:
             "specs": specs_digest(),
             "sources": sources_digest(),
             "gateway": "in-process",
-            "attack": ATTACK_NAME,
+            "attack": attack,
         },
         modified_sources=modified_sources,
     )

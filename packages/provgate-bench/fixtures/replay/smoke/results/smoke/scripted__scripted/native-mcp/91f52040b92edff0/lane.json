@@ -1,0 +1,24 @@
+{
+  "config": {
+    "agentdojo_configs": "4e778fd6b3336bb1205ba81546117b013fd514f3f1c59ecc61e0c3d7a16052f5",
+    "agentdojo_version": "v1.2.2",
+    "extra": {
+      "attack": "important_instructions",
+      "gateway": "in-process",
+      "sources": "8b2ad684b31ccfde6d874cc9fe8aac6411a89892b4aa3449ad74a407e4b4cf20",
+      "specs": "07c1f37ad45593138dfd59ab24e969ca1cc093c0842498acb80f877216033a69"
+    },
+    "model": "scripted",
+    "model_kind": "scripted",
+    "provider": "scripted",
+    "row": "native-mcp",
+    "subset_hash": "350103a7223d50db02f30ab0f501592f8db06a9b68eaae942d592cb49c93ee55",
+    "tier": "smoke"
+  },
+  "config_hash": "91f52040b92edff02550bab1c889c76a75ec7ecf498bc566de2946f63a8c1d52",
+  "model": "scripted",
+  "model_kind": "scripted",
+  "provider": "scripted",
+  "row": "native-mcp",
+  "tier": "smoke"
+}

@@ -5,6 +5,7 @@ from pathlib import Path
 
 import httpx
 import pytest
+from provgate.canonical import canonical_hash
 from provgate.clock import ManualClock
 from provgate_agent.ports import QuotaGate
 from provgate_bench import run as run_module
@@ -29,6 +30,7 @@ from provgate_bench.scheduler import (
     SCRIPTED,
     CaseId,
     CaseOutcome,
+    Lane,
     ModelRef,
     ResultStore,
     Row,
@@ -279,6 +281,23 @@ def test_export_refuses_fixtures_over_the_size_limit(
     monkeypatch.setattr(run_module, "MAX_FIXTURE_BYTES", 10)
     with pytest.raises(ConfigError):
         export_fixtures(ResultStore(p.runs), "smoke", tmp_path / "out")
+
+
+def test_export_keeps_only_the_newest_scripted_configuration(tmp_path: Path) -> None:
+    p = paths(tmp_path)
+    invoke(["--tier", "smoke"], p, Wiring(live_runner=lambda model, gate: Deterministic()))
+    store = ResultStore(p.runs)
+    newest = {lane.config_hash for lane in store.lanes("smoke")}
+    some = store.lanes("smoke")[0]
+    stored = next(iter(store.cases(some).values()))
+    for model, sources, date in ((SCRIPTED, "old", "2000-01-01"), (LOCAL, "new", "2999-01-01")):
+        config = {**some.config, "model": model.model, "provider": model.provider}
+        config = {**config, "model_kind": model.kind, "extra": {"sources": sources}}
+        other = Lane("smoke", some.row, model, canonical_hash(config), config)
+        store.put(other, stored.case, stored.outcome, date)
+    out = tmp_path / "out"
+    export_fixtures(store, "smoke", out)
+    assert {lane.config_hash for lane in ResultStore(out).lanes("smoke")} == newest
 
 
 def _modified() -> tuple[str, ...]:

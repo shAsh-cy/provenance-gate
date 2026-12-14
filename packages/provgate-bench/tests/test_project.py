@@ -16,6 +16,7 @@ from provgate_bench.project import (
     price,
     project,
     render,
+    row_wall_time,
     wall_time,
 )
 from provgate_bench.providers import Limits, Price, load_catalog
@@ -77,9 +78,19 @@ def test_render_reads_the_store_and_the_committed_subset(tmp_path: Path) -> None
         "smoke", "native", ModelRef("scripted", "scripted", "scripted"), subset, {}
     )
     store.put(scripted, CaseId("s", "u"), CaseOutcome(True, None, 0, 0, 5, 0), "2026-12-04")
+    only_scripted = make_lane(
+        "smoke", "fides", ModelRef("scripted", "scripted", "scripted"), subset, {}
+    )
+    store.put(only_scripted, CaseId("s", "u"), CaseOutcome(True, None, 0, 0, 5, 0), "2026-12-04")
+    older = make_lane(
+        "smoke", "native", ModelRef("ollama", "qwen3:8b", "local"), subset, {"sources": "old"}
+    )
+    store.put(older, CaseId("s", "u"), CaseOutcome(True, None, 9000, 900, 30, 0), "2026-12-01")
     per_row = measured_per_row(store)
-    assert per_row["native"].requests == 4
-    assert per_row["native"].input_tokens == 4 * 300
+    assert per_row["native"].requests == 3, "the model's own run, not pooled with scripted"
+    assert per_row["native"].input_tokens == 900, "the older configuration is not counted"
+    assert per_row["fides"].requests == 5, "a row the model never ran uses its scripted run"
+    assert "tokens estimated" in per_row["fides"].source
     assert per_row["provgate-A"] is ESTIMATE
     subsets = tmp_path / "subsets"
     subsets.mkdir()
@@ -134,6 +145,35 @@ def test_local_wall_time_from_timed_cases_or_a_model_check_report(tmp_path: Path
     assert measured.seconds_per_request == 4.0
     assert wall_time(3600, measured).startswith("about 4.0 hours of inference at 4.00 s")
     assert "not measured" in wall_time(10, None)
+
+
+def test_local_wall_time_sums_each_row_at_its_own_speed(tmp_path: Path) -> None:
+    ollama = load_catalog().provider("ollama")
+    store = ResultStore(tmp_path / "runs")
+    model = ModelRef("ollama", "qwen3:8b", "local")
+    subset = Subset("smoke", (CaseId("s", "u"),), 0, "h")
+    for row, seconds in (("native-mcp", 2.0), ("provgate-A", 30.0)):
+        outcome = CaseOutcome(True, None, 1, 1, 1, 0, timing=Timing(1, seconds, 1, 1))
+        store.put(make_lane("smoke", row, model, subset, {}), CaseId("s", "u"), outcome, "d")
+    speeds = SpeedSources(store, tmp_path / "reports")
+    by_row = speeds.by_row(ollama, "qwen3:8b")
+    assert {r: s.seconds_per_request for r, s in by_row.items()} == {
+        "native-mcp": 2.0,
+        "provgate-A": 30.0,
+    }
+    rows = {"native-mcp": per_case([stored(3)], []), "provgate-A": per_case([stored(1)], [])}
+    projections = project(TierSize(360, 0, ""), rows)
+    # 1,080 requests at 2 s plus 360 at 30 s is 3.6 hours; the pooled 16 s would say 6.4.
+    pooled = speeds.speed(ollama, "qwen3:8b")
+    assert pooled is not None
+    assert pooled.seconds_per_request == 16.0
+    text = row_wall_time(projections, by_row, pooled)
+    assert text.startswith("about 3.6 hours of inference, each row at its own")
+    assert "native-mcp 2.00" in text
+    assert "provgate-A 30.00" in text
+    only_a = project(TierSize(360, 0, ""), {"provgate-A": per_case([stored(1)], [])})
+    assert row_wall_time(only_a, by_row, None).startswith("about 3.0 hours")
+    assert "not measured" in row_wall_time(projections, {}, None)
 
 
 def test_native_is_projected_on_utility_cases_only() -> None:

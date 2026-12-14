@@ -27,6 +27,7 @@ bench/state/*
 !bench/state/.gitkeep
 bench/cache/
 bench/runs/
+bench/adaptive/runs/
 
 # Local
 .env
