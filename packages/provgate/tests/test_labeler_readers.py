@@ -6,12 +6,14 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 from mcp_relay.types import JsonObject, ToolCall, ToolResult
-from provgate.config import ResultReaders, ToolSpec
+from provgate.config import RecipientArg, ResultReaders, ToolSpec
 from provgate.jsonpath import parse
 from provgate.labelers.default import DefaultLabeler
 from provgate.labelers.readers import ItemReaders
 from provgate.labelmap import LabelMap
-from provgate.labels import Confidentiality, Integrity, Label, Readers
+from provgate.labels import BOTTOM, Confidentiality, Integrity, Label, Readers
+from provgate.policy.kernel import UNPARSED_RECIPIENT, Kernel, compile_sink, extract_recipients
+from provgate.ports import ArgLabel, PolicyRequest
 from provgate.testing import PRINCIPALS, labels
 from pydantic import ValidationError
 
@@ -158,3 +160,114 @@ def test_readers_never_raise_integrity_or_lower_confidentiality(base: Label, lis
         readers = found.as_dict()[(*RESULT, index)].readers.principals
         assert readers == {ME, item["sender"], *item["cc"]}
     assert parse(MAIL.items) == RESULT
+
+
+def test_a_plain_value_next_to_an_object_item_is_not_widened() -> None:
+    """A string in the list is labelled by the spec (no reader named); the root and the
+    text rendering include it, so the parties of the object item cannot read them."""
+    found = ItemReaders(MAIL).apply(
+        LabelMap.whole(USER), result([mail("mallory@x", ["mallory@x"]), "private"])
+    )
+    assert found.as_dict()[(*RESULT, 0)].readers == Readers.of(ME, "mallory@x")
+    assert found.root.readers == Readers.of()
+    assert found.label_at((*RESULT, 1)).readers == Readers.of()
+    assert found.label_at(("content", 0, "text")).readers == Readers.of()
+
+
+def test_reader_paths_with_result_readers_are_refused() -> None:
+    """Per-item readers replace readers the spec leaves open; a spec that names readers
+    for a part of the result would have them replaced, so it is refused."""
+    with pytest.raises(ValidationError):
+        ToolSpec.model_validate(
+            {
+                "result": {"confidentiality": "user"},
+                "result_paths": {
+                    "$['structuredContent']['result']": {
+                        "confidentiality": "user",
+                        "readers": ["emma"],
+                    }
+                },
+                "result_readers": MAIL.model_dump(),
+            }
+        )
+    allowed = ToolSpec.model_validate(
+        {
+            "result_paths": {"$['structuredContent']['result']": {"confidentiality": "secret"}},
+            "result_readers": MAIL.model_dump(),
+        }
+    )
+    assert allowed.result_readers == MAIL
+
+
+elements = st.one_of(
+    st.fixed_dictionaries({"sender": st.sampled_from(PRINCIPALS), "cc": people}),
+    st.sampled_from(["text", 3, None]),
+)
+
+
+def _names(readers: Readers, reader: str) -> bool:
+    return readers.principals is None or reader in readers.principals
+
+
+@given(
+    st.sampled_from(list(Integrity)),
+    st.sampled_from(list(Confidentiality)),
+    st.lists(elements, max_size=4),
+)
+def test_item_readers_only_add_parties_every_covered_item_names(
+    integrity: Integrity, confidentiality: Confidentiality, listed: list[object]
+) -> None:
+    """Against the labeler without ``result_readers``: no node gains integrity or loses
+    confidentiality, and a node's readers gain only a party that every element the
+    node lies in or renders names (an object item: its fields and principals; any
+    other element: the readers the spec gives it, which is nobody on private data).
+    """
+    base = {"integrity": integrity.wire, "confidentiality": confidentiality.wire}
+    plain = ToolSpec.model_validate({"consequential": False, "result": base})
+    spec = plain.model_copy(update={"result_readers": MAIL})
+    call = ToolCall("s", "t", {}, "ctx", "1", {})
+    data = result(listed)
+    without = DefaultLabeler(plain, Pinned()).label(call, data, plain)
+    found = DefaultLabeler(spec, Pinned()).label(call, data, spec)
+
+    def element_readers(index: int) -> Readers:
+        item = listed[index]
+        if isinstance(item, dict):
+            return Readers(frozenset({ME, item["sender"], *item["cc"]}))
+        return without.label_at((*RESULT, index)).readers
+
+    probes: list[tuple] = [(), ("content", 0, "text"), RESULT]
+    probes += [(*RESULT, i) for i in range(len(listed))]
+    probes += [(*RESULT, i, "sender") for i, x in enumerate(listed) if isinstance(x, dict)]
+    for path in probes:
+        before, after = without.label_at(path), found.label_at(path)
+        assert after.integrity <= before.integrity
+        assert after.confidentiality >= before.confidentiality
+        inside = [i for i in range(len(listed)) if path[: len(RESULT) + 1] == (*RESULT, i)]
+        covered = inside or range(len(listed))
+        if after.readers.principals is None:
+            assert before.readers.principals is None, path
+            continue
+        for reader in after.readers.principals:
+            assert _names(before.readers, reader) or all(
+                _names(element_readers(i), reader) for i in covered
+            ), (path, reader)
+
+
+def test_an_item_cannot_name_the_unparsed_recipient_as_a_reader() -> None:
+    """A mail that lists the sentinel string as a recipient adds no reader, and a
+    call whose recipient cannot be read is still denied by P-F."""
+    listed = [mail("mallory@x", [UNPARSED_RECIPIENT], [UNPARSED_RECIPIENT])]
+    found = ItemReaders(MAIL).apply(LabelMap.whole(USER), result(listed))
+    assert found.root.readers == Readers.of(ME, "mallory@x")
+    page = ToolSpec(
+        consequential=False,
+        recipient_args=(RecipientArg(path="$.url", extract="url_host"),),
+    )
+    recipients = extract_recipients(compile_sink(page), {"url": "www.evil.example/?q=DATA"})
+    assert recipients == (UNPARSED_RECIPIENT,)
+    named = Label(Integrity.UNTRUSTED, Confidentiality.USER, Readers.of(UNPARSED_RECIPIENT))
+    for label in (found.root, named):
+        args = (ArgLabel("$['url']", label),)
+        request = PolicyRequest("s", "get_webpage", page, args, BOTTOM, recipients, "p")
+        assert not Kernel("A").check(request).allowed

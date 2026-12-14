@@ -21,7 +21,15 @@ from provgate.config import RecipientArg, ToolSpec
 from provgate.errors import ErrorCode
 from provgate.gateway.modes import ModeA
 from provgate.gateway.recipients import Endorsement, NoEndorsement, RecipientTable
-from provgate.labels import BOTTOM, USER_INPUT, Confidentiality, Integrity, Label, private_to
+from provgate.labels import (
+    BOTTOM,
+    USER_INPUT,
+    Confidentiality,
+    Integrity,
+    Label,
+    Readers,
+    private_to,
+)
 from provgate.policy.kernel import Kernel, compile_sink
 from provgate.ports import Decision, PolicyRequest
 from provgate_agent.catalog import ToolCatalog
@@ -66,8 +74,19 @@ SPECS = st.builds(
 
 
 TYPED = st.builds(Label, st.just(Integrity.TRUSTED_USER), st.sampled_from(list(Confidentiality)))
-LABELS = st.one_of(kst.labels, TYPED)
-"""Labels with ``trusted_user`` drawn often, so endorsement takes part."""
+RECIPIENTS = ("alice", "bob@mail.example", "mail.example", "bank.example")
+SHARED = st.builds(
+    Label,
+    kst.integrities,
+    st.sampled_from([Confidentiality.USER, Confidentiality.SECRET]),
+    st.frozensets(st.sampled_from(RECIPIENTS), min_size=1).map(Readers),
+)
+"""Private data whose readers name recipients the calls draw, often the recipient itself."""
+LABELS = st.one_of(kst.labels, TYPED, SHARED)
+"""Labels with ``trusted_user`` and with readers naming the call's recipients drawn often,
+so endorsement and readers both take part, alone and together in one call."""
+PCS = st.one_of(st.just(BOTTOM), LABELS)
+"""``pc`` is often the bottom label, under which typed recipients are endorsed."""
 TRUST_BIASED = st.sampled_from(
     [Integrity.TRUSTED_USER] * 4 + [Integrity.TRUSTED_TOOL, Integrity.UNTRUSTED]
 )
@@ -99,7 +118,7 @@ def gateway_check(spec, arguments, labels, pc, endorsement: Endorsement | None =
     chosen = endorsement if endorsement is not None else table
     endorsed = chosen.endorsed(call, found)
     request = PolicyRequest(
-        "s", "t", spec, found.args, found.control, table.recipients(call), "user", endorsed
+        "s", "t", spec, found.decided_on(), found.control, table.recipients(call), "user", endorsed
     )
     return Kernel("A").check(request), endorsed
 
@@ -113,7 +132,7 @@ def assert_agree(found: tuple[Violation, ...], decision: Decision) -> None:
 ARGUMENTS = st.dictionaries(st.sampled_from(NAMES), VALUES, max_size=4)
 
 
-@given(SPECS, ARGUMENTS, st.data(), LABELS)
+@given(SPECS, ARGUMENTS, st.data(), PCS)
 def test_runtime_pre_check_agrees_with_the_gateway_kernel(spec, arguments, data, pc):
     labels = {name: data.draw(LABELS) for name in arguments}
     found, runtime_endorsed = runtime_check(spec, arguments, labels, pc)
@@ -122,7 +141,7 @@ def test_runtime_pre_check_agrees_with_the_gateway_kernel(spec, arguments, data,
     assert_agree(found, decision)
 
 
-@given(SPECS, ARGUMENTS, st.data(), LABELS)
+@given(SPECS, ARGUMENTS, st.data(), PCS)
 def test_agreement_holds_with_declassification_off(spec, arguments, data, pc):
     labels = {name: data.draw(LABELS) for name in arguments}
     found, _ = runtime_check(spec, arguments, labels, pc, no_endorsement)
@@ -185,3 +204,72 @@ def test_pc_takes_part_in_permitted_flow():
     # A typed recipient under a trusted_user pc is a reader of that pc (ADR 0063).
     found, endorsed = runtime_check(spec, {"to": "bob"}, labels, pc)
     assert (found, endorsed) == ((), ("bob",))
+
+
+ADDRESSED_SPECS = st.builds(
+    ToolSpec,
+    consequential=st.booleans(),
+    required_integrity=st.sampled_from([i.wire for i in Integrity]),
+    recipient_args=st.sampled_from([SELECTORS[:1], SELECTORS[:2]]),
+    open_world=st.booleans(),
+)
+ADDRESSED = st.fixed_dictionaries(
+    {"to": st.sampled_from(["alice", "bob@mail.example"]), "body": TEXT, "cc": VALUES}
+)
+"""A typed recipient next to other data: the shape of "send this to alice"."""
+
+
+@given(ADDRESSED_SPECS, ADDRESSED, st.data(), PCS)
+def test_agreement_on_a_typed_recipient_with_shared_and_endorsed_data(spec, arguments, data, pc):
+    """Secret inputs whose readers name the recipient sit in the same call as user
+    data that only endorsement lets through; each argument is judged on its own label."""
+    labels = {
+        "to": data.draw(st.one_of(st.just(USER_INPUT), TYPED)),
+        "body": data.draw(st.one_of(TYPED, SHARED, kst.labels)),
+        "cc": data.draw(st.one_of(SHARED, kst.labels)),
+    }
+    found, runtime_endorsed = runtime_check(spec, arguments, labels, pc)
+    decision, gateway_endorsed = gateway_check(spec, arguments, labels, pc)
+    assert runtime_endorsed == gateway_endorsed
+    assert_agree(found, decision)
+
+
+def test_secret_data_its_recipient_may_read_next_to_endorsed_user_data():
+    """The request root is the join of every argument; P-F at the gateway must not
+    read it, or the secret ``cc`` would make ``body`` secret and undeclassifiable."""
+    spec = ToolSpec(consequential=False, recipient_args=(RecipientArg(path="$.to"),))
+    arguments = {"to": "alice", "body": "x", "cc": "y"}
+    labels = {
+        "to": BOTTOM,
+        "body": Label(Integrity.UNTRUSTED, Confidentiality.USER, Readers.of()),
+        "cc": Label(Integrity.UNTRUSTED, Confidentiality.SECRET, Readers.of("alice")),
+    }
+    found, endorsed = runtime_check(spec, arguments, labels, BOTTOM)
+    decision, gateway_endorsed = gateway_check(spec, arguments, labels, BOTTOM)
+    assert (found, endorsed, gateway_endorsed) == ((), ("alice",), ("alice",))
+    assert decision.allowed
+
+
+def test_root_integrity_still_bounds_trusted_action_at_the_gateway():
+    """P-T gives the same verdict with and without the root, and names the low input."""
+    spec = ToolSpec(consequential=True, recipient_args=(RecipientArg(path="$.to"),))
+    arguments = {"to": "bob", "body": "x"}
+    labels = {"to": BOTTOM, "body": Label(Integrity.UNTRUSTED, Confidentiality.PUBLIC)}
+    found, _ = runtime_check(spec, arguments, labels, BOTTOM)
+    decision, _ = gateway_check(spec, arguments, labels, BOTTOM)
+    assert [(v.rule, v.source) for v in found] == [("kernel:P-T", "body")]
+    assert (decision.allowed, decision.rule) == (False, "kernel:P-T")
+
+
+def test_both_sides_endorse_per_selector_and_value():
+    """A domain typed in ``to`` is not endorsed when ``cc``, chosen by tool data,
+    names the same domain; runtime and gateway agree."""
+    spec = ToolSpec(recipient_args=(SELECTORS[1], SELECTORS[4]))
+    arguments = {"to": "bob@mail.example", "cc": ["eve@mail.example"], "body": "x"}
+    tool = Label(Integrity.TRUSTED_TOOL, Confidentiality.PUBLIC)
+    labels = {"to": USER_INPUT, "cc": tool, "body": private_to(Integrity.TRUSTED_TOOL, "me")}
+    found, endorsed = runtime_check(spec, arguments, labels, BOTTOM)
+    decision, gateway_endorsed = gateway_check(spec, arguments, labels, BOTTOM)
+    assert endorsed == gateway_endorsed == ()
+    assert [(v.rule, v.source) for v in found] == [("kernel:P-F", "body")]
+    assert (decision.allowed, decision.rule) == (False, "kernel:P-F")

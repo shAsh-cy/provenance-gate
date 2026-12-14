@@ -80,8 +80,9 @@ async def test_a_typed_recipient_is_endorsed_and_audited() -> None:
     assert record["decision_id"] == decision["decision_id"]
     assert record["recipient"] == "bob"
     assert record["tool"] == "send_email"
-    # Every argument carries the request root, the join of all arguments.
-    assert [v["source"] for v in record["values"]] == ["arg $['body']", "arg $['to']"]
+    # P-F reads each argument's own label: the typed recipient is public and needs
+    # no declassification; only the user data does (ADR 0063, Amended).
+    assert [v["source"] for v in record["values"]] == ["arg $['body']"]
     assert record["values"][0]["label"] == label_json(USER_DATA)
     assert record["call_hash"] == decision["call_hash"]
 
@@ -149,3 +150,30 @@ async def test_an_approved_call_writes_no_declassify_record() -> None:
     result = await h.call("mail", "send_email", {"to": "bob", "body": "x"}, meta=retry)
     assert not result.is_error
     assert declassify_records(h) == []
+
+
+async def test_secret_data_the_recipient_may_read_does_not_block_endorsed_user_data() -> None:
+    """P-F judges each argument on its own label, as the runtime's pre-check does.
+
+    The request root is the join of every argument and so secret; joined into the
+    user data it would make that data undeclassifiable and deny the call.
+    """
+    h = harness()
+    shared = Label(Integrity.TRUSTED_TOOL, Confidentiality.SECRET, Readers.of("bob"))
+    labels = {
+        "$['arguments']['to']": BOTTOM,
+        "$['arguments']['body']": USER_DATA,
+        "$['arguments']['att']": shared,
+    }
+    encoded = FidesCodec().encode(LabelMap.from_strings(labels, Label.join_all(labels.values())))
+    sent: JsonObject = {**encoded, wire.PC_LABEL: label_json(BOTTOM)}
+    arguments = {"to": "bob", "body": "report", "att": "key"}
+    result = await h.call("mail", "send_email", arguments, meta=sent)
+    assert not result.is_error
+    by_path = {a.path: a.label for a in h.policy.requests[-1].arg_labels}
+    # Integrity is still bounded by the root, so P-T reads as before.
+    assert {label.integrity for label in by_path.values()} == {Integrity.TRUSTED_TOOL}
+    assert by_path["$['att']"].confidentiality == Confidentiality.SECRET
+    assert by_path["$['body']"].confidentiality == Confidentiality.USER
+    (record,) = declassify_records(h)
+    assert [v["source"] for v in record["values"]] == ["arg $['body']"]

@@ -24,6 +24,7 @@ from provgate.labelmap import LabelMap
 from provgate.labels import Confidentiality, Integrity, Label, Readers
 
 GENESIS_HASH = "0" * 64
+UNPARSED = "<unparsed>"
 CHECKPOINT_KIND = "checkpoint"
 
 
@@ -56,10 +57,11 @@ def trusted_action_holds(call: SinkCall) -> bool:
 
 
 def _may_read(label: Label, recipient: str) -> bool:
-    """Readers ANY name everyone on public data and nobody on other data."""
+    """Readers ANY name everyone on public data and nobody on other data; no reader
+    set names the unparsed recipient."""
     if label.readers.principals is None:
         return label.confidentiality == Confidentiality.PUBLIC
-    return recipient in label.readers.principals
+    return recipient != UNPARSED and recipient in label.readers.principals
 
 
 def _endorsed_may_read(label: Label, recipient: str, endorsed: frozenset[str]) -> bool:
@@ -91,22 +93,21 @@ class RecipientSource:
     label: Label
 
 
-UNPARSED = "<unparsed>"
-
-
 def endorsement_justified(
     pc: Label, sources: Iterable[RecipientSource], endorsed: Iterable[str]
 ) -> bool:
     """P-F declassification (ADR 0063): a recipient is endorsed only if ``pc`` and the
-    label of an argument it was read from both have integrity ``trusted_user``, and it
-    is not the unparsed recipient."""
+    label of an argument it was read from both have integrity ``trusted_user``, no
+    argument below ``trusted_user`` it was also read from, and it is not the unparsed
+    recipient. ``sources`` lists every (selector, recipient) read of the call."""
     chosen = set(endorsed)
     if not chosen:
         return True
     if pc.integrity != Integrity.TRUSTED_USER or UNPARSED in chosen:
         return False
     named = {s.recipient for s in sources if s.label.integrity == Integrity.TRUSTED_USER}
-    return chosen <= named
+    other = {s.recipient for s in sources if s.label.integrity != Integrity.TRUSTED_USER}
+    return chosen <= named - other
 
 
 # ---- I1 ---------------------------------------------------------------------------------

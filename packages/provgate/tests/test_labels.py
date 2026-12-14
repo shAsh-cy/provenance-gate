@@ -1,10 +1,12 @@
 """Lattice laws for the label kernel."""
 
 from hypothesis import given
+from hypothesis import strategies as st
 from provgate.labels import (
     ANY,
     BOTTOM,
     TOP,
+    UNPARSED_RECIPIENT,
     Confidentiality,
     Integrity,
     Label,
@@ -133,3 +135,13 @@ def test_non_public_labels_never_hold_readers_any(a: Label, b: Label) -> None:
     for label in (a, b, a.join(b)):
         if label.confidentiality != Confidentiality.PUBLIC:
             assert not label.readers.is_any
+
+
+@given(integrities, st.sampled_from(list(Confidentiality)))
+def test_no_reader_set_names_the_unparsed_recipient(
+    integrity: Integrity, confidentiality: Confidentiality
+) -> None:
+    """Data can write the sentinel string as a reader; it still reads nothing."""
+    named = Label(integrity, confidentiality, Readers.of(UNPARSED_RECIPIENT, "bob"))
+    assert not named.readable_by(UNPARSED_RECIPIENT)
+    assert named.readable_by("bob")

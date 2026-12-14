@@ -174,6 +174,27 @@ def test_extracted_host_and_domain_of_a_typed_value_are_endorsed() -> None:
     assert call.endorsed_recipients == ("bank.example", "bob", "mail.example")
 
 
+def test_a_typed_domain_does_not_endorse_the_same_domain_read_from_tool_data() -> None:
+    """Endorsement is per selector and value: ``to`` typed by the user names
+    mail.example, but ``cc`` chosen by tool data names it too, so the call sends
+    user data to a mail.example address the user did not type."""
+    spec = ToolSpec(
+        recipient_args=(
+            RecipientArg(path="$.to", extract="email_domain"),
+            RecipientArg(path="$.cc", extract="email_domain"),
+        )
+    )
+    args = {"to": "bob@mail.example", "cc": "eve@mail.example", "body": "x"}
+    values = {"to": BOTTOM, "cc": TOOL_TEXT, "body": USER_DATA}
+    call = request(spec, args, values)
+    assert call.recipients == ("mail.example",)
+    assert call.endorsed_recipients == ()
+    assert Kernel("A").check(call).code == ErrorCode.DENIED_FLOW
+    typed = request(spec, args, {**values, "cc": BOTTOM})
+    assert typed.endorsed_recipients == ("mail.example",)
+    assert Kernel("A").check(typed).allowed
+
+
 def test_the_unparsed_recipient_is_never_endorsed() -> None:
     call = request(MAIL, {"to": 7, "cc": "no-at"}, {"to": BOTTOM, "cc": BOTTOM})
     assert UNPARSED_RECIPIENT in call.recipients

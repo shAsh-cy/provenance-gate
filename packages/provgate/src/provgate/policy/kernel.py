@@ -42,14 +42,16 @@ from provgate.canonical import JsonValue, canonical_hash
 from provgate.config import RecipientArg, ToolSpec
 from provgate.errors import ErrorCode
 from provgate.jsonpath import Path, format_path, parse
+from provgate.labels import UNPARSED_RECIPIENT as _UNPARSED
 from provgate.labels import Confidentiality, Integrity, Label
 from provgate.ports import ArgLabel, Decision, FlowStep, PolicyRequest
 
 RULE_PT = "kernel:P-T"
 RULE_PF = "kernel:P-F"
 RULE_KERNEL_OK = "kernel:allow"
-UNPARSED_RECIPIENT = "<unparsed>"
-"""Recipient used when a recipient argument cannot be read. No reader set names it."""
+UNPARSED_RECIPIENT = _UNPARSED
+"""Recipient used when a recipient argument cannot be read. No reader set names it
+(:meth:`Label.readable_by`)."""
 
 type ControlSource = Literal["pc", "context"]
 type Extract = Literal["value", "url_host", "email_domain"]
@@ -246,20 +248,24 @@ def endorsed_recipients(
     value is endorsed. The unparsed recipient never is, and neither is a
     recipient read from an argument without a label or from the whole
     argument object.
+
+    Endorsement is per selector and value: a recipient that another selector
+    of the call reads from an argument that does not qualify is not endorsed,
+    so a domain the user typed in ``to`` does not cover the same domain read
+    from a ``cc`` that tool data chose.
     """
     if control.integrity < Integrity.TRUSTED_USER:
         return ()
     by_path = {a.path: a.label for a in arg_labels}
     found: set[str] = set()
+    unendorsed: set[str] = {UNPARSED_RECIPIENT}
     for selector in sink.recipients:
         label = _argument_label(selector.path, by_path)
-        if label is None or label.integrity < Integrity.TRUSTED_USER:
-            continue
+        typed = label is not None and label.integrity >= Integrity.TRUSTED_USER
+        into = found if typed else unendorsed
         for value in _values_at(arguments, selector.path):
-            recipient = _extract_one(value, selector.extract)
-            if recipient != UNPARSED_RECIPIENT:
-                found.add(recipient)
-    return tuple(sorted(found))
+            into.add(_extract_one(value, selector.extract))
+    return tuple(sorted(found - unendorsed))
 
 
 def _argument_label(path: Path, by_path: dict[str, Label]) -> Label | None:

@@ -96,8 +96,9 @@ class ResultReaders(_Frozen):
     naming one item (an object) or a list of items. Each item's readers are the
     ``principals`` plus every reader its ``fields`` name; its integrity and
     confidentiality stay those of the spec. The whole result (``$``) gets the
-    join of its items: use this only when every part of the result is an item
-    or a rendering of the items.
+    join of every element at ``items``, other elements of a list with their spec
+    label: use this only when every part of the result is an item or a
+    rendering of the items.
     """
 
     items: str
@@ -129,12 +130,17 @@ class ToolSpec(_Frozen):
     labeler: str | None = None
     """Name of a registered labeler that computes the result label map."""
     result_readers: ResultReaders | None = None
-    """Readers per item of the result, replacing the readers of ``result`` (ADR 0064)."""
+    """Readers per item of the result (ADR 0064). They replace readers the spec leaves
+    open, so the spec may then name readers neither in ``result`` nor in ``result_paths``."""
 
     @model_validator(mode="after")
     def _readers_once(self) -> ToolSpec:
         if self.result_readers is not None and self.result.readers is not None:
             raise ValueError("give result.readers or result_readers, not both")
+        if self.result_readers is not None and any(
+            p.readers is not None for p in self.result_paths.values()
+        ):
+            raise ValueError("give result_paths readers or result_readers, not both")
         if self.result_readers is not None and self.labeler is not None:
             raise ValueError("result_readers is read by the default labeler only")
         return self

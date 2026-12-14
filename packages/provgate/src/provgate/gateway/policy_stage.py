@@ -126,7 +126,7 @@ class PolicyStage:
             server_id=call.server_id,
             tool=call.tool,
             spec=self._registry.lookup(call.server_id, call.tool).spec,
-            arg_labels=labels.args,
+            arg_labels=labels.decided_on(),
             control_label=labels.control,
             recipients=self._recipients.recipients(call),
             principal=self._principal,

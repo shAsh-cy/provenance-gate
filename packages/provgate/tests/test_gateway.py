@@ -492,6 +492,18 @@ async def test_mode_a_malformed_label_block_is_top() -> None:
     assert all(a.label == TOP for a in request.arg_labels)
 
 
+@pytest.mark.parametrize("pc", [BOTTOM, TOP])
+async def test_mode_a_pc_without_a_label_block_labels_every_argument(pc: Label) -> None:
+    """ADR 0021: an argument without a label gets the control label, so a client
+    that sends a pc but no labels is decided on that pc alone."""
+    h = _harness(mode="A")
+    meta: JsonObject = {wire.PC_LABEL: label_json(pc)}
+    await h.call("mail", "send_email", {"to": "bob", "body": "x"}, meta=meta)
+    request = _mode_a_request(h)
+    assert request.control_label == pc
+    assert [a.label for a in request.arg_labels] == [pc, pc]
+
+
 # ---- result labels ------------------------------------------------------------
 
 

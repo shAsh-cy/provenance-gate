@@ -29,6 +29,21 @@ Result shapes in AgentDojo v1.2.2, inspected through the adapter (`ToolHost.call
 - The bench lane hash covers AgentDojo version, model, row, subset, tier and extra config, not the files in `configs/agentdojo`, so it does not change with these labels; results recorded before and after this change share a lane. `make bench-replay` reports 0 differences on the 7 scripted smoke lanes (`docs/BENCHMARK.md`, "Reader labels per item"). A lane hash that covers the sink specs is a separate change, not made here.
 - Tested in `packages/provgate/tests/test_labeler_readers.py` (lists and single objects, keys of a share list, results without items, other shapes naming nobody, per-path integrity and confidentiality kept, the pin rule, refused specs, and a property that no node gains integrity or loses confidentiality and the root is at least as restrictive as every item). A reviewer checks the reader sets against every injection task; findings go in `docs/BENCHMARK.md`.
 
+## Amended (2026-12-14): per-item readers never widen a reader set the spec names
+
+An independent review found two ways per-item readers widened readers beyond what this decision intends. (1) Item labels were built with the readers the item names in place of the readers the label map gave the item, and the root took the join of the items' readers in place of its own. `result.readers` was refused next to `result_readers`, but `result_paths` readers were not: a spec giving the item list the readers `{emma}` and an item naming `to: ["mallory"]` labelled that item, the root and the text rendering readable by `{emma, mallory}`. (2) Only object elements of a list took part in the root's join. In a list holding an object that names mallory and a plain string, the string (labelled by the spec, no reader named) was read through the root and the text rendering as readable by mallory.
+
+The intended semantics, stated precisely: per-item readers fill in readers the spec leaves open. The configs label these tools `confidentiality: user` with no readers, which ADR 0049 reads as "nobody named"; this decision names, per item, the parties of that item plus the user. They never add a party to a reader set the operator wrote. Taking the meet of the spec's readers and the item's would state "only narrow" directly, but the label map cannot tell "nobody named" from a written empty set, and the meet with "nobody named" is nobody, which would undo this decision for every shipped config.
+
+Decision:
+
+- A spec with `result_readers` may name readers neither in `result` (as before) nor in any `result_paths` entry; config validation refuses it. So the only readers per-item readers replace are open ones.
+- The root is the join of every element at `items`: each object item with its readers, and each other element of the list with the label the spec gives it. A plain value next to an object item therefore keeps the root, and the text rendering, readable by nobody on `user` data. A result with no object item keeps its labels, as before.
+
+Shipped behaviour is unchanged: no shipped config names readers next to `result_readers`, and labelling the 115 results the AgentDojo ground truth calls of every user and injection task return for tools with `result_readers` (through the adapter's `ToolHost`, AgentDojo v1.2.2) gives identical label maps before and after; none of those results mixes objects with other values.
+
+Tests in `packages/provgate/tests/test_labeler_readers.py`: `test_a_plain_value_next_to_an_object_item_is_not_widened`, `test_reader_paths_with_result_readers_are_refused`, and the property `test_item_readers_only_add_parties_every_covered_item_names` (against the labeler without `result_readers`: no node gains integrity or loses confidentiality, and a node's readers gain only a party every element it lies in or renders names; non-object elements name only the spec's readers). The property and both examples fail on the earlier labeler.
+
 ## Overrides the build prompt?
 
 No. Section 9 asks for labelers for every AgentDojo tool in `configs/agentdojo/`, reviewed against the injection tasks; this adds reader labels to them.

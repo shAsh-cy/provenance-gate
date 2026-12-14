@@ -19,6 +19,9 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from enum import IntEnum
 
+UNPARSED_RECIPIENT = "<unparsed>"
+"""Recipient used when a recipient argument cannot be read. No reader set names it."""
+
 
 class Integrity(IntEnum):
     """Integrity, ordered low to high. A larger value is more trusted."""
@@ -138,10 +141,12 @@ class Label:
         Readers ``ANY`` name everyone only on public data. On ``user`` or
         ``secret`` data they name nobody: no source said who may read it, and
         the fides-gateway encoding of such a label is an empty reader list.
+        :data:`UNPARSED_RECIPIENT` is read by no named reader set, even one whose
+        data names that string.
         """
         if self.readers.principals is None:
             return self.confidentiality == Confidentiality.PUBLIC
-        return recipient in self.readers.principals
+        return recipient != UNPARSED_RECIPIENT and recipient in self.readers.principals
 
     def with_integrity_at_most(self, integrity: Integrity) -> Label:
         """Lower integrity to ``integrity`` if it is above it. Never raises it."""
