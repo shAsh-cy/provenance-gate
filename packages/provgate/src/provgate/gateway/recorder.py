@@ -42,6 +42,7 @@ class DecisionRecord:
     decision: Decision
     control_label: Label
     arg_labels: tuple[ArgLabel, ...]
+    """The argument labels the policy decided on, so a replay gives the same verdict."""
     call_hash: str
 
 

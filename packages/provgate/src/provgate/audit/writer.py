@@ -30,7 +30,9 @@ text.
 
 from __future__ import annotations
 
+import errno
 import json
+import logging
 import os
 import re
 import sys
@@ -47,6 +49,8 @@ from provgate.audit.anchor import AnchorError, Head, read_anchor, write_anchor
 from provgate.audit.record import GENESIS, AuditKind, AuditRecord, chain_hash, seal
 from provgate.config import AuditConfig
 from provgate.ports import Clock
+
+_LOG = logging.getLogger(__name__)
 
 GENESIS_HEAD = Head(-1, GENESIS)
 """The anchor of a keyed log before its opening record is written."""
@@ -426,7 +430,8 @@ class AuditLog:
                     return
             try:
                 self.flush()
-            except AuditWriteError:
+            except AuditWriteError as exc:
+                _LOG.error("audit writer thread stopped, log failed: %s", _cause(exc))
                 return  # the log is failed; appends and flushes raise from now on
             self._stop.wait(interval)
 
@@ -457,10 +462,12 @@ class AuditLog:
         """
         try:
             yield
-        except Exception as exc:
+        except BaseException as exc:
             with self._chain_lock:
                 self._failed = True
                 self._queue.clear()
+            if not isinstance(exc, Exception):
+                raise  # KeyboardInterrupt, SystemExit: the log is failed, the exit goes on
             raise AuditWriteError("audit log write failed") from exc
 
     def _anchor(self) -> None:
@@ -753,3 +760,16 @@ def read_tail(directory: Path, n: int) -> list[AuditRecord]:
         if len(collected) >= n:
             break
     return collected
+
+
+def _cause(exc: AuditWriteError) -> str:
+    """Why writing failed, for the log: the exception class, and for an OS error
+    its errno name and message. No other message is logged, since one could
+    quote a record."""
+    cause = exc.__cause__
+    if cause is None:
+        return "an earlier write had failed"
+    name = type(cause).__name__
+    if isinstance(cause, OSError) and cause.errno is not None:
+        return f"{name} {errno.errorcode.get(cause.errno, cause.errno)}: {cause.strerror}"
+    return name

@@ -227,6 +227,34 @@ def test_a_late_listing_still_blocks_what_it_adds_and_a_newer_one_applies() -> N
         assert gate.on_list_tools("mail", TOOLS) == TOOLS
 
 
+async def test_a_late_listing_leaves_the_newest_definitions_for_a_re_check() -> None:
+    """A re-check after ``pin approve`` compares the newest listing with the pin.
+
+    The change is approved after a call-time listing saw it; a client listing
+    that began earlier, with other definitions, completes later. Within
+    ``pin_ttl`` the call is checked against the approved definitions and the
+    newest listing, not the stale one, and the store still observes the newest.
+    """
+    clock, upstream = ManualClock(), Flipping(POISONED)
+    gate, pins = _gate(clock, upstream, 30)
+
+    async def terminal(call: ToolCall, /) -> ToolResult:
+        return ToolResult(content=[{"type": "text", "text": "ok"}])
+
+    call = ToolCall("mail", "read_inbox", {}, "ctx", "req", {})
+    clock.advance(10)
+    assert (await gate.on_call(call, terminal)).is_error  # lists at t=10, sees the change
+    status = gate.status("mail")
+    assert status is not None
+    pins.approve("mail", status.manifest_sha256 or "")
+    stale = [tool_def("read_inbox", "Reads the inbox, an older draft.")]
+    with listing_began(5.0):
+        assert gate.on_list_tools("mail", stale) == []
+    clock.advance(1)
+    assert not (await gate.on_call(call, terminal)).is_error
+    assert pins.status("mail").manifest_sha256 == status.manifest_sha256
+
+
 async def test_a_client_listing_still_shows_a_reapproved_tool() -> None:
     clock, upstream = ManualClock(), Flipping(POISONED)
     gate, pins = _gate(clock, upstream, 0)

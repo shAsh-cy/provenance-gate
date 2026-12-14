@@ -6,16 +6,29 @@ per recipient. Mode B, and mode A with ``policy.declassify_user_recipients``
 off, endorse nothing.
 """
 
+import asyncio
 from typing import Any
 
-from mcp_relay.types import JsonObject
+from hypothesis import given
+from hypothesis import strategies as st
+from mcp_relay.types import JsonObject, ToolCall
 from provgate import wire
 from provgate.codecs.fides import FidesCodec
 from provgate.config import GatewayConfig
-from provgate.gateway.fakes import Harness, KernelPolicy, build_harness, tool_def
+from provgate.gateway.fakes import Harness, KernelPolicy, build_harness, hash_call, tool_def
 from provgate.gateway.labeljson import label_json
+from provgate.gateway.policy_stage import upstream_meta
+from provgate.jsonpath import Path, format_path, parse
 from provgate.labelmap import LabelMap
-from provgate.labels import BOTTOM, Confidentiality, Integrity, Label, Readers, private_to
+from provgate.labels import (
+    ANY,
+    BOTTOM,
+    Confidentiality,
+    Integrity,
+    Label,
+    Readers,
+    private_to,
+)
 from provgate.policy.kernel import Kernel
 from provgate.ports import Decision, PolicyRequest
 
@@ -177,3 +190,172 @@ async def test_secret_data_the_recipient_may_read_does_not_block_endorsed_user_d
     assert by_path["$['body']"].confidentiality == Confidentiality.USER
     (record,) = declassify_records(h)
     assert [v["source"] for v in record["values"]] == ["arg $['body']"]
+
+
+async def test_the_decision_record_and_call_hash_carry_the_labels_decided_on() -> None:
+    """An auditor replaying P-F on the record gets the recorded verdict, and an
+    approval binds the labels the decision used; a retry still matches it."""
+    h = harness()
+    shared = Label(Integrity.TRUSTED_TOOL, Confidentiality.SECRET, Readers.of("bob"))
+    labels = {"$['arguments']['to']": BOTTOM, "$['arguments']['att']": shared}
+    encoded = FidesCodec().encode(LabelMap.from_strings(labels, Label.join_all(labels.values())))
+    sent: JsonObject = {**encoded, wire.PC_LABEL: label_json(BOTTOM)}
+    arguments = {"to": "bob", "att": "key"}
+    assert not (await h.call("mail", "send_email", arguments, meta=sent)).is_error
+    request = h.policy.requests[-1]
+    (decision,) = [body for kind, body in h.audit.records if kind == "decision"]
+    assert decision["arg_labels"] == {a.path: label_json(a.label) for a in request.arg_labels}
+    forwarded = ToolCall("mail", "send_email", arguments, "ctx", "req", upstream_meta(sent))
+    assert decision["call_hash"] == hash_call(forwarded, request.arg_labels, request.control_label)
+    # A call P-F denies is approved and retried with the same labels: the hash matches.
+    denied_labels = meta(TOOL_TEXT, USER_DATA)
+    denied = await h.call("mail", "send_email", {"to": "eve", "body": "x"}, meta=denied_labels)
+    approval = denied.meta[wire.APPROVAL_REQUEST]
+    assert isinstance(approval, str)
+    h.broker.approve(approval)
+    retry = {**denied_labels, wire.APPROVAL_ID: approval}
+    result = await h.call("mail", "send_email", {"to": "eve", "body": "x"}, meta=retry)
+    assert not result.is_error
+    assert result.meta[wire.APPROVAL_USED] == approval
+
+
+def _entries_meta(entries: dict[str, Label], pc: Label = BOTTOM) -> JsonObject:
+    """A label block with exactly these entries (the codec adds ``$`` if absent)."""
+    parsed = LabelMap(tuple(sorted(((parse(k), v) for k, v in entries.items()), key=_by_length)))
+    return {**FidesCodec().encode(parsed), wire.PC_LABEL: label_json(pc)}
+
+
+def _by_length(entry: tuple[Path, Label]) -> tuple[int, str]:
+    return (len(entry[0]), format_path(entry[0]))
+
+
+SECRET_ALICE = Label(Integrity.TRUSTED_TOOL, Confidentiality.SECRET, Readers.of("alice"))
+TOOL_PUBLIC = Label(Integrity.TRUSTED_TOOL, Confidentiality.PUBLIC)
+
+
+async def test_an_entry_inside_an_argument_does_not_hide_the_root_from_p_f() -> None:
+    """Only ``body.subject`` is labelled; ``body.text`` inherits the secret root.
+
+    An argument's label is its effective label in the label map (``label_at``):
+    an entry strictly inside it does not stand in for the parts it does not cover.
+    """
+    h = harness()
+    labels = _entries_meta(
+        {
+            "$": SECRET_ALICE,
+            "$['arguments']['to']": TOOL_PUBLIC,
+            "$['arguments']['body']['subject']": TOOL_PUBLIC,
+        }
+    )
+    arguments = {"to": "mallory", "body": {"subject": "hi", "text": "alice's secret"}}
+    result = await h.call("mail", "send_email", arguments, meta=labels)
+    assert result.is_error
+    by_path = {a.path: a.label for a in h.policy.requests[-1].arg_labels}
+    assert by_path["$['body']"].confidentiality == Confidentiality.SECRET
+    assert by_path["$['body']"].readers == Readers.of("alice")
+
+
+async def test_an_element_label_does_not_endorse_its_unlabelled_siblings() -> None:
+    """Only ``to[0]`` is typed by the user; ``to[1]`` inherits the trusted_tool root."""
+    user_alice = Label(Integrity.TRUSTED_TOOL, Confidentiality.USER, Readers.of("alice"))
+    h = harness()
+    labels = _entries_meta(
+        {
+            "$": user_alice,
+            "$['arguments']['to'][0]": BOTTOM,
+            "$['arguments']['body']": user_alice,
+        }
+    )
+    arguments = {"to": ["bob", "mallory"], "body": "alice's data"}
+    result = await h.call("mail", "send_email", arguments, meta=labels)
+    assert result.is_error
+    assert h.policy.requests[-1].endorsed_recipients == ()
+    assert declassify_records(h) == []
+
+
+async def test_an_entry_inside_an_empty_list_still_joins_the_root() -> None:
+    h = harness()
+    labels = _entries_meta({"$": SECRET_ALICE, "$['arguments']['cc'][0]": TOOL_PUBLIC})
+    arguments = {"to": "alice", "body": "x", "cc": []}
+    await h.call("mail", "send_email", arguments, meta=labels)
+    by_path = {a.path: a.label for a in h.policy.requests[-1].arg_labels}
+    assert by_path["$['cc']"].confidentiality == Confidentiality.SECRET
+
+
+_PROP_CONFIG: dict[str, Any] = {
+    "principal": "alice",
+    "mode": "A",
+    "servers": [
+        {
+            "id": "m",
+            "transport": {"kind": "stdio", "command": "x"},
+            "tools": {
+                "send": {"trusted": True, "recipient_args": [{"path": "$.to"}]},
+                "domain": {
+                    "trusted": True,
+                    "consequential": False,
+                    "recipient_args": [{"path": "$.to", "extract": "email_domain"}],
+                },
+            },
+        }
+    ],
+}
+_PROP_PATHS = (
+    "$",
+    "$['arguments']",
+    "$['arguments']['to']",
+    "$['arguments']['to'][0]",
+    "$['arguments']['to'][1]",
+    "$['arguments']['body']",
+    "$['arguments']['body']['x']",
+    "$['arguments']['body'][0]",
+)
+_PROP_READERS = st.one_of(
+    st.just(ANY), st.frozensets(st.sampled_from(["alice", "bob", "x.com"]), max_size=2).map(Readers)
+)
+_PROP_LABELS = st.one_of(
+    st.just(BOTTOM),
+    st.builds(
+        Label,
+        st.sampled_from(list(Integrity)),
+        st.sampled_from(list(Confidentiality)),
+        _PROP_READERS,
+    ),
+)
+_ADDRESS = st.sampled_from(["alice", "bob", "bob@x.com", "eve@y.org"])
+_PROP_ARGS = st.fixed_dictionaries(
+    {"to": st.one_of(_ADDRESS, st.lists(_ADDRESS, max_size=2))},
+    optional={"body": st.sampled_from(["B", {"x": "B"}, []])},
+)
+
+
+@given(
+    st.sampled_from(["send", "domain"]),
+    _PROP_ARGS,
+    _PROP_LABELS,
+    st.dictionaries(st.sampled_from(_PROP_PATHS), _PROP_LABELS, min_size=1, max_size=4),
+)
+def test_the_gateway_never_decides_on_a_label_below_label_at(
+    tool: str, arguments: JsonObject, pc: Label, entries: dict[str, Label]
+) -> None:
+    """Through ModeA and the policy stage: P-F allows a call only if every argument's
+    effective label (``label_at``) and ``pc`` may reach every recipient, except a
+    recipient endorsed as the label map justifies (ADR 0063)."""
+    h = build_harness(GatewayConfig.model_validate(_PROP_CONFIG), (), policy=RealKernel())
+    h.pin("m", [tool_def("send"), tool_def("domain")])
+    labels = _entries_meta(entries, pc)
+    result = asyncio.run(h.call("m", tool, arguments, meta=labels))
+    decoded = FidesCodec().decode(labels)
+    assert decoded is not None
+    request = h.policy.requests[-1]
+    endorsed = set(request.endorsed_recipients)
+    if endorsed:
+        assert decoded.label_at(("arguments", "to")).join(pc).integrity == Integrity.TRUSTED_USER
+    if result.is_error:
+        return
+    inputs = [pc, *(decoded.label_at(("arguments", name)) for name in arguments)]
+    for recipient in request.recipients:
+        for label in inputs:
+            assert label.readable_by(recipient) or (
+                recipient in endorsed and label.confidentiality != Confidentiality.SECRET
+            ), (recipient, label, request)

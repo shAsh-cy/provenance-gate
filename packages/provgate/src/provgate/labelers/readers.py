@@ -8,11 +8,15 @@ keys of an object). Integrity and confidentiality of an item are those the
 label map already gives it; only readers are set. They replace readers the
 spec left open (no reader named): the config refuses a spec that names
 readers anywhere in a result it reads items from, so per-item readers never
-replace a reader set the operator wrote. The root, which also labels the text
-rendering of the result, becomes the join of every element at ``items``
-(readers intersected): the object items with their readers, and any other
-element of the list with the label the spec gives it, so a plain value next
-to an object item is never readable by the parties that item names. The root
+replace a reader set the operator wrote. The parts of the result outside the
+items (siblings of the items or of an ancestor, such as a ``note`` next to
+``result``) keep the label the spec gives them: one that would inherit the
+root gets that label as its own entry, so the item readers never reach it.
+The root, which also labels the text rendering of the result, becomes the
+join of every element at ``items`` and of every part outside them (readers
+intersected): the object items with their readers, and any other element or
+part with the label the spec gives it, so a plain value next to an object
+item is never readable by the parties that item names. The root
 keeps its own integrity and confidentiality bound. A result without object
 items keeps its labels. It must not raise integrity, lower confidentiality,
 or read anything but the result.
@@ -23,7 +27,7 @@ from __future__ import annotations
 from mcp_relay.types import JsonObject, JsonValue, ToolResult
 
 from provgate.config import ReaderField, ResultReaders
-from provgate.jsonpath import Path, get, parse
+from provgate.jsonpath import Path, get, is_prefix, parse
 from provgate.labelers.base import label_map
 from provgate.labelmap import LabelMap
 from provgate.labels import UNPARSED_RECIPIENT, Label, Readers
@@ -47,16 +51,22 @@ class ItemReaders:
         self._principals = frozenset(spec.principals)
 
     def apply(self, labels: LabelMap, result: ToolResult) -> LabelMap:
-        """``labels`` with readers set per item and the root set to the join of the elements."""
-        items, others = self._find(result)
+        """``labels`` with readers set per item, the parts outside the items pinned to
+        their spec label, and the root set to the join of both."""
+        document = _document(result)
+        items, others = self._find(document)
         if not items:
             return labels
         entries = dict(labels.entries)
         for path, item in items:
             own = labels.own_at(path)
             entries[path] = Label(own.integrity, own.confidentiality, self._readers(item))
+        outside = [*others, *_outside(document, self._items)]
+        for path in outside:
+            if not any(p and is_prefix(p, path) for p, _ in labels.entries):
+                entries[path] = labels.root
         joined = Label.join_all(
-            [*(entries[p] for p, _ in items), *(labels.own_at(p) for p in others)]
+            [*(entries[p] for p, _ in items), *(labels.label_at(p) for p in outside)]
         )
         root = labels.root
         entries[()] = Label(
@@ -66,12 +76,8 @@ class ItemReaders:
         )
         return label_map(entries[()], entries)
 
-    def _find(self, result: ToolResult) -> tuple[list[tuple[Path, JsonObject]], list[Path]]:
+    def _find(self, document: JsonObject) -> tuple[list[tuple[Path, JsonObject]], list[Path]]:
         """The object items at ``items``, and the paths of the other elements of a list there."""
-        document: JsonObject = {
-            "content": list(result.content),
-            "structuredContent": result.structured_content,
-        }
         try:
             node = get(document, self._items)
         except (KeyError, IndexError):
@@ -89,6 +95,30 @@ class ItemReaders:
         for path, keys in self._fields:
             found.update(_named(item, path, keys))
         return Readers(frozenset(found))
+
+
+def _document(result: ToolResult) -> JsonObject:
+    return {"content": list(result.content), "structuredContent": result.structured_content}
+
+
+def _outside(document: JsonObject, items: Path) -> list[Path]:
+    """Paths of the siblings of ``items`` and of each of its ancestors: every part of
+    the result outside the items, except the text rendering (``$['content']``),
+    which the root labels."""
+    found: list[Path] = []
+    for depth in range(len(items)):
+        parent, step = items[:depth], items[depth]
+        try:
+            node = get(document, parent)
+        except (KeyError, IndexError):
+            return found
+        keys: list[str | int] = []
+        if isinstance(node, dict):
+            keys = [k for k in node if not (depth == 0 and k == "content")]
+        elif isinstance(node, list):
+            keys = list(range(len(node)))
+        found += [(*parent, k) for k in keys if k != step]
+    return found
 
 
 def _found(item: JsonObject, path: Path, keys: bool) -> list[str]:

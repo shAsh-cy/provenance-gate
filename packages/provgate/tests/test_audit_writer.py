@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import errno
 import json
+import logging
 import os
 import signal
 import stat
@@ -717,6 +718,47 @@ def test_a_failed_fsync_fails_the_log_and_keeps_the_head(
     reopened.append("context_reset", {"context_id": "after restart"})
     reopened.close()
     assert verify_dir(tmp_path, key).ok
+
+
+def test_the_writer_thread_logs_why_it_stopped_without_record_contents(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    log = AuditLog(tmp_path, WRITER, ManualClock())
+
+    def no_space(fd: int) -> None:
+        raise OSError(errno.ENOSPC, "no space left on device")
+
+    monkeypatch.setattr(writer.os, "fsync", no_space)
+    with caplog.at_level(logging.ERROR, logger=writer.__name__):
+        log.append("context_reset", {"context_id": "private-context"})
+        wait_until(lambda: log.failed)
+        assert log._thread is not None
+        log._thread.join(5)
+    monkeypatch.undo()
+    (message,) = [r.getMessage() for r in caplog.records if r.name == writer.__name__]
+    assert "OSError ENOSPC: no space left on device" in message
+    assert "private-context" not in message
+
+
+class _Interrupt(BaseException):
+    pass
+
+
+def test_an_interrupt_while_writing_fails_the_log_and_propagates(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    log = AuditLog(tmp_path, WRITER, ManualClock())
+    monkeypatch.setattr(writer.AuditLog, "_ensure_thread", lambda self: None)
+
+    def interrupted(fd: int) -> None:
+        raise _Interrupt
+
+    monkeypatch.setattr(writer.os, "fsync", interrupted)
+    log.append("context_reset", {"context_id": "a"})
+    with pytest.raises(_Interrupt):
+        log.flush()
+    monkeypatch.undo()
+    assert_failed_closed(log, tmp_path, None)
 
 
 def test_a_failed_write_on_flush_raises_to_the_caller(

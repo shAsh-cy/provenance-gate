@@ -13,7 +13,8 @@ Responsibility: two strategies behind one Protocol.
   block gets that ``pc`` on every argument: the client is inside the TCB and
   an unlabelled argument defaults to the control label (ADR 0021). Results
   do not change any state. It also gives each argument the label the client
-  sent for it, without the request root (see :func:`_own_label`): recipient
+  sent for it, its effective label in the label map (see :func:`_own_label`),
+  which joins the request root only into parts without an entry: recipient
   endorsement (ADR 0063) reads it, and so does P-F through
   :attr:`CallLabels.checked`.
 - Mode B (label-unaware client): every argument and the control label are the
@@ -45,7 +46,9 @@ _ARGUMENTS: Path = ("arguments",)
 @dataclass(frozen=True, slots=True)
 class CallLabels:
     args: tuple[ArgLabel, ...]
-    """Each argument's label joined with the request root (mode A) or the context label."""
+    """Each argument's label joined with the request root (mode A) or the context label.
+    Mode A bounds :attr:`checked` by its integrity; the policy, the call hash and the
+    decision record read :meth:`decided_on`."""
     control: Label
     own: tuple[ArgLabel, ...] = ()
     """Mode A: each argument's own label, which recipient endorsement reads. Empty in mode B."""
@@ -129,15 +132,21 @@ def _arg_label(decoded: LabelMap, name: str, pc: Label) -> Label:
 
 
 def _own_label(decoded: LabelMap, name: str, pc: Label) -> Label:
-    """Join of the entries on, above (below the root) or inside ``$['arguments'][name]``.
+    """The effective label of ``$['arguments'][name]`` (:meth:`LabelMap.label_at`).
 
-    The root is the client's summary of the whole request (in the fides-gateway
-    convention at least the join of its parts), so it says nothing about which
-    argument a value came from; the client is inside the TCB and its per-argument
-    entries are what it knows. Without such an entry this is :func:`_arg_label`.
+    That is the nearest entry at or above the argument, falling back to the root
+    (``$``), joined with every entry inside it. An argument with its own entry (or
+    one on ``$['arguments']``) is read without the root: the root is the client's
+    summary of the whole request (in the fides-gateway convention at least the
+    join of its parts), so it says nothing about which argument a value came
+    from, and the client is inside the TCB. An argument with entries only inside
+    it has unlabelled parts, which inherit the root, so the root is joined in as
+    ``label_at`` does. Without any entry for the argument this is
+    :func:`_arg_label`, the root joined with ``pc`` (ADR 0021).
     """
-    found = _found(decoded, name)
-    return Label.join_all(found) if found else _arg_label(decoded, name, pc)
+    if not _found(decoded, name):
+        return _arg_label(decoded, name, pc)
+    return decoded.label_at((*_ARGUMENTS, name))
 
 
 def _checked(args: tuple[ArgLabel, ...], own: tuple[ArgLabel, ...]) -> tuple[ArgLabel, ...]:
@@ -150,7 +159,7 @@ def _checked(args: tuple[ArgLabel, ...], own: tuple[ArgLabel, ...]) -> tuple[Arg
     its confidentiality would make each argument as secret as the most secret
     one and its readers as narrow as the narrowest, and the gateway would deny
     flows the runtime's pre-check allows (ADR 0063, Amended). An argument
-    without its own entry already has the root joined with ``pc``.
+    without an entry on or above it already has the root joined in.
     """
     return tuple(
         ArgLabel(o.path, o.label.join(Label(a.label.integrity, Confidentiality.PUBLIC, ANY)))

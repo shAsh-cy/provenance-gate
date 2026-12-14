@@ -9,7 +9,9 @@ most ``pin_ttl`` seconds old, listing the server again before forwarding when
 it is older, and refuse a tool that is unpinned or changed with a fixed error,
 recording the refusal as a decision (ADR 0060). Listings may complete out of
 order: one that began before the last applied listing may block a tool but
-never unblock one, so it cannot reopen a change a newer listing saw. A blocked
+never unblock one, so it cannot reopen a change a newer listing saw; its
+definitions are not kept, so the store's observation and later re-checks stay
+those of the newest listing. A blocked
 call checks the store again with the last listed manifest, so an approval made
 with ``provgate pin approve`` takes effect without a restart. It also answers ``tool_pinned`` for
 the labelers and the labelling stage.
@@ -107,6 +109,10 @@ class PinGate:
         return self._observe_late(server_id, tools)
 
     def _observe_late(self, server_id: str, tools: list[ToolDef]) -> PinStatus:
+        """Apply what a late listing blocks, but keep the applied listing's
+        definitions, in the gate and as the store's observation: a re-check
+        after ``pin approve`` and the manifest the operator approves are the
+        newest the gate has seen, not the stale ones."""
         before = self._statuses[server_id]
         identity = self._identities.identity(server_id)
         status = self._pins.observe(server_id, identity, tools)
@@ -120,7 +126,7 @@ class PinGate:
                 if t.name not in reopened or t.name in kept
             ]
             status = self._pins.observe(server_id, identity, tools)
-        self._tools[server_id] = tools
+        self._pins.observe(server_id, identity, self._tools[server_id])
         return self._apply(server_id, status)
 
     def _redacted(self, tool: ToolDef) -> ToolDef:

@@ -13,8 +13,11 @@ and is named in ``_meta[wire.APPROVAL_AUTO_DENIED]``. A call that carries
 ``ApprovalBroker.consume`` accepts that id for this exact call hash and
 context; otherwise it is decided as usual. A forwarded call whose approval
 was consumed carries the approval id in ``_meta[wire.APPROVAL_USED]``. The call hash covers the
-argument labels, the control label and the ``_meta`` that is forwarded
-upstream, so an approval covers exactly what the server receives. Gateway keys are removed from the
+argument labels the policy decides on (``CallLabels.decided_on``), the control
+label and the ``_meta`` that is forwarded upstream, so an approval covers
+exactly what the server receives and the labels it was asked for. The
+decision record carries the same argument labels, so replaying the policy on
+a record gives its verdict. Gateway keys are removed from the
 request ``_meta`` before it goes upstream, and the decision and context ids
 are added to the result. In mode A the request carries the recipients the
 user named (``Endorsement``, ADR 0063); a call that P-F allowed only because
@@ -99,7 +102,7 @@ class PolicyStage:
     async def on_call(self, call: ToolCall, call_next: CallNext) -> ToolResult:
         labels = self._control.labels_for(call)
         forwarded = replace(call, meta=upstream_meta(call.meta))
-        call_hash = self._hasher(forwarded, labels.args, labels.control)
+        call_hash = self._hasher(forwarded, labels.decided_on(), labels.control)
         decision_id = self._ids.new_id()
         approval_id = call.meta.get(wire.APPROVAL_ID)
         request = self._request(call, labels)
@@ -160,7 +163,7 @@ class PolicyStage:
                 tool=call.tool,
                 decision=decision,
                 control_label=labels.control,
-                arg_labels=labels.args,
+                arg_labels=labels.decided_on(),
                 call_hash=call_hash,
             )
         )

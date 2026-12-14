@@ -93,6 +93,40 @@ def test_malformed_extension_integrity_is_ignored(bad: object) -> None:
     assert decoded.root.integrity == Integrity.TRUSTED_TOOL
 
 
+_ALIASED_LABELS: list[tuple[str, JsonObject]] = [
+    ("$['arguments']['body']", {"integrity": "untrusted", "confidentiality": []}),
+    ("$.arguments.body", {"integrity": "trusted", "confidentiality": ["public"]}),
+]
+_ALIASED_EXTENSIONS: list[tuple[str, JsonObject]] = [
+    ("$['arguments']['body']", {"level": "public", "any": True, "integrity": "trusted_user"}),
+    ("$.arguments.body", {"level": "user", "any": False, "integrity": "trusted_tool"}),
+]
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_aliased_keys_for_one_path_are_joined_in_either_order(reverse: bool) -> None:
+    order = reversed if reverse else list
+    meta: JsonObject = {LABELS_KEY: dict(order(_ALIASED_LABELS))}
+    decoded = CODEC.decode(meta)
+    assert decoded is not None
+    body = decoded.as_dict()[("arguments", "body")]
+    assert body == Label(Integrity.UNTRUSTED, Confidentiality.SECRET, Readers(frozenset()))
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_aliased_extension_keys_are_joined_in_either_order(reverse: bool) -> None:
+    order = reversed if reverse else list
+    trusted_public = {"integrity": "trusted", "confidentiality": ["public"]}
+    meta: JsonObject = {
+        LABELS_KEY: {"$['arguments']['body']": trusted_public},
+        CONF_KEY: dict(order(_ALIASED_EXTENSIONS)),
+    }
+    decoded = CODEC.decode(meta)
+    assert decoded is not None
+    body = decoded.as_dict()[("arguments", "body")]
+    assert body == Label(Integrity.TRUSTED_TOOL, Confidentiality.USER, ANY)
+
+
 def test_non_public_any_encodes_as_no_reader() -> None:
     meta = CODEC.encode(LabelMap.whole(Label(Integrity.UNTRUSTED, Confidentiality.SECRET, ANY)))
     assert meta[LABELS_KEY] == {"$": {"integrity": "untrusted", "confidentiality": []}}

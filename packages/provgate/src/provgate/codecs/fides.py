@@ -20,6 +20,9 @@ Mapping (documented in docs/INTEROP.md):
 - fides-gateway has no confidentiality levels. Non-public data with readers ANY
   encodes as ``[]`` (no reader), so a fides-gateway consumer sees it as
   maximally confidential rather than public.
+- Keys that spell the same path (``$.a.b`` and ``$['a']['b']``) are one entry:
+  their labels are joined, and so are their extension entries (the higher
+  level, ANY only if every key says so, the lower integrity).
 - We carry the exact level, the ANY marker and the exact integrity in our own
   key ``_meta["io.github.shash-cy.provgate/confidentiality"]`` (path to
   ``{"level": ..., "any": bool, "integrity": ...}``). Without it, a reader list other than
@@ -33,7 +36,7 @@ from __future__ import annotations
 from mcp_relay.types import JsonObject, JsonValue
 
 from provgate.codecs.base import CodecError
-from provgate.jsonpath import JsonPathError, format_path, parse
+from provgate.jsonpath import JsonPathError, Path, format_path, parse
 from provgate.labelmap import LabelMap
 from provgate.labels import ANY, Confidentiality, Integrity, Label, Readers
 
@@ -55,15 +58,16 @@ class FidesCodec:
             raise CodecError("label block must be a non-empty object")
         extensions = _extensions(meta.get(CONF_KEY))
         integrities = _integrities(meta.get(CONF_KEY))
-        entries = {}
+        entries: dict[Path, Label] = {}
         for key, raw in block.items():
             try:
                 path = parse(key)
             except JsonPathError as exc:
                 raise CodecError("label key is not a singular JSONPath") from exc
             key_path = format_path(path)
-            label = _decode_label(raw, extensions.get(key_path))
-            entries[path] = _refine(label, integrities.get(key_path))
+            label = _refine(_decode_label(raw, extensions.get(key_path)), integrities.get(key_path))
+            # Two keys that spell the same path (``$.a`` and ``$['a']``) are joined.
+            entries[path] = entries[path].join(label) if path in entries else label
         if () not in entries:
             entries[()] = Label.join_all(entries.values())
         return LabelMap(
@@ -116,9 +120,13 @@ def _extensions(raw: JsonValue) -> dict[str, tuple[Confidentiality, bool]]:
         if not isinstance(level, str) or level.upper() not in Confidentiality.__members__:
             continue
         try:
-            out[format_path(parse(key))] = (Confidentiality.from_wire(level), any_marker is True)
+            path = format_path(parse(key))
         except JsonPathError:
             continue
+        found = (Confidentiality.from_wire(level), any_marker is True)
+        seen = out.get(path)
+        # Aliased keys for one path: the higher level, ANY only if both say so.
+        out[path] = found if seen is None else (max(seen[0], found[0]), seen[1] and found[1])
     return out
 
 
@@ -134,9 +142,12 @@ def _integrities(raw: JsonValue) -> dict[str, Integrity]:
         if not isinstance(integrity, str) or integrity.upper() not in Integrity.__members__:
             continue
         try:
-            out[format_path(parse(key))] = Integrity.from_wire(integrity)
+            path = format_path(parse(key))
         except JsonPathError:
             continue
+        found = Integrity.from_wire(integrity)
+        # Aliased keys for one path: the lower integrity.
+        out[path] = min(out.get(path, found), found)
     return out
 
 

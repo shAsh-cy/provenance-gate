@@ -174,6 +174,67 @@ def test_a_plain_value_next_to_an_object_item_is_not_widened() -> None:
     assert found.label_at(("content", 0, "text")).readers == Readers.of()
 
 
+def test_a_sibling_outside_the_items_keeps_its_spec_label() -> None:
+    """A ``note`` next to ``result`` is not an item: its readers stay those of the
+    spec, and the root and the text rendering include it."""
+    to_mallory = ResultReaders.model_validate(
+        {"items": "$['structuredContent']['result']", "fields": [{"path": "$.to"}]}
+    )
+    structured: JsonObject = {"result": [{"to": ["mallory"]}], "note": "private"}
+    data = ToolResult(content=[{"type": "text", "text": "T"}], structured_content=structured)
+    found = ItemReaders(to_mallory).apply(LabelMap.whole(USER), data)
+    assert found.as_dict()[(*RESULT, 0)].readers == Readers.of("mallory")
+    assert found.label_at(("structuredContent", "note")) == USER
+    assert not found.label_at(("structuredContent", "note")).readable_by("mallory")
+    assert not found.label_at(("content", 0, "text")).readable_by("mallory")
+    assert found.root.readers == Readers.of()
+
+
+def _labelled(spec: ToolSpec, structured: JsonObject) -> LabelMap:
+    data = ToolResult(content=[{"type": "text", "text": "T"}], structured_content=structured)
+    return DefaultLabeler(spec, Pinned()).label(ToolCall("s", "t", {}, "ctx", "1", {}), data, spec)
+
+
+@pytest.mark.parametrize("with_readers", [False, True])
+def test_a_secret_field_raises_the_text_rendering(with_readers: bool) -> None:
+    """The text renders the structured content, so it is at least as confidential as
+    every part of it, also one only a ``result_paths`` entry marks."""
+    readers = {
+        "result_readers": {
+            "items": "$['structuredContent']['result']",
+            "fields": [{"path": "$.to"}],
+        }
+    }
+    spec = ToolSpec.model_validate(
+        {
+            "consequential": False,
+            "result": {"confidentiality": "public"},
+            "result_paths": {
+                "$['structuredContent']['result'][0]['ssn']": {"confidentiality": "secret"}
+            },
+            **(readers if with_readers else {}),
+        }
+    )
+    found = _labelled(spec, {"result": [{"to": ["mallory"], "ssn": "123"}]})
+    text = found.label_at(("content", 0, "text"))
+    assert text.confidentiality == Confidentiality.SECRET
+    assert not text.readable_by("mallory")
+
+
+def test_the_text_rendering_is_unchanged_when_it_already_covers_the_structure() -> None:
+    spec = ToolSpec.model_validate(
+        {
+            "consequential": False,
+            "trusted": True,
+            "result": {"confidentiality": "user"},
+            "result_readers": MAIL.model_dump(),
+        }
+    )
+    found = _labelled(spec, {"result": [mail("ann@x", [ME])]})
+    assert ("content",) not in found.as_dict()
+    assert found.label_at(("content", 0, "text")) == found.root
+
+
 def test_reader_paths_with_result_readers_are_refused() -> None:
     """Per-item readers replace readers the spec leaves open; a spec that names readers
     for a part of the result would have them replaced, so it is refused."""
