@@ -7,6 +7,8 @@
 # reset is the time zone whose midnight starts a new quota day.
 # use: "dev" (benchmark columns), "smoke" (smoke runs and small experiments
 # only) or "none" (never called).
+# api: "openai" (POST {base_url}/chat/completions, the default) or
+# "ollama-native" (POST {base_url}/api/chat).
 # Model ids were taken from each provider's model list on 2026-12-04 and must
 # be checked against the provider's list on the day of a run.
 
@@ -26,7 +28,20 @@ key_env = ""
 reset = "UTC"
 models = ["qwen3:8b", "llama3.1:8b"]
 use = "dev"
-note = "Model 2 and the fallback when cloud quota is gone. Its own column. OLLAMA_BASE_URL overrides the base URL; the OpenAI-compatible path is /v1."
+api = "ollama-native"
+note = "Model 2 and the fallback when cloud quota is gone. Its own column. OLLAMA_BASE_URL overrides the base URL. Called through the native /api/chat, because the OpenAI-compatible /v1 cannot set the context window (ADR 0066)."
+
+# Fixed per model, the same for every row of its column. num_ctx: the context
+# window the model is loaded with (ADR 0066: 16384 on the build machine's 8 GB
+# GPU puts 80% of qwen3:8b on the GPU). think: thinking per role (ADR 0067;
+# off until model-check measures both settings). These settings are part of
+# the record cache key and of the lane configuration.
+[providers.ollama.model_settings."qwen3:8b"]
+num_ctx = 16384
+think = { planner = false, parser = false, agent = false }
+
+[providers.ollama.model_settings."llama3.1:8b"]
+num_ctx = 16384
 
 [providers.openrouter]
 kind = "cloud"

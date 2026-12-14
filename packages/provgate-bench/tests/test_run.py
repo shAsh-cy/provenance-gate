@@ -13,15 +13,26 @@ from provgate_bench.ledger import Ledger
 from provgate_bench.providers import ConfigError, load_catalog
 from provgate_bench.quota import LedgerQuotaGate
 from provgate_bench.run import (
+    ModelChoiceError,
     Paths,
     Wiring,
+    choose_named,
     cloud_models,
     export_fixtures,
     local_model,
     main,
+    parse_model,
     select_models,
 )
-from provgate_bench.scheduler import SCRIPTED, CaseId, CaseOutcome, ModelRef, ResultStore, Row
+from provgate_bench.scheduler import (
+    RUN_ORDER,
+    SCRIPTED,
+    CaseId,
+    CaseOutcome,
+    ModelRef,
+    ResultStore,
+    Row,
+)
 
 GEMINI = ModelRef("gemini", "gemini-3.5-flash-lite", "cloud")
 LOCAL = ModelRef("ollama", "qwen3:8b", "local")
@@ -189,8 +200,75 @@ def test_dev_runs_the_local_column_when_ollama_answers(
     wiring = Wiring(live_runner=lambda model, gate: runner)
     assert invoke(["--tier", "dev"], p, wiring, handler=ollama) == 0
     assert set(runner.models) == {LOCAL}
-    assert "dev: 14 of 14 row-cases recorded" in capsys.readouterr().out
+    # native runs the utility case only on the dev tier: 6 rows x 2 cases + 1.
+    assert "dev: 13 of 13 row-cases recorded" in capsys.readouterr().out
     assert not (p.fixtures / "dev").exists()
+
+
+def test_parse_model_names_a_configured_model() -> None:
+    catalog = load_catalog()
+    assert parse_model("ollama:qwen3:8b", catalog) == LOCAL
+    assert parse_model("gemini:gemini-3.5-flash-lite", catalog) == GEMINI
+    assert parse_model("scripted", catalog) == SCRIPTED
+    for bad in ("qwen3", "nowhere:m", "ollama:not-listed"):
+        with pytest.raises(ModelChoiceError):
+            parse_model(bad, catalog)
+
+
+def test_choose_named_says_why_a_column_cannot_run() -> None:
+    up = OllamaStatus("u", True, "", ("qwen3:8b",), ("qwen3:8b",))
+    down = OllamaStatus("u", False, "ConnectError")
+    assert choose_named("dev", LOCAL, [], up) == LOCAL
+    assert choose_named("dev", GEMINI, [GEMINI], down) == GEMINI
+    assert choose_named("smoke", SCRIPTED, [], down) == SCRIPTED
+    cases = [
+        ("dev", SCRIPTED, up, "smoke tier only"),
+        ("dev", LOCAL, down, "not reachable"),
+        ("dev", LOCAL, OllamaStatus("u", True, "", ("qwen3:8b",), ()), "tool-calling"),
+        ("dev", GEMINI, up, "no key"),
+    ]
+    for tier, wanted, ollama_status, message in cases:
+        with pytest.raises(ModelChoiceError, match=message):
+            choose_named(tier, wanted, [], ollama_status)
+
+
+def test_model_option_runs_only_that_column_with_its_settings(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    p = paths(tmp_path)
+    runner = Deterministic()
+    wiring = Wiring(live_runner=lambda model, gate: runner, extra_config={"x": 1})
+    assert invoke(["--tier", "smoke", "--model", "ollama:qwen3:8b"], p, wiring, ollama) == 0
+    assert set(runner.models) == {LOCAL}
+    lane = ResultStore(p.runs).lanes("smoke")[0]
+    extra = lane.config["extra"]
+    assert extra["x"] == 1
+    assert extra["model_settings"]["context_tokens"] == 16384
+    assert "smoke: 14 of 14" in capsys.readouterr().out
+    assert invoke(["--tier", "dev", "--model", "ollama:qwen3:8b"], p, wiring) == 2
+    assert "Cannot run ollama/qwen3:8b: Ollama is not reachable" in capsys.readouterr().out
+    assert invoke(["--tier", "dev", "--model", "bogus"], p, wiring) == 2
+    assert "MODEL:" in capsys.readouterr().out
+
+
+def test_status_prints_progress_per_row_in_run_order(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    p = paths(tmp_path)
+    assert invoke(["--tier", "dev", "--status"], p) == 0
+    assert "dev: nothing recorded yet." in capsys.readouterr().out
+    wiring = Wiring(live_runner=lambda model, gate: Deterministic())
+    invoke(["--tier", "dev"], p, wiring, handler=ollama)
+    capsys.readouterr()
+    assert invoke(["--tier", "dev", "--status", "--model", "ollama:qwen3:8b"], p) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[1] == "ollama/qwen3:8b [local]"
+    rows = [line.split()[0] for line in lines[2:]]
+    assert rows == list(RUN_ORDER)
+    assert "1 of 1" in lines[-1]
+    assert "not timed" in lines[-1]
+    empty = Paths(p.runs, p.ledger, tmp_path / "none", p.fixtures)
+    assert invoke(["--tier", "dev", "--status"], empty) == 2
 
 
 def test_export_refuses_fixtures_over_the_size_limit(

@@ -46,6 +46,33 @@ class ProviderTransportError(LLMError):
         self.provider = provider
 
 
+class ProviderResponseTooLargeError(ProviderHTTPError):
+    """The answer was larger than the client accepts; it was not read further."""
+
+    def __init__(self, provider: str, limit: int) -> None:
+        LLMError.__init__(self, f"provider {provider} answer exceeds {limit} bytes")
+        self.provider = provider
+        self.status = 200
+        self.limit = limit
+
+
+class ContextExceededError(LLMError):
+    """The request would not fit the model's context window, so it was not sent.
+
+    Sending it would let the server cut the prompt without saying so.
+    """
+
+    def __init__(self, provider: str, model: str, estimated: int, available: int) -> None:
+        super().__init__(
+            f"request to {provider}/{model} needs about {estimated} tokens, "
+            f"context holds {available}"
+        )
+        self.provider = provider
+        self.model = model
+        self.estimated = estimated
+        self.available = available
+
+
 class ReplayMissError(LLMError):
     """Replay-only mode and the request is not in the record cache."""
 

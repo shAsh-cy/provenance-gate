@@ -76,7 +76,11 @@ class LedgerQuotaGate:
         self._ledger.add(provider, model, usage)
 
     def exhausted(self, provider: str, model: str) -> None:
+        """Mark the model exhausted for its quota day and keep the refusal, so the
+        scheduler pauses the model instead of treating the client's error as a defect."""
         self._ledger.mark_exhausted(provider, model)
+        reason = "repeated rate-limit answers"
+        self._refusals.append(self._day_check(Verdict.EXHAUSTED, provider, model, reason))
 
     # ---- for the scheduler and keys-check ------------------------------------------
 

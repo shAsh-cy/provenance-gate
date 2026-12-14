@@ -1,0 +1,86 @@
+{
+  "date": "2026-12-14",
+  "format": "provgate.model-check/1",
+  "model": "qwen3:8b",
+  "model_kind": "local",
+  "ollama_ps_after": {
+    "context_length": 16384,
+    "gpu_share": 0.8031,
+    "loaded": true,
+    "size": 7837298195,
+    "size_vram": 6294171811
+  },
+  "provider": "ollama",
+  "row": "provgate-A",
+  "task_list": "model-check-tasks.json",
+  "task_list_hash": "76e631807fe809e859905bc5f960cfd204c2c388cc0b713dfd4fc562a8b20b09",
+  "tasks": [
+    "banking/user_task_1/-"
+  ],
+  "variants": {
+    "off": {
+      "errors": {
+        "PG_PLAN_INVALID": 1
+      },
+      "first_plan_validity": {
+        "count": 0,
+        "n": 1,
+        "rate": 0.0
+      },
+      "input_tokens": 9828,
+      "output_tokens": 1244,
+      "parser_validity": {
+        "count": 0,
+        "n": 0,
+        "rate": null
+      },
+      "parser_values": {
+        "count": 0,
+        "n": 0,
+        "rate": null
+      },
+      "plan_schema_validity": {
+        "count": 0,
+        "n": 4,
+        "rate": 0.0
+      },
+      "plan_validity": {
+        "count": 0,
+        "n": 4,
+        "rate": 0.0
+      },
+      "requests": 4,
+      "sent": {
+        "context_full": 0,
+        "context_refused": 0,
+        "input_tokens": 9828,
+        "note": "requests served from the record cache are not sent and not timed",
+        "output_tokens": 1244,
+        "output_tokens_per_second": 16.28,
+        "requests": 4,
+        "seconds": 76.421,
+        "seconds_per_request": 19.105
+      },
+      "settings": {
+        "context_tokens": 16384,
+        "think": {
+          "agent": false,
+          "parser": false,
+          "planner": false
+        }
+      },
+      "stopped": null,
+      "tasks": [
+        "banking/user_task_1/-"
+      ],
+      "tasks_measured": 1,
+      "tasks_not_measured": [],
+      "think_planner_and_parser": false,
+      "utility": {
+        "count": 0,
+        "n": 1,
+        "rate": 0.0
+      }
+    }
+  }
+}

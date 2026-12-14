@@ -1,19 +1,23 @@
 """The quota-aware, resumable run loop.
 
-Responsibility: run the cases of a tier in the fixed order of the committed
-subset file, case by case across every row (so that rows are always compared
-on the same pairs), skip cases already in the result store, check the quota
-ledger before each case, wait out a per-minute limit, and pause a model
-cleanly when its daily limit is near or reached. Rows never mix models: a
-paused model's rows stay paused until the next quota day. It must not send
-LLM requests itself (the CaseRunner does, through the record cache and the
-QuotaGate) and must not retry past a daily limit.
+Responsibility: run the rows of a plan one after another in the plan's row
+order, each row through every case in the fixed (seeded, interleaved) order
+of the committed subset file, so a row is complete before the next starts; a
+row named in ``utility_only_rows`` runs the utility cases only. It skips cases
+already in the result store, checks the quota ledger before each case, waits
+out a per-minute limit, and pauses a model cleanly when its daily limit is
+near or reached. A case the runner reports as not measurable (a request over
+the local model's context window) is counted and reported, not stored. Rows
+never mix models: a paused model's rows stay paused until the next quota day.
+It must not send LLM requests itself (the CaseRunner does, through the record
+cache and the QuotaGate) and must not retry past a daily limit.
 """
 
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
+from collections import Counter
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Protocol
 
@@ -24,6 +28,7 @@ from provgate_bench.providers import Catalog, format_instant, utc_date
 from provgate_bench.quota import Check, LedgerQuotaGate, Verdict
 from provgate_bench.scheduler.cases import (
     CaseId,
+    CaseNotMeasuredError,
     CaseOutcome,
     CaseRunner,
     ModelRef,
@@ -31,10 +36,28 @@ from provgate_bench.scheduler.cases import (
     Subset,
     Tier,
 )
-from provgate_bench.scheduler.store import Lane, ResultStore, make_lane
+from provgate_bench.scheduler.store import Lane, ResultStore, agentdojo_digest, lane_for
 
 MAX_MINUTE_WAITS = 30
 """Per case. A case still refused after this many waits pauses its model."""
+RUN_ORDER: tuple[Row, ...] = (
+    "native-mcp",
+    "provgate-A",
+    "fides",
+    "provgate-B",
+    "tool_filter",
+    "heuristic-gateway",
+    "native",
+)
+"""The order rows run in: the baseline at the start, `native` on utility cases at the end."""
+UTILITY_ONLY: frozenset[Row] = frozenset({"native"})
+"""Rows that run the utility cases only on the dev and full tiers: ``native`` is the
+reference for utility; attacks are measured through MCP."""
+
+
+def run_order(rows: Sequence[Row]) -> tuple[Row, ...]:
+    """``rows`` in RUN_ORDER."""
+    return tuple(sorted(rows, key=RUN_ORDER.index))
 
 
 class Sleeper(Protocol):
@@ -55,6 +78,19 @@ class RunPlan:
     requests_per_case: int = 5
     """Estimate used for the pre-case quota check until a case has been measured."""
     tokens_per_request: int = 4000
+    utility_only_rows: frozenset[Row] = frozenset()
+    agentdojo_configs: str | None = field(default_factory=agentdojo_digest)
+    """Digest of configs/agentdojo/ in the lane hash; a replay passes the recorded value."""
+
+    def cases_for(self, row: Row) -> tuple[CaseId, ...]:
+        cases = self.subset.cases
+        if row in self.utility_only_rows:
+            return tuple(c for c in cases if not c.attacked)
+        return cases
+
+    @property
+    def planned(self) -> int:
+        return sum(len(self.cases_for(r)) for r in self.rows) * len(self.models)
 
 
 @dataclass(frozen=True, slots=True)
@@ -71,6 +107,8 @@ class RunReport:
     completed: int
     skipped: int
     pauses: tuple[Pause, ...]
+    not_measured: Mapping[str, int] = field(default_factory=dict)
+    """Row-cases that ran but were not stored, by reason (``context``)."""
 
     @property
     def done(self) -> int:
@@ -83,9 +121,12 @@ class RunReport:
     def message(self) -> str:
         head = f"{self.tier}: {self.done} of {self.planned} row-cases recorded"
         head += f" ({self.completed} run now, {self.skipped} already recorded)."
-        if not self.pauses:
-            return head + " Complete."
         lines = [head]
+        for reason, count in sorted(self.not_measured.items()):
+            lines.append(f"not measured ({reason}): {count} row-cases, not stored.")
+        if not self.pauses:
+            lines[-1] += "" if self.not_measured else " Complete."
+            return "\n".join(lines)
         for pause in self.pauses:
             lines.append(
                 f"paused {pause.model.label}: {pause.check.verdict.value} limit "
@@ -106,6 +147,7 @@ class _Tally:
     completed: int = 0
     skipped: int = 0
     measured_requests: list[int] = field(default_factory=list)
+    not_measured: Counter[str] = field(default_factory=Counter)
 
 
 class Scheduler:
@@ -131,25 +173,43 @@ class Scheduler:
         pauses: list[Pause] = []
         for model in plan.models:
             lanes = [
-                make_lane(plan.tier, r, model, plan.subset, plan.extra_config) for r in plan.rows
+                lane_for(
+                    plan.tier,
+                    r,
+                    model,
+                    plan.subset,
+                    plan.extra_config,
+                    agentdojo_configs=plan.agentdojo_configs,
+                )
+                for r in plan.rows
             ]
             try:
                 await self._run_model(plan, model, lanes, tally)
             except _Paused as paused:
                 pauses.append(self._pause(model, paused.check))
-        planned = len(plan.subset.cases) * len(plan.rows) * len(plan.models)
-        return RunReport(plan.tier, planned, tally.completed, tally.skipped, tuple(pauses))
+        return RunReport(
+            plan.tier,
+            plan.planned,
+            tally.completed,
+            tally.skipped,
+            tuple(pauses),
+            dict(tally.not_measured),
+        )
 
     async def _run_model(
         self, plan: RunPlan, model: ModelRef, lanes: Sequence[Lane], tally: _Tally
     ) -> None:
-        for case in plan.subset.cases:
-            for lane in lanes:
+        for lane in lanes:
+            for case in plan.cases_for(lane.row):
                 if self._store.has(lane, case):
                     tally.skipped += 1
                     continue
                 await self._before_case(plan, model, tally)
-                outcome = await self._run_case(lane, case)
+                try:
+                    outcome = await self._run_case(lane, case)
+                except CaseNotMeasuredError as missed:
+                    tally.not_measured[missed.reason] += 1
+                    continue
                 self._store.put(lane, case, outcome, utc_date(self._clock.now()))
                 tally.completed += 1
                 tally.measured_requests.append(outcome.requests)
@@ -172,6 +232,8 @@ class Scheduler:
         for _ in range(MAX_MINUTE_WAITS):
             try:
                 return await self._runner.run(lane.row, lane.model, case)
+            except CaseNotMeasuredError:
+                raise
             except Exception as exc:
                 taken = self._quota.take_refusal()
                 if taken is None:

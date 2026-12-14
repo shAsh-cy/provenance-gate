@@ -216,7 +216,7 @@ Caught 17 of 17. Mutants 01 to 08 and 10 to 17 come from the fresh-clone `make f
 Request-path code is exercised by the test harness. Not exercised:
 
 - `.github/workflows/ci.yml`, `release.yml` (Sigstore, SLSA), `deploy.yml` and `wrangler.jsonc`: written, never run (no remote).
-- The OpenAI-compatible LLM client against a real provider: tested only against a mocked HTTP transport. The Gemini, Groq, OpenRouter and Ollama configurations have never answered a request.
+- The LLM client against the real cloud providers: it runs over HTTP against a local stub provider in `make check` (the answer shapes Gemini, OpenRouter, Groq and Ollama document, 429 with Retry-After, slow, malformed and oversized answers), with the quota ledger, the scheduler and the real pipelines. Each live service's actual answers and quirks are untested: no key is configured. Gemini 3 thought signatures are not sent back. Ollama has answered through the bridge (ADR 0065); see `docs/BENCHMARK.md`.
 - `make bench-dev` with a real model, and building replay scenarios from model recordings (ADR 0055): tested only with a stand-in model recorded from ScriptedLLM.
 - The Live view against a gateway from a deployed origin: exercised only from `vite preview` and Playwright fixtures.
 - Sandbox on kernels without Landlock ABI 3 or without unprivileged user namespaces: the refusal paths are unit-tested with injected capabilities, not run on such a kernel.

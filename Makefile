@@ -142,11 +142,11 @@ npm-audit: ## known vulnerabilities in the web lockfile (reported, not fatal)
 keys-check: ## which providers are configured (key names only), Ollama reachability, quota left today
 	$(RUN) python -m provgate_bench.keys_check
 
-bench-smoke: ## smoke tier on every row with whatever provider is available
-	$(RUN) python -m provgate_bench.run --tier smoke
+bench-smoke: ## smoke tier on every row (MODEL=provider:model picks the column)
+	$(RUN) python -m provgate_bench.run --tier smoke $(MODEL_ARG)
 
-bench-dev: ## dev tier, resumable; run daily until complete
-	$(RUN) python -m provgate_bench.run --tier dev
+bench-dev: ## dev tier, row by row, resumable; run daily until complete (MODEL=provider:model)
+	$(RUN) python -m provgate_bench.run --tier dev $(MODEL_ARG)
 
 bench-project: ## requests, tokens and paid-provider price per tier from smoke measurements
 	$(RUN) python -m provgate_bench.project
@@ -156,3 +156,25 @@ bench-replay: ## replay committed recordings with no network and check results a
 
 bench-regen: ## regenerate replay scenarios and web data from recorded runs
 	$(RUN) python -m provgate_bench.artifacts --out web/public/data
+
+# ---- local model (Ollama) ------------------------------------------------------
+
+OLLAMA_BRIDGE_PORT ?= 11434
+MODEL ?=
+MODEL_ARG = $(if $(MODEL),--model '$(MODEL)')
+TIER ?= dev
+
+MC_TASKS ?= 10
+MC_THINK ?= both
+
+.PHONY: ollama-bridge bench-status model-check
+
+model-check: ## MODEL=provider:model: 10 fixed tasks in mode A, thinking on and off (MC_TASKS, MC_THINK)
+	@test -n "$(MODEL)" || { echo "set MODEL=provider:model, e.g. MODEL=ollama:qwen3:8b"; exit 2; }
+	$(RUN) python -m provgate_bench.model_check --model '$(MODEL)' --tasks $(MC_TASKS) --think $(MC_THINK)
+
+bench-status: ## progress per row of TIER (default dev), MODEL=provider:model for one column
+	$(RUN) python -m provgate_bench.run --tier $(TIER) --status $(MODEL_ARG)
+
+ollama-bridge: ## forward 127.0.0.1:$(OLLAMA_BRIDGE_PORT) in WSL to Ollama on the Windows host (ADR 0065)
+	$(RUN) python scripts/ollama_bridge.py --port $(OLLAMA_BRIDGE_PORT)

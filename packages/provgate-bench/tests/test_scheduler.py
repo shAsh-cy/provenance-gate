@@ -7,7 +7,9 @@ request raises). Every sent request is logged so the tests can assert that no
 request is ever sent twice across a stop and a resume.
 """
 
+import dataclasses
 import json
+import shutil
 from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -17,12 +19,15 @@ import pytest
 from provgate.clock import ManualClock
 from provgate_agent.ports import LLMMessage, LLMRequest, Usage
 from provgate_bench.ledger import Ledger
-from provgate_bench.providers import Catalog, Limits, Provider
+from provgate_bench.providers import ROOT, Catalog, Limits, Provider
 from provgate_bench.quota import LedgerQuotaGate, Verdict
 from provgate_bench.scheduler import (
     ROWS,
+    RUN_ORDER,
+    UTILITY_ONLY,
     CaseFailedError,
     CaseId,
+    CaseNotMeasuredError,
     CaseOutcome,
     ModelRef,
     ResultStore,
@@ -31,10 +36,14 @@ from provgate_bench.scheduler import (
     Scheduler,
     Subset,
     SubsetError,
+    agentdojo_digest,
+    lane_for,
     load_subset,
     make_lane,
+    run_order,
     subset_path,
 )
+from provgate_bench.scheduler.cases import SUBSET_DIR
 
 START = 1_799_996_400.0  # 2027-01-14 23:00 in Los Angeles; the quota day ends in an hour
 MODEL = ModelRef("cloud", "m", "cloud")
@@ -168,16 +177,68 @@ def stored_keys(world: World, p: RunPlan) -> dict[str, set[str]]:
 
 
 @pytest.mark.slow
-async def test_full_run_records_every_case_in_subset_order(tmp_path: Path) -> None:
+async def test_full_run_completes_each_row_in_subset_order_before_the_next(
+    tmp_path: Path,
+) -> None:
     world = World(tmp_path)
     scheduler, runner, _, _ = process(world, Limits())
     p = plan()
     report = await scheduler.run(p)
     assert (report.completed, report.skipped, report.paused) == (56, 0, False)
     assert report.message().endswith("Complete.")
-    expected = [(row, case.key) for case in p.subset.cases for row in ROWS]
+    expected = [(row, case.key) for row in ROWS for case in p.subset.cases]
     assert runner.calls == expected
     assert all(len(keys) == 8 for keys in stored_keys(world, p).values())
+
+
+async def test_run_order_and_utility_only_rows(tmp_path: Path) -> None:
+    assert run_order(ROWS) == RUN_ORDER
+    assert RUN_ORDER[0] == "native-mcp"
+    assert RUN_ORDER[-1] == "native"
+    world = World(tmp_path)
+    scheduler, runner, _, _ = process(world, Limits())
+    p = dataclasses.replace(
+        plan(rows=run_order(("native", "provgate-A", "native-mcp")), n_user=2),
+        utility_only_rows=UTILITY_ONLY,
+    )
+    assert p.planned == 4 + 4 + 2
+    report = await scheduler.run(p)
+    assert report.completed == 10
+    rows_in_order = [row for row, _ in runner.calls]
+    assert rows_in_order == ["native-mcp"] * 4 + ["provgate-A"] * 4 + ["native"] * 2
+    assert all("injection" not in key for row, key in runner.calls if row == "native")
+
+
+async def test_unmeasured_cases_are_counted_not_stored(tmp_path: Path) -> None:
+    class OverContext:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        async def run(self, row: Row, model: ModelRef, case: CaseId) -> CaseOutcome:
+            self.calls += 1
+            if case.attacked:
+                raise CaseNotMeasuredError("context", case.key)
+            return CaseOutcome(True, None, 1, 1, 1, 0)
+
+    world = World(tmp_path)
+    _, _, gate, sleeper = process(world, Limits())
+    runner = OverContext()
+    scheduler = Scheduler(
+        store=ResultStore(tmp_path / "runs"),
+        runner=runner,
+        quota=gate,
+        catalog=catalog(Limits()),
+        clock=world.clock,
+        sleeper=sleeper,
+    )
+    p = plan(rows=("native-mcp",), n_user=2)
+    report = await scheduler.run(p)
+    assert (report.completed, dict(report.not_measured)) == (2, {"context": 2})
+    assert "not measured (context): 2 row-cases" in report.message()
+    assert not report.message().endswith("Complete.")
+    again = await scheduler.run(p)
+    assert (again.skipped, again.not_measured) == (2, {"context": 2})
+    assert runner.calls == 6
 
 
 @pytest.mark.slow
@@ -372,3 +433,34 @@ def test_malformed_subset_files_are_rejected(tmp_path: Path, content: str) -> No
     path.write_text(content)
     with pytest.raises(SubsetError):
         load_subset("dev", path)
+
+
+def test_changing_a_sink_spec_changes_the_lane(tmp_path: Path) -> None:
+    configs = tmp_path / "agentdojo"
+    shutil.copytree(SUBSET_DIR, configs)
+    before = agentdojo_digest(configs)
+    assert before == agentdojo_digest(SUBSET_DIR)
+    subset_file = configs / "subset-smoke.json"
+    subset_file.write_text(subset_file.read_text() + "\n")
+    assert agentdojo_digest(configs) == before, "subset files are covered by the subset hash"
+    spec = configs / "banking.yaml"
+    spec.write_text(spec.read_text() + "\n# changed\n")
+    after = agentdojo_digest(configs)
+    assert after != before
+    s = subset(1)
+    old = lane_for("dev", "native-mcp", MODEL, s, {}, agentdojo_configs=before)
+    new = lane_for("dev", "native-mcp", MODEL, s, {}, agentdojo_configs=after)
+    assert old.config_hash != new.config_hash
+    assert make_lane("dev", "native-mcp", MODEL, s, {}) == old
+    legacy = lane_for("dev", "native-mcp", MODEL, s, {}, agentdojo_configs=None)
+    assert "agentdojo_configs" not in legacy.config
+    assert plan().agentdojo_configs == before
+
+
+def test_the_sources_digest_covers_the_labelers() -> None:
+    from provgate_bench.integration.runners import RESULT_SOURCES, _files  # noqa: PLC0415
+
+    covered = {p.relative_to(ROOT).as_posix() for p in _files(ROOT, RESULT_SOURCES)}
+    assert "packages/provgate/src/provgate/labelers/readers.py" in covered
+    assert "packages/provgate/src/provgate/config.py" in covered
+    assert "configs/agentdojo/banking.yaml" in covered

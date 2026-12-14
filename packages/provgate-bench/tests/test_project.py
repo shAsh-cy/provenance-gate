@@ -7,6 +7,8 @@ import pytest
 from provgate_bench.project import (
     ESTIMATE,
     FULL_CASES,
+    SpeedSources,
+    TierSize,
     days_needed,
     main,
     measured_per_row,
@@ -14,6 +16,7 @@ from provgate_bench.project import (
     price,
     project,
     render,
+    wall_time,
 )
 from provgate_bench.providers import Limits, Price, load_catalog
 from provgate_bench.scheduler import (
@@ -23,6 +26,7 @@ from provgate_bench.scheduler import (
     ResultStore,
     StoredCase,
     Subset,
+    Timing,
     make_lane,
 )
 
@@ -93,7 +97,47 @@ def test_render_reads_the_store_and_the_committed_subset(tmp_path: Path) -> None
 def test_main_prints_the_planned_dev_size_without_a_subset(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    assert main(["--runs", str(tmp_path), "--subsets", str(tmp_path), "--tier", "dev"]) == 0
+    argv = ["--runs", str(tmp_path), "--subsets", str(tmp_path), "--model-check", str(tmp_path)]
+    assert main([*argv, "--tier", "dev"]) == 0
     out = capsys.readouterr().out
     assert "dev tier: 100 cases per row (planned size; subset file not committed yet)" in out
-    assert "gemini/gemini-3.5-flash-lite: 8 quota days" in out
+    # 6 rows x 100 cases x 5 requests, plus native on 40 utility cases: 3,200 at 475 a day.
+    assert "all rows: 3200 requests" in out
+    assert "gemini/gemini-3.5-flash-lite: 7 quota days" in out
+    assert "ollama/qwen3:8b: no daily limit; wall time not measured" in out
+
+
+def test_local_wall_time_from_timed_cases_or_a_model_check_report(tmp_path: Path) -> None:
+    catalog = load_catalog()
+    ollama = catalog.provider("ollama")
+    store = ResultStore(tmp_path / "runs")
+    reports = tmp_path / "reports"
+    speeds = SpeedSources(store, reports)
+    assert speeds.speed(ollama, "qwen3:8b") is None
+    report = reports / "ollama__qwen3_8b" / "2026-12-14.json"
+    report.parent.mkdir(parents=True)
+    report.write_text(
+        json.dumps({"variants": {"off": {"sent": {"seconds_per_request": 9.5, "requests": 4}}}})
+    )
+    (reports / "ollama__qwen3_8b" / "2026-12-15.json").write_text("{}")
+    from_report = speeds.speed(ollama, "qwen3:8b")
+    assert from_report is not None
+    assert from_report.seconds_per_request == 9.5
+    assert "think off" in from_report.source
+    model = ModelRef("ollama", "qwen3:8b", "local")
+    subset = Subset("dev", (CaseId("s", "u"),), 0, "h")
+    lane = make_lane("dev", "native-mcp", model, subset, {})
+    outcome = CaseOutcome(True, None, 10, 10, 2, 0, timing=Timing(2, 8.0, 10, 10))
+    store.put(lane, CaseId("s", "u"), outcome, "2026-12-14")
+    measured = speeds.speed(ollama, "qwen3:8b")
+    assert measured is not None
+    assert measured.seconds_per_request == 4.0
+    assert wall_time(3600, measured).startswith("about 4.0 hours of inference at 4.00 s")
+    assert "not measured" in wall_time(10, None)
+
+
+def test_native_is_projected_on_utility_cases_only() -> None:
+    size = TierSize(10, 4, "")
+    rows = {"native": ESTIMATE, "provgate-A": ESTIMATE}
+    native, mode_a = project(size, rows)
+    assert (native.cases, mode_a.cases) == (4, 10)

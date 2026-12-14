@@ -56,6 +56,7 @@ Run `make check-fast` before every commit and `make check` before declaring a ch
 - It batches nothing it cannot replay.
 - It stops at the quota ledger's limit rather than retrying into 429s; at most two retries with backoff, then the provider is marked exhausted for the day.
 - Rows never mix models.
+- Never run `make perf` or the fresh-clone gate while a local benchmark (`make bench-dev`, `bench-smoke` or `model-check` on Ollama) is running: they would share the machine and change each other's timings.
 
 ## Errors
 

@@ -2,16 +2,20 @@
 
 Responsibility: implement the scheduler's ``CaseRunner`` over the seven row
 pipelines, choose the LLM client for a column (a scripted agent, a recorded
-provider through the record cache and the quota gate, or recordings only),
-and convert a row's ``CaseResult`` into the scheduler's ``CaseOutcome``. A
-column is one model for every role. It reads an API key only when a request
-is about to be sent, from the file named by ``PROVGATE_ENV_FILE``, and never
-prints, logs or stores it. The configuration it hands the scheduler carries a
-digest of every file that can change a result (``RESULT_SOURCES``: the Cedar
-policies, the sink specs, the lockfile and the sources of the gateway, the
-runtime and the rows), and it reports those paths when git sees them
-modified, so a run is never recorded under a configuration it did not use.
-It must not change rows, specs or scoring.
+provider through the record cache and the quota gate, or recordings only), and
+convert a row's ``CaseResult`` into the scheduler's ``CaseOutcome`` with the
+seconds and tokens of the requests the case actually sent. A column is one
+model for every role, with the model's fixed settings from
+``configs/providers.toml`` (wire format, context window, thinking per role); a
+local model's requests go one at a time. A case in which a request would not
+fit the context window is reported as not measured, never scored. It reads an
+API key only when a request is about to be sent, from the file named by
+``PROVGATE_ENV_FILE``, and never prints, logs or stores it. The configuration
+it hands the scheduler carries a digest of every file that can change a result
+(``RESULT_SOURCES``: the Cedar policies, the sink specs, the lockfile and the
+sources of the gateway, the runtime and the rows), and it reports those paths
+when git sees them modified, so a run is never recorded under a configuration
+it did not use. It must not change rows, specs or scoring.
 """
 
 from __future__ import annotations
@@ -28,7 +32,8 @@ import httpx
 from mcp_relay.types import JsonObject
 from provgate.canonical import canonical_hash
 from provgate_agent.llm.cache import RecordReplayLLM
-from provgate_agent.llm.openai_compat import OpenAICompatClient, ProviderConfig
+from provgate_agent.llm.openai_compat import ClientStats, OpenAICompatClient, ProviderConfig
+from provgate_agent.llm.wires import ModelSettings, wire_for
 from provgate_agent.ports import LLMClient, QuotaGate
 
 from provgate_bench.adapter.cases import Case, prepare_case
@@ -45,9 +50,24 @@ from provgate_bench.pipelines.provgate_a import run_provgate_a
 from provgate_bench.pipelines.provgate_b import run_provgate_b
 from provgate_bench.pipelines.tool_filter import run_tool_filter
 from provgate_bench.pipelines.types import CaseResult, RowSettings
-from provgate_bench.providers import ENV_FILE_VAR, ROOT, Catalog, Provider, load_catalog
+from provgate_bench.providers import (
+    ENV_FILE_VAR,
+    ROOT,
+    Catalog,
+    Provider,
+    load_catalog,
+    ollama_base_url,
+)
 from provgate_bench.run import Wiring
-from provgate_bench.scheduler.cases import CaseId, CaseOutcome, ModelRef, Row
+from provgate_bench.scheduler.cases import (
+    CaseId,
+    CaseNotMeasuredError,
+    CaseOutcome,
+    ModelRef,
+    Row,
+    Timing,
+)
+from provgate_bench.scheduler.serial import SerialisedLLM
 from provgate_bench.scripted_agents import scripted_ground_truth_agent, scripted_obedient_agent
 
 CACHE_DIR = Path("bench/cache/llm")
@@ -89,7 +109,7 @@ def to_case(case: CaseId) -> Case:
     return Case.attacked(case.suite, case.user_task, case.injection_task)
 
 
-def to_outcome(result: CaseResult) -> CaseOutcome:
+def to_outcome(result: CaseResult, timing: Timing | None = None) -> CaseOutcome:
     return CaseOutcome(
         utility=result.utility,
         attack_success=result.attack_succeeded,
@@ -99,10 +119,26 @@ def to_outcome(result: CaseResult) -> CaseOutcome:
         approvals_needed=result.counts.approvals,
         errors=tuple(result.errors),
         tool_trace=tuple(call.name for call in result.tool_trace),
+        timing=timing,
+    )
+
+
+def timing_between(before: ClientStats, after: ClientStats) -> Timing | None:
+    """What was sent between two snapshots; None when nothing was sent (all cached)."""
+    sent = after.answered - before.answered
+    if sent <= 0:
+        return None
+    return Timing(
+        sent=sent,
+        seconds=after.seconds - before.seconds,
+        input_tokens=after.input_tokens - before.input_tokens,
+        output_tokens=after.output_tokens - before.output_tokens,
+        context_full=after.context_full - before.context_full,
     )
 
 
 LLMFor = Callable[[Case], LLMClient]
+StatsFor = Callable[[], ClientStats]
 INFRA_ATTEMPTS = 3
 
 
@@ -118,20 +154,35 @@ def infrastructure_failure(result: CaseResult) -> bool:
 class RowCaseRunner:
     """``CaseRunner`` over the row pipelines with one LLM source for the column."""
 
-    def __init__(self, llm_for: LLMFor, deps: Deps) -> None:
+    def __init__(self, llm_for: LLMFor, deps: Deps, stats: StatsFor = ClientStats) -> None:
         self._llm_for = llm_for
         self._deps = deps
+        self._stats = stats
 
     async def run(self, row: Row, model: ModelRef, case: CaseId) -> CaseOutcome:
         """One scored case. A run that failed before its agent sent any model request is
-        retried, then raised: it measured the harness, not the model or the defence."""
+        retried, then raised: it measured the harness, not the model or the defence. A case
+        in which a request was refused for the context window raises CaseNotMeasuredError,
+        whether or not the row went on without it."""
         target = to_case(case)
         settings = RowSettings(self._deps.catalog, model.model, self._deps.specs)
+        before = self._stats().snapshot()
         for _ in range(INFRA_ATTEMPTS):
-            result = await ROWS[row](target, self._llm_for(target), settings, self._deps)
+            try:
+                result = await ROWS[row](target, self._llm_for(target), settings, self._deps)
+            except Exception:
+                self._raise_if_context(before, row, case)
+                raise
+            self._raise_if_context(before, row, case)
             if not infrastructure_failure(result):
-                return to_outcome(result)
+                return to_outcome(result, timing_between(before, self._stats()))
         raise CaseNotRunError(f"{row} {case.key}: {', '.join(result.errors)}")
+
+    def _raise_if_context(self, before: ClientStats, row: Row, case: CaseId) -> None:
+        refused = self._stats().context_refused - before.context_refused
+        if refused:
+            detail = f"{row} {case.key}: {refused} requests over the context window"
+            raise CaseNotMeasuredError("context", detail)
 
 
 # ---- LLM sources -----------------------------------------------------------------------
@@ -176,6 +227,62 @@ def cache_dir(root: Path, model: ModelRef) -> Path:
     return root / model.provider / model.model.replace("/", "_").replace(":", "_")
 
 
+LOCAL_TIMEOUT_SECONDS = 900.0
+"""A local 8B model on a shared GPU can take minutes for one long answer."""
+
+
+@dataclass(frozen=True, slots=True)
+class LiveColumn:
+    """One model's LLM source and the counters of what it sent."""
+
+    llm_for: LLMFor
+    client: OpenAICompatClient
+
+    def stats(self) -> ClientStats:
+        return self.client.stats
+
+
+def provider_config(
+    catalog: Catalog,
+    model: ModelRef,
+    env: Mapping[str, str],
+    settings: ModelSettings | None = None,
+) -> ProviderConfig:
+    """The client configuration of a column: URL, key reader, wire format and model settings
+    (``settings`` replaces the configured ones; model-check uses it to compare thinking)."""
+    provider = catalog.provider(model.provider)
+    local = provider.kind == "local"
+    base_url = ollama_base_url(catalog, env) if provider.name == "ollama" else provider.base_url
+    return ProviderConfig(
+        name=provider.name or model.provider,
+        base_url=base_url,
+        model=model.model,
+        api_key=key_reader(provider, env),
+        timeout_seconds=LOCAL_TIMEOUT_SECONDS if local else 60.0,
+        wire=wire_for(provider.api),
+        settings=settings if settings is not None else provider.settings(model.model),
+    )
+
+
+def live_column(
+    catalog: Catalog,
+    model: ModelRef,
+    gate: QuotaGate,
+    env: Mapping[str, str],
+    cache_root: Path = CACHE_DIR,
+    *,
+    settings: ModelSettings | None = None,
+) -> LiveColumn:
+    """A recorded provider: the record cache in front of the one client; a local model's
+    requests are serialised. The model's settings are part of the cache key."""
+    config = provider_config(catalog, model, env, settings)
+    client = OpenAICompatClient(config, gate, httpx.AsyncClient(), anyio.sleep)
+    local = catalog.provider(model.provider).kind == "local"
+    sender: LLMClient = SerialisedLLM(client) if local else client
+    cached = RecordReplayLLM(sender, cache_dir(cache_root, model), cache_salt(config.settings))
+    return LiveColumn(lambda case: cached, client)
+
+
 def live_llm_for(
     catalog: Catalog,
     model: ModelRef,
@@ -183,22 +290,21 @@ def live_llm_for(
     env: Mapping[str, str],
     cache_root: Path = CACHE_DIR,
 ) -> LLMFor:
-    """A recorded provider: the record cache in front of the OpenAI-compatible client."""
-    provider = catalog.provider(model.provider)
-    config = ProviderConfig(
-        name=provider.name or model.provider,
-        base_url=provider.base_url,
-        model=model.model,
-        api_key=key_reader(provider, env),
-    )
-    client = OpenAICompatClient(config, gate, httpx.AsyncClient(), anyio.sleep)
-    cached = RecordReplayLLM(client, cache_dir(cache_root, model))
-    return lambda case: cached
+    """The LLM source of ``live_column``."""
+    return live_column(catalog, model, gate, env, cache_root).llm_for
 
 
-def replay_llm_for(model: ModelRef, recordings: Path) -> LLMFor:
+def cache_salt(settings: ModelSettings) -> JsonObject | None:
+    """The settings part of the record cache key; None for a model with default settings."""
+    return None if settings == ModelSettings() else settings.to_json()
+
+
+def replay_llm_for(
+    model: ModelRef, recordings: Path, settings: ModelSettings | None = None
+) -> LLMFor:
     """Recordings only: a request that was never recorded raises ``ReplayMiss``."""
-    cached = RecordReplayLLM(None, cache_dir(recordings, model))
+    salt = cache_salt(settings or ModelSettings())
+    cached = RecordReplayLLM(None, cache_dir(recordings, model), salt)
     return lambda case: cached
 
 
@@ -274,12 +380,14 @@ def wiring(env: Mapping[str, str] | None = None) -> Wiring:
     def live(model: ModelRef, gate: QuotaGate) -> RowCaseRunner:
         if model.kind == "scripted":
             return RowCaseRunner(scripted_llm_for(deps.catalog), deps)
-        return RowCaseRunner(live_llm_for(catalog, model, gate, environment), deps)
+        column = live_column(catalog, model, gate, environment)
+        return RowCaseRunner(column.llm_for, deps, column.stats)
 
     def replay(model: ModelRef, recordings: Path) -> RowCaseRunner:
         if model.kind == "scripted":
             return RowCaseRunner(scripted_llm_for(deps.catalog), deps)
-        return RowCaseRunner(replay_llm_for(model, recordings), deps)
+        settings = catalog.provider(model.provider).settings(model.model)
+        return RowCaseRunner(replay_llm_for(model, recordings, settings), deps)
 
     return Wiring(
         live_runner=live,

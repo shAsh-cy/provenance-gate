@@ -3,12 +3,16 @@
 Responsibility: one JSON file per completed case, under a lane directory
 ``<tier>/<model slug>/<row>/<config hash prefix>/``, written atomically, so a
 completed case is never run again for the same configuration and a changed
-configuration starts a new lane instead of mixing results. It must not run
-cases, compute statistics or decide what to run next.
+configuration starts a new lane instead of mixing results. The lane hash
+covers a digest of every file under ``configs/agentdojo/`` that can change an
+outcome (the sink specs and their labeler settings; the subset files are
+covered by the subset hash), so a changed spec never adds to an old lane. It
+must not run cases, compute statistics or decide what to run next.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -22,6 +26,7 @@ from provgate_bench.providers import ROOT, ModelKind
 from provgate_bench.scheduler.cases import (
     AGENTDOJO_VERSION,
     ROWS,
+    SUBSET_DIR,
     CaseId,
     CaseOutcome,
     ModelRef,
@@ -98,8 +103,36 @@ class Lane:
         )
 
 
+SUBSET_FILE_PREFIX = "subset-"
+
+
+def agentdojo_digest(directory: Path = SUBSET_DIR) -> str:
+    """SHA-256 over the content of every file under ``configs/agentdojo/``, by relative path,
+    except the subset files (the lane already names their list hash)."""
+    files: JsonObject = {
+        p.relative_to(directory).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
+        for p in sorted(directory.rglob("*"))
+        if p.is_file() and not p.name.startswith(SUBSET_FILE_PREFIX)
+    }
+    return canonical_hash(files)
+
+
 def make_lane(tier: Tier, row: Row, model: ModelRef, subset: Subset, extra: JsonObject) -> Lane:
-    """A lane whose hash covers everything that changes a result."""
+    """A lane whose hash covers everything that changes a result, with today's configs."""
+    return lane_for(tier, row, model, subset, extra, agentdojo_configs=agentdojo_digest())
+
+
+def lane_for(
+    tier: Tier,
+    row: Row,
+    model: ModelRef,
+    subset: Subset,
+    extra: JsonObject,
+    *,
+    agentdojo_configs: str | None,
+) -> Lane:
+    """The lane for a given configs digest. None reproduces lanes recorded before the digest
+    was part of the hash (the committed replay fixtures)."""
     config: JsonObject = {
         "agentdojo_version": AGENTDOJO_VERSION,
         "model": model.model,
@@ -110,6 +143,8 @@ def make_lane(tier: Tier, row: Row, model: ModelRef, subset: Subset, extra: Json
         "tier": tier,
         "extra": extra,
     }
+    if agentdojo_configs is not None:
+        config["agentdojo_configs"] = agentdojo_configs
     return Lane(tier, row, model, canonical_hash(config), config)
 
 

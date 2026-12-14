@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Literal
 from zoneinfo import ZoneInfo
 
+from provgate_agent.llm.wires import ModelSettings, WireName
 from pydantic import BaseModel, ConfigDict, ValidationError
 
 ROOT = Path(__file__).resolve().parents[4]
@@ -38,6 +39,24 @@ class _Frozen(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
 
+Role = Literal["planner", "parser", "agent"]
+
+
+class ModelConfig(_Frozen):
+    """Fixed settings of one model, used by every row of its column (ADR 0066, 0067).
+
+    ``think``: thinking on or off per role; a role not named gets the model's
+    default. ``num_ctx``: the context window the local model is loaded with.
+    """
+
+    think: dict[Role, bool] = {}
+    num_ctx: int | None = None
+    note: str = ""
+
+    def settings(self) -> ModelSettings:
+        return ModelSettings(think=dict(self.think), context_tokens=self.num_ctx)
+
+
 class Provider(_Frozen):
     name: str = ""
     kind: Literal["cloud", "local"]
@@ -46,6 +65,8 @@ class Provider(_Frozen):
     reset: str
     models: tuple[str, ...]
     use: Literal["dev", "smoke", "none"]
+    api: WireName = "openai"
+    model_settings: dict[str, ModelConfig] = {}
     note: str = ""
 
     def zone(self) -> ZoneInfo:
@@ -53,6 +74,10 @@ class Provider(_Frozen):
 
     def needs_key(self) -> bool:
         return bool(self.key_env)
+
+    def settings(self, model: str) -> ModelSettings:
+        config = self.model_settings.get(model)
+        return config.settings() if config else ModelSettings()
 
 
 class Limits(_Frozen):

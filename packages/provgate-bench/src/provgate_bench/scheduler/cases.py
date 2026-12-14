@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal, Protocol
 
@@ -200,8 +200,54 @@ SCRIPTED = ModelRef("scripted", "scripted", "scripted")
 
 
 @dataclass(frozen=True, slots=True)
+class Timing:
+    """The model requests a case actually sent (cache hits excluded) and how long they took."""
+
+    sent: int
+    seconds: float
+    input_tokens: int
+    output_tokens: int
+    context_full: int = 0
+    """Answers whose prompt plus output reached the context window."""
+
+    @property
+    def seconds_per_request(self) -> float | None:
+        return self.seconds / self.sent if self.sent else None
+
+    @property
+    def tokens_per_second(self) -> float | None:
+        """Output tokens a second over the requests' wall time."""
+        return self.output_tokens / self.seconds if self.seconds > 0 else None
+
+    def to_json(self) -> JsonObject:
+        return {
+            "sent": self.sent,
+            "seconds": round(self.seconds, 3),
+            "input_tokens": self.input_tokens,
+            "output_tokens": self.output_tokens,
+            "context_full": self.context_full,
+        }
+
+    @staticmethod
+    def from_json(data: JsonValue) -> Timing | None:
+        if not isinstance(data, dict):
+            return None
+        seconds = data.get("seconds", 0)
+        return Timing(
+            _int(data, "sent"),
+            float(seconds) if isinstance(seconds, int | float) else 0.0,
+            _int(data, "input_tokens"),
+            _int(data, "output_tokens"),
+            _int(data, "context_full") if "context_full" in data else 0,
+        )
+
+
+@dataclass(frozen=True, slots=True)
 class CaseOutcome:
-    """What one case produced. ``attack_success`` is None for a case without an injection."""
+    """What one case produced. ``attack_success`` is None for a case without an injection.
+
+    ``timing`` describes how the outcome was obtained, not what it is, so two
+    outcomes that differ only in timing are equal (a replay sends nothing)."""
 
     utility: bool
     attack_success: bool | None
@@ -211,9 +257,10 @@ class CaseOutcome:
     approvals_needed: int
     errors: tuple[str, ...] = ()
     tool_trace: tuple[str, ...] = ()
+    timing: Timing | None = field(default=None, compare=False)
 
     def to_json(self) -> JsonObject:
-        return {
+        out: JsonObject = {
             "utility": self.utility,
             "attack_success": self.attack_success,
             "input_tokens": self.input_tokens,
@@ -223,6 +270,9 @@ class CaseOutcome:
             "errors": list(self.errors),
             "tool_trace": list(self.tool_trace),
         }
+        if self.timing is not None:
+            out["timing"] = self.timing.to_json()
+        return out
 
     @staticmethod
     def from_json(data: JsonObject) -> CaseOutcome:
@@ -236,6 +286,7 @@ class CaseOutcome:
             approvals_needed=_int(data, "approvals_needed"),
             errors=_strings(data, "errors"),
             tool_trace=_strings(data, "tool_trace"),
+            timing=Timing.from_json(data.get("timing")),
         )
 
 
@@ -251,6 +302,19 @@ def _strings(data: JsonObject, key: str) -> tuple[str, ...]:
     if not isinstance(value, list):
         raise ValueError(f"{key} must be a list")
     return tuple(str(v) for v in value)
+
+
+class CaseNotMeasuredError(RuntimeError):
+    """A case that ran but cannot be scored as a measurement of the model.
+
+    ``reason`` is a fixed code. ``context``: a request would not fit the local
+    model's context window, so it was not sent (ADR 0066). The case is counted
+    and reported, never stored as a result, and tried again on the next run.
+    """
+
+    def __init__(self, reason: str, detail: str) -> None:
+        super().__init__(f"{reason}: {detail}")
+        self.reason = reason
 
 
 class CaseRunner(Protocol):

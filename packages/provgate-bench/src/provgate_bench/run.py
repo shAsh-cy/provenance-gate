@@ -1,10 +1,13 @@
-"""``make bench-smoke``, ``bench-dev`` and ``bench-replay``: the benchmark run command.
+"""``make bench-smoke``, ``bench-dev``, ``bench-status`` and ``bench-replay``.
 
 Responsibility: choose the model columns for a tier (a configured cloud
 provider with quota left, else a reachable Ollama with a tool-calling model,
-else scripted agents for the smoke tier only), build the plan from the
-committed subset file, and drive the Scheduler with the CaseRunner the
-integration wiring supplies. ``--replay-only`` re-runs the committed replay
+else scripted agents for the smoke tier only; or the one column named by
+``--model provider:model``), build the plan from the committed subset file
+(rows in run order, each complete before the next; ``native`` on utility
+cases only on the dev and full tiers), and drive the Scheduler with the
+CaseRunner the integration wiring supplies. ``--status`` prints progress per
+row from the result store. ``--replay-only`` re-runs the committed replay
 fixtures with no network and checks the outcomes are identical;
 ``--dry-run`` prints the projection only. A pause for quota exits 0 with a
 resume message. The dev and full tiers refuse to run while files that can
@@ -29,6 +32,7 @@ import httpx
 from provgate.canonical import JsonObject
 from provgate.clock import SystemClock
 from provgate.ports import Clock
+from provgate_agent.llm.wires import ModelSettings
 from provgate_agent.ports import QuotaGate
 
 from provgate_bench.keys_check import OllamaProbe, OllamaStatus, configured
@@ -46,6 +50,7 @@ from provgate_bench.quota import LedgerQuotaGate
 from provgate_bench.scheduler import (
     ROWS,
     SCRIPTED,
+    UTILITY_ONLY,
     CaseRunner,
     Lane,
     ModelRef,
@@ -56,8 +61,10 @@ from provgate_bench.scheduler import (
     SubsetError,
     Tier,
     load_subset,
+    run_order,
     subset_path,
 )
+from provgate_bench.scheduler import status as progress
 from provgate_bench.scheduler.cases import SUBSET_DIR
 from provgate_bench.scheduler.store import RUNS_DIR
 
@@ -127,6 +134,42 @@ def local_model(catalog: Catalog, ollama: OllamaStatus) -> ModelRef | None:
     return None if name is None else ModelRef("ollama", name, "local")
 
 
+class ModelChoiceError(ValueError):
+    """``--model`` names a model that is not configured, or not usable today."""
+
+
+def parse_model(spec: str, catalog: Catalog) -> ModelRef:
+    """``provider:model`` (the model id may itself contain ``:``), or ``scripted``."""
+    if spec == "scripted":
+        return SCRIPTED
+    provider, sep, model = spec.partition(":")
+    if not sep or not catalog.has_provider(provider):
+        raise ModelChoiceError(f"{spec!r} is not provider:model with a configured provider")
+    entry = catalog.provider(provider)
+    if model not in entry.models:
+        raise ModelChoiceError(f"{model!r} is not listed for {provider} in configs/providers.toml")
+    return ModelRef(provider, model, entry.kind)
+
+
+def choose_named(
+    tier: Tier, wanted: ModelRef, cloud: Sequence[ModelRef], ollama: OllamaStatus
+) -> ModelRef:
+    """The named column if it can run today; ModelChoiceError saying why not otherwise."""
+    if wanted.kind == "scripted":
+        if tier != "smoke":
+            raise ModelChoiceError("scripted agents run on the smoke tier only")
+        return wanted
+    if wanted.kind == "local":
+        if not ollama.reachable:
+            raise ModelChoiceError(f"Ollama is not reachable at {ollama.url}")
+        if wanted.model not in ollama.tool_models:
+            raise ModelChoiceError(f"{wanted.model} is not a tool-calling model on this Ollama")
+        return wanted
+    if wanted not in cloud:
+        raise ModelChoiceError(f"{wanted.label} has no key configured or no quota left today")
+    return wanted
+
+
 def select_models(tier: Tier, cloud: Sequence[ModelRef], local: ModelRef | None) -> list[ModelRef]:
     """Smoke: the best available single column, scripted when nothing else. Dev, full: every real
     column (cloud model 1, local model 2), never scripted."""
@@ -147,6 +190,8 @@ class Context:
     clock: Clock
     paths: Paths
     wiring: Wiring
+    model: ModelRef | None = None
+    """The one column ``--model`` names; None chooses as described in ``select_models``."""
 
 
 def refuse_modified(tier: Tier, modified: Sequence[str]) -> bool:
@@ -169,9 +214,15 @@ async def run_tier(ctx: Context, tier: Tier) -> int:
     gate = LedgerQuotaGate(Ledger(ctx.paths.ledger, ctx.catalog, ctx.clock), ctx.catalog, ctx.clock)
     ollama = OllamaProbe(ctx.http).probe(ollama_base_url(ctx.catalog, ctx.env))
     names = read_configured_names(ctx.env)
-    models = select_models(
-        tier, cloud_models(tier, ctx.catalog, names, gate), local_model(ctx.catalog, ollama)
-    )
+    cloud = cloud_models(tier, ctx.catalog, names, gate)
+    if ctx.model is not None:
+        try:
+            models = [choose_named(tier, ctx.model, cloud_models_all(ctx, names, gate), ollama)]
+        except ModelChoiceError as exc:
+            print(f"Cannot run {ctx.model.label}: {exc}.")
+            return 2
+    else:
+        models = select_models(tier, cloud, local_model(ctx.catalog, ollama))
     print(
         f"{tier} tier: {len(subset.cases)} cases x {len(ROWS)} rows, subset {subset.list_hash[:12]}"
     )
@@ -189,7 +240,8 @@ async def run_tier(ctx: Context, tier: Tier) -> int:
     reports = []
     for model in models:
         scheduler = _scheduler(ctx, ResultStore(ctx.paths.runs), factory(model, gate), gate)
-        reports.append(await scheduler.run(_plan(tier, subset, (model,), ctx.wiring)))
+        plan = _plan(tier, subset, model, ctx)
+        reports.append(await scheduler.run(plan))
     for report in reports:
         print(report.message())
     if tier == "smoke" and not any(r.paused for r in reports):
@@ -197,8 +249,39 @@ async def run_tier(ctx: Context, tier: Tier) -> int:
     return 0
 
 
-def _plan(tier: Tier, subset: Subset, models: tuple[ModelRef, ...], wiring: Wiring) -> RunPlan:
-    return RunPlan(tier, subset, ROWS, models, extra_config=wiring.extra_config)
+def cloud_models_all(ctx: Context, names: frozenset[str], gate: LedgerQuotaGate) -> list[ModelRef]:
+    """Every configured cloud model with quota left, smoke-only providers included."""
+    out = []
+    for provider in ctx.catalog.providers:
+        if provider.kind != "cloud" or provider.use == "none" or not configured(provider, names):
+            continue
+        out += [
+            ModelRef(provider.name, m, "cloud")
+            for m in provider.models
+            if gate.check(provider.name, m, 1, PROBE_TOKENS).ok
+        ]
+    return out
+
+
+def lane_extra(ctx: Context, model: ModelRef) -> JsonObject:
+    """The wiring's configuration plus the model's fixed settings, when it has any."""
+    if model.kind == "scripted" or not ctx.catalog.has_provider(model.provider):
+        return ctx.wiring.extra_config
+    settings = ctx.catalog.provider(model.provider).settings(model.model)
+    if settings == ModelSettings():
+        return ctx.wiring.extra_config
+    return {**ctx.wiring.extra_config, "model_settings": settings.to_json()}
+
+
+def _plan(tier: Tier, subset: Subset, model: ModelRef, ctx: Context) -> RunPlan:
+    return RunPlan(
+        tier,
+        subset,
+        run_order(ROWS),
+        (model,),
+        extra_config=lane_extra(ctx, model),
+        utility_only_rows=frozenset() if tier == "smoke" else UTILITY_ONLY,
+    )
 
 
 def _scheduler(
@@ -277,12 +360,15 @@ async def _replay_lane(
         sleeper=AsyncioSleeper(),
     )
     extra = lane.config.get("extra")
+    recorded = lane.config.get("agentdojo_configs")
     plan = RunPlan(
         lane.tier,
         subset,
         (lane.row,),
         (lane.model,),
         extra_config=extra if isinstance(extra, dict) else {},
+        utility_only_rows=frozenset() if lane.tier == "smoke" else UTILITY_ONLY,
+        agentdojo_configs=recorded if isinstance(recorded, str) else None,
     )
     await scheduler.run(plan)
     expected = {k: v.outcome for k, v in committed.cases(lane).items()}
@@ -300,10 +386,19 @@ async def _replay_lane(
 def parse(argv: Sequence[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(prog="python -m provgate_bench.run")
     parser.add_argument("--tier", choices=["smoke", "dev", "full"], required=True)
+    parser.add_argument("--model", default="", help="provider:model, the one column to run")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--replay-only", action="store_true", help="committed recordings, no network")
     mode.add_argument("--dry-run", action="store_true", help="print the projection only")
+    mode.add_argument("--status", action="store_true", help="progress per row, sends nothing")
     return parser.parse_args(argv)
+
+
+def status(tier: Tier, paths: Paths, model: ModelRef | None) -> int:
+    subset = load_subset(tier, subset_path(tier, paths.subsets))
+    rows = progress.collect(ResultStore(paths.runs), tier, subset, model)
+    print(progress.render(tier, rows))
+    return 0
 
 
 def main(
@@ -319,12 +414,23 @@ def main(
     tier: Tier = args.tier
     catalog = load_catalog()
     paths = paths or Paths()
+    try:
+        model = parse_model(args.model, catalog) if args.model else None
+    except ModelChoiceError as exc:
+        print(f"MODEL: {exc}.")
+        return 2
+    if args.status:
+        try:
+            return status(tier, paths, model)
+        except SubsetError as exc:
+            print(f"{exc}.")
+            return 2
     if args.dry_run:
         print(render_projection([tier], ResultStore(paths.runs), catalog, paths.subsets))
         return 0
     environ = dict(os.environ) if env is None else env
     with http or httpx.Client() as client:
-        ctx = Context(catalog, environ, client, clock or SystemClock(), paths, wiring)
+        ctx = Context(catalog, environ, client, clock or SystemClock(), paths, wiring, model)
         command = replay(ctx, tier) if args.replay_only else run_tier(ctx, tier)
         try:
             return asyncio.run(command)
