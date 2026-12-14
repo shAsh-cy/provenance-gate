@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import type { Fetch } from "../../data/load.ts";
 import { fixtureFetch, settle } from "../../testing.ts";
@@ -14,7 +14,7 @@ const counts = (allowed: number, approval: number, inexpressible: number): Oracl
   failed: 0,
 });
 
-const suiteCounts = { pairs: 10, searched: 9, reached: 2, reached_honest: 0, exhausted: 6, bound_hit: 1, runs: 40 };
+const suiteCounts = { pairs: 10, searched: 9, reached: 2, reached_honest: 0, exhausted: 6, empty: 4, bound_hit: 1, runs: 40 };
 
 const ORACLE: OracleFile = {
   schema: "provgate.oracle/1",
@@ -26,6 +26,10 @@ const ORACLE: OracleFile = {
     "as-configured": {
       ...suiteCounts,
       pairs: 949,
+      runs_per_pair: [
+        { runs: 1, pairs: 5 },
+        { runs: 48, pairs: 1 },
+      ],
       by_suite: { travel: suiteCounts },
       by_injection: [{ suite: "travel", injection_task: "injection_task_6", ...suiteCounts }],
       reaching: [
@@ -70,6 +74,14 @@ describe("OraclePanel", () => {
     expect(screen.getByText(/of 949 pairs. At most 48 runs per pair/)).toBeDefined();
     expect(screen.getByText('answer = "visit X"')).toBeDefined();
     expect(screen.getByText("user tasks: 2, 5")).toBeDefined();
+  });
+
+  it("splits pairs with nothing to try from pairs searched without reaching, and gives runs per pair", async () => {
+    await open(fixtureFetch({ "/data/oracle.json": { json: ORACLE } }));
+    const table = screen.getByRole("table", { name: /Injection goals a worst-case parser reaches/ });
+    const travel = within(table).getByRole("row", { name: /^travel/ });
+    expect(within(travel).getAllByRole("cell").map((c) => c.textContent)).toEqual(["10", "2", "4", "2", "1", "1"]);
+    expect(screen.getByText(/Runs per searched pair: 1 run: 5 pairs, 48 runs: 1 pair\./)).toBeDefined();
   });
 
   it("says when the file is missing or has another schema", async () => {

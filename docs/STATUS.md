@@ -105,7 +105,9 @@ Resume path, verified with ScriptedLLM (`packages/provgate-bench/tests/test_sche
 
 ### Latency (`make perf`, 5 runs of 500 calls, load average 10 to 14 from other projects)
 
-Passthrough floor: memory is a direct in-process call; stdio and http go through a bare MCP SDK proxy with no gateway logic, so the floor already includes the extra hop.
+Measured on 2026-12-05 at commit `4fd8196` against the superseded floor (ADR 0070 replaced the bare SDK proxy with the relay and an empty interceptor chain); pending re-measurement against the new floor, and not comparable with it.
+
+Passthrough floor at the time: memory is a direct in-process call; stdio and http go through a bare MCP SDK proxy with no gateway logic, so the floor already includes the extra hop.
 
 | Transport | p50 (us) | p99 (us) | Calls a second |
 |---|---|---|---|

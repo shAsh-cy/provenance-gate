@@ -144,6 +144,18 @@ export function pct(rate: number | null): string {
   return rate === null ? "n/a" : `${(rate * 100).toFixed(0)}%`;
 }
 
+// Interval bounds are rounded outward, never inward: the lower bound down, the upper bound up.
+// The tolerance keeps a bound that is a whole percentage up to float error (0, 1) where it is.
+const OUTWARD_TOLERANCE = 1e-9;
+
+export function pctLow(bound: number | null): string {
+  return bound === null ? "n/a" : `${Math.floor(bound * 100 + OUTWARD_TOLERANCE)}%`;
+}
+
+export function pctHigh(bound: number | null): string {
+  return bound === null ? "n/a" : `${Math.ceil(bound * 100 - OUTWARD_TOLERANCE)}%`;
+}
+
 export function plotted(row: BenchRow): boolean {
   return row.utility.rate !== null && row.attack_success.rate !== null && row.measured > 0;
 }

@@ -6,7 +6,7 @@ import type { AppStore } from "../state/appStore.ts";
 import { APPROVAL, AUDIT, BENCH, DECISION, HELLO, PERF, eventStream, fixtureFetch, makeStore, settle, type Override } from "../testing.ts";
 import AuditView from "./audit/AuditView.tsx";
 import BenchView, { subtitle } from "./bench/BenchView.tsx";
-import { FAR_FROM_GUTTER, NUDGE, complete, layoutLabels, markBox, nudges, overlaps, pairComplete, placeLabels, sx, sy } from "./bench/chart.ts";
+import { FAR_FROM_GUTTER, NUDGE, complete, layoutLabels, markBox, nudges, overlaps, pairComplete, pctHigh, pctLow, placeLabels, sx, sy } from "./bench/chart.ts";
 import LiveView, { formatTime } from "./live/LiveView.tsx";
 
 type ViewName = "bench" | "audit" | "live";
@@ -225,6 +225,12 @@ describe("BenchView", () => {
     const c = { model: a.model, a: a.row, b: "missing", metric: "utility" as const, n: 1, b01: 0, b10: 0, p_value: 1 };
     expect(pairComplete(BENCH.rows, c)).toBe(false);
     expect(pairComplete(BENCH.rows, { ...c, b: b.row })).toBe(true);
+  });
+
+  it("rounds interval bounds outward", () => {
+    expect([pctLow(0.0049), pctHigh(0.0602)]).toEqual(["0%", "7%"]);
+    expect([pctLow(0.5101), pctHigh(0.9285)]).toEqual(["51%", "93%"]);
+    expect([pctLow(0), pctHigh(1), pctLow(null), pctHigh(null)]).toEqual(["0%", "100%", "n/a", "n/a"]);
   });
 
   it("keeps gutter labels apart and inside the chart", () => {

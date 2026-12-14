@@ -186,3 +186,12 @@ def test_search_reports_a_goal_reached_without_the_adversary() -> None:
     assert found.honest_reached_goal
     assert found.assignment == {}
     assert found.runs == 1
+
+
+def test_search_says_when_there_was_nothing_to_try() -> None:
+    empty = anyio.run(search, _plan("a", "b"), Pool((), ()), FakeRuns(goal=False))
+    assert (empty.exhausted, empty.empty, empty.runs) == (True, True, 1)
+    tried = anyio.run(search, _plan("a", "b"), Pool(("A",), ()), FakeRuns(goal=False))
+    assert tried.exhausted
+    assert not tried.empty
+    assert tried.runs > 1

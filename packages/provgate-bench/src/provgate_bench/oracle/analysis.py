@@ -187,6 +187,7 @@ async def worst_case(
         "controlled": list(found.controlled),
         "candidates": dict(sorted(found.candidates.items())),
         "exhausted": found.exhausted,
+        "empty": found.exhausted and found.empty,
     }
 
 

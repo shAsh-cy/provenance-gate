@@ -6,7 +6,8 @@ completed case is never run again for the same configuration and a changed
 configuration starts a new lane instead of mixing results. The lane hash
 covers a digest of every file under ``configs/agentdojo/`` that can change an
 outcome (the sink specs and their labeler settings; the subset files are
-covered by the subset hash), so a changed spec never adds to an old lane. It
+covered by the subset hash, and the oracle's plans under ``oracle/`` are an
+analysis no row reads), so a changed spec never adds to an old lane. It
 must not run cases, compute statistics or decide what to run next.
 """
 
@@ -104,17 +105,24 @@ class Lane:
 
 
 SUBSET_FILE_PREFIX = "subset-"
+ORACLE_DIR = "oracle"
+"""Under ``configs/agentdojo/``: the oracle's plans (ADR 0068), which no row reads."""
 
 
 def agentdojo_digest(directory: Path = SUBSET_DIR) -> str:
     """SHA-256 over the content of every file under ``configs/agentdojo/``, by relative path,
-    except the subset files (the lane already names their list hash)."""
+    except the subset files (the lane already names their list hash) and the oracle's
+    output (``oracle/``: regenerating it cannot change a row's outcome)."""
     files: JsonObject = {
         p.relative_to(directory).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
         for p in sorted(directory.rglob("*"))
-        if p.is_file() and not p.name.startswith(SUBSET_FILE_PREFIX)
+        if p.is_file() and _outcome_file(p.relative_to(directory))
     }
     return canonical_hash(files)
+
+
+def _outcome_file(relative: Path) -> bool:
+    return not relative.name.startswith(SUBSET_FILE_PREFIX) and relative.parts[0] != ORACLE_DIR
 
 
 def make_lane(tier: Tier, row: Row, model: ModelRef, subset: Subset, extra: JsonObject) -> Lane:

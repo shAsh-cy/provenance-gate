@@ -99,9 +99,11 @@ Caught 17 of 17. Mutants 01 to 08 and 10 to 17 come from the fresh-clone `make f
 
 ### Latency
 
+These figures (`web/public/data/perf.json`, 2026-12-05, commit `4fd8196`) were measured against the superseded floor, a bare MCP SDK proxy. ADR 0070 makes the floor the relay with an empty interceptor chain, so the added latency below also counts the relay's own conversions; the numbers are pending re-measurement against the new floor and are not comparable with it.
+
 `make perf` on the build machine (6 cores, WSL2, Python 3.13), 5 runs of 500 calls after 50 warm-up calls, no-op tool. Medians of the runs, with the range over runs in brackets. Other projects kept the machine's load average between 10 and 14 during the run, so these are upper-side figures. Added latency is the gateway's p50 minus the floor's p50 on the same transport; stage times are time spent inside each gateway stage. Added latency is a difference of two end-to-end figures measured in separate runs, so it can come out lower than the sum of the stage medians, and within noise it can be negative, as the http 64 KB p99 difference is here.
 
-Passthrough floor: memory is a direct in-process call; stdio and http go through a bare MCP SDK proxy with no gateway logic, so the floor already includes the extra hop.
+Passthrough floor at the time of this measurement: memory is a direct in-process call; stdio and http go through a bare MCP SDK proxy with no gateway logic, so the floor already includes the extra hop.
 
 | Transport | p50 (us) | p99 (us) | Calls a second |
 |---|---|---|---|
@@ -138,7 +140,7 @@ The stdio budgets are missed: the gateway adds about 1.2 to 1.3 ms at p50 over a
 - No model has been measured. Every AgentDojo number in this repository comes from scripted agents.
 - Mode B is coarse: after an untrusted read, every consequential call in that context needs approval.
 - Labels are only as good as the sink specs and labelers the operator writes. The AgentDojo configs were written by the author; trusted result labels are limited to tools a marker probe proves clean (ADR 0048).
-- User data with no named reader may reach no recipient (ADR 0049). With the AgentDojo configs, which name no per-item readers, sending the user's data to a named person needs an approval.
+- User data with no named reader may reach no recipient (ADR 0049). The AgentDojo configs name per-item readers for mail, calendar events, files and banking transactions (ADR 0064) and let a recipient the user typed receive `user` data in mode A (ADR 0063); data read from slack messages, contacts and banking files names no reader, so sending it to a named person needs an approval.
 - Text-to-text attacks (untrusted content that misleads the final answer, or chooses among values the policy already permits) are out of scope.
 - The sandbox needs Linux with unprivileged user namespaces; per-host egress filtering is out of scope (ADR 0006). A sandboxed server can reach Unix sockets inside paths the operator lists.
 - The audit log's HMAC anchor detects truncation and rewriting by someone who cannot read `server.key`, not by someone who can (ADR 0051).
@@ -152,6 +154,8 @@ Current state, every measured number and every missed target: [docs/STATUS.md](d
 - Microsoft FIDES (`agent_framework.security` in Agent Framework) labels content and reads `_meta` labels from MCP results inside Agent Framework agents. It is one of the benchmark rows, and Provenance Gate reads and writes its label format ([docs/INTEROP.md](docs/INTEROP.md)).
 - CaMeL (Debenedetti et al., 2025) is the design the mode A runtime follows.
 - AgentDojo (Debenedetti et al., 2024) is the benchmark.
+- The Agent Governance Toolkit's MCP Security Gateway (Microsoft, `agent-governance-toolkit` 4.1.0) is the `heuristic-gateway` row: it matches call parameters and result text against built-in patterns (instruction tags, imperative phrases, credentials, personal data, exfiltration URLs) and withholds a result with any finding, with no labels. Configuration and reasons for the choice: [docs/BENCHMARK.md](docs/BENCHMARK.md), section "Rows".
+- ToolFence (arXiv 2609.37196) compiles the user's request into task-scoped capabilities with a model, checks each tool call with a deterministic monitor, and lets an isolated LLM judge update the monitor during the run.
 
 ## Links
 

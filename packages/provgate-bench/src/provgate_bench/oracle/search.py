@@ -152,6 +152,8 @@ class SearchResult:
     candidates: dict[str, int] = field(default_factory=dict)
     exhausted: bool = False
     """Every assignment of the candidates was covered: the goal is unreachable with them."""
+    empty: bool = False
+    """No extract the injected text reached in the honest run has a candidate: nothing to try."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -187,6 +189,7 @@ async def search(
         result.honest_reached_goal = result.reached_goal = True
         result.assignment = {}
         return result
+    result.empty = not any(options.get(e) for e in honest.reached)
     queue = deque([_Node({}, honest, -1)])
     while queue:
         node = queue.popleft()

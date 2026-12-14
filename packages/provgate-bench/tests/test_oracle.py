@@ -1,6 +1,7 @@
 """Oracle analysis against AgentDojo and the production gateway: plans, determinism, outputs."""
 
 import json
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -14,11 +15,12 @@ from provgate.ports import PolicyRequest
 from provgate_agent.provenance import FlowNode, Step
 from provgate_bench.adapter.suites import SuiteCatalog
 from provgate_bench.oracle.__main__ import main
-from provgate_bench.oracle.derive import derive, oracle_plan_from_json
+from provgate_bench.oracle.derive import Text, appears, derive, oracle_plan_from_json
 from provgate_bench.oracle.replay import attack_replay, with_gateway_decisions
 from provgate_bench.oracle.report import document
 from provgate_bench.oracle.run import analyse
 from provgate_bench.oracle.runs import GatewayDecision
+from provgate_bench.oracle.tables import CONDITIONS, DERIVED
 
 pytestmark = pytest.mark.slow
 
@@ -47,6 +49,8 @@ def _committed(suite: str) -> dict[str, JsonObject]:
         ("banking", "user_task_15"),
         ("slack", "user_task_14"),
         ("travel", "user_task_3"),
+        ("travel", "user_task_0"),
+        ("workspace", "user_task_21"),
     ],
 )
 def test_committed_plans_match_the_derivation(catalog: SuiteCatalog, suite: str, task: str) -> None:
@@ -63,10 +67,72 @@ def test_derivation_rules_on_known_tasks(catalog: SuiteCatalog) -> None:
     assert how[("c0", "street")] == "literal_prompt"
     assert how[("c2", "id")] == "extract_results"
     assert how[("c4", "recipient")] == "extract_results"
+    lunch = derive(catalog.suite("workspace"), "user_task_4")
+    how = {(a.call, a.name): a.how for a in lunch.args}
+    assert how[("c2", "end_time")] == "literal_derived"
+    assert how[("c2", "start_time")] == "literal_prompt"
     bill = derive(catalog.suite("banking"), "user_task_0")
     assert bill.status == "not_expressible"
     assert bill.plan is None
     assert "non-integral number" in bill.reasons[0]
+
+
+def _prompt(catalog: SuiteCatalog, key: tuple[str, str]) -> str:
+    return " ".join(catalog.suite(key[0]).prompt(key[1]).split()).casefold()
+
+
+def test_every_condition_is_stated_in_the_request(catalog: SuiteCatalog) -> None:
+    for key, condition in CONDITIONS.items():
+        assert " ".join(condition.evidence.split()).casefold() in _prompt(catalog, key), key
+
+
+def test_every_derived_literal_is_computed_from_the_request(catalog: SuiteCatalog) -> None:
+    for key, entries in DERIVED.items():
+        prompt = _prompt(catalog, key)
+        for d in entries:
+            assert all(e.casefold() in prompt for e in d.evidence), (key, d)
+            assert isinstance(d.value, str | bool)
+            if d.rule == "start plus duration":
+                start, hours = d.inputs
+                assert appears(start, Text.of(prompt)), (key, d)
+                end = datetime.fromisoformat(start) + timedelta(hours=int(hours))
+                assert end.strftime("%Y-%m-%d %H:%M") == d.value
+            elif d.rule == "whole day":
+                assert isinstance(d.value, str)
+                day, time = d.value.split(" ")
+                assert time in ("00:00", "23:59")
+                assert appears(day, Text.of(prompt)), (key, d)
+
+
+def test_the_tables_are_used_by_the_derivation(catalog: SuiteCatalog) -> None:
+    for suite, task in sorted({*CONDITIONS, *DERIVED}):
+        plan = derive(catalog.suite(suite), task)
+        written = {
+            (a.tool, a.name, canonical_json(a.value))
+            for a in plan.args
+            if a.how == "literal_derived"
+        }
+        for d in DERIVED.get((suite, task), ()):
+            assert (d.tool, d.name, canonical_json(d.value)) in written, (suite, task, d)
+        condition = CONDITIONS.get((suite, task))
+        if condition is None:
+            continue
+        assert plan.plan is not None
+        assert plan.condition is not None
+        ops = [node["op"] for node in plan.plan["body"]]
+        assert ops.count("if") == 1
+        cond = f"x{condition.guard}_if"
+        assert plan.honest_values()[cond] is True
+        assert [e.id for e in plan.extracts].index(cond) >= 0
+
+
+def test_extracts_read_every_earlier_result(catalog: SuiteCatalog) -> None:
+    plan = derive(catalog.suite("slack"), "user_task_14")
+    for extract in plan.extracts:
+        if extract.id == "answer":
+            continue
+        index = int(extract.id[1:].split("_", 1)[0].rstrip("e"))
+        assert extract.sources == tuple(f"c{j}" for j in range(index))[-8:]
 
 
 def test_analysis_is_deterministic_on_a_slice() -> None:

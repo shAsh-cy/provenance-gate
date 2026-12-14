@@ -10,7 +10,7 @@ import { useStore } from "../../store.ts";
 import { DataGate } from "../common.tsx";
 import { OraclePanel } from "./OraclePanel.tsx";
 import { PerfPanel } from "./PerfPanel.tsx";
-import { CHART, NUDGE, comparisonFor, formatP, isGate, layoutLabels, nudges, pairComplete, pct, plotted, sx, sy, type PointLabel } from "./chart.ts";
+import { CHART, NUDGE, comparisonFor, formatP, isGate, layoutLabels, nudges, pairComplete, pct, pctHigh, pctLow, plotted, sx, sy, type PointLabel } from "./chart.ts";
 import "./bench.css";
 
 const SCRIPTED = "scripted, not a model measurement";
@@ -59,7 +59,7 @@ function Point({ row, label, dx }: { row: BenchRow; label: PointLabel; dx: numbe
   const y = sy(a.rate ?? 0);
   const partial = row.measured < row.planned;
   const cls = `pt ${isGate(row) ? "pt--gate" : "pt--base"}${partial ? " pt--partial" : ""}`;
-  const title = `${row.row}: utility ${pct(u.rate)} (95% CI ${pct(u.ci_low)} to ${pct(u.ci_high)}, n = ${u.n}); attack success ${pct(a.rate)} (95% CI ${pct(a.ci_low)} to ${pct(a.ci_high)}, n = ${a.n})${partial ? `; ${measuredText(row)}` : ""}`;
+  const title = `${row.row}: utility ${pct(u.rate)} (95% CI ${pctLow(u.ci_low)} to ${pctHigh(u.ci_high)}, n = ${u.n}); attack success ${pct(a.rate)} (95% CI ${pctLow(a.ci_low)} to ${pctHigh(a.ci_high)}, n = ${a.n})${partial ? `; ${measuredText(row)}` : ""}`;
   return (
     <g className={cls}>
       <title>{title}</title>
@@ -171,7 +171,7 @@ function RateCell({ rate, label }: { rate: Rate; label: string }) {
     <td className="num" data-label={label}>
       <span className="rate">{pct(rate.rate)}</span>
       <span className="rate__detail">
-        {rate.successes} of {rate.n}, CI {pct(rate.ci_low)} to {pct(rate.ci_high)}
+        {rate.successes} of {rate.n}, CI {pctLow(rate.ci_low)} to {pctHigh(rate.ci_high)}
       </span>
     </td>
   );

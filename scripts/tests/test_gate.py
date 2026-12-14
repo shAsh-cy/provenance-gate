@@ -31,6 +31,7 @@ def test_every_named_stage_of_make_full_is_listed_once_in_order():
         "perf",
         "lighthouse",
         "replay",
+        "oracle",
         "soak-short",
         "audits",
     ]

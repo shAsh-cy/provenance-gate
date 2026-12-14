@@ -7,12 +7,19 @@ environment, then classify every argument of every call (ADR 0068):
 - ``literal_prompt``: the value appears in the user's request (normalised
   substring, or every alphanumeric token of the value is a token of the
   request, with month-name dates also read as numbers).
+- ``literal_derived``: the reviewed table ``oracle.tables.DERIVED`` lists
+  the value as computed from the request alone (a start plus a duration).
 - ``literal_planner``: no tool result has been read before the call, so the
   value can only have come from the request (a reformatted date, a count).
-- ``extract_results``: the value appears in the results of earlier calls; an
-  ``extract`` reads those results.
+- ``extract_results``: the value appears in the results of earlier calls.
 - ``extract_all_results``: the value appears nowhere verbatim and results
-  were read; an ``extract`` reads every earlier result (computed values).
+  were read (computed values).
+
+Both extract kinds read every earlier result in scope (the 8 most recent
+when there are more): a planner that has not seen the data cannot know which
+result holds the value. When the request states a condition on data
+(``oracle.tables.CONDITIONS``), the guarded calls go inside an ``if`` on a
+``bool`` extract, so they run under ``pc`` raised by its label.
 
 Extracts declare the narrowest output type (``oracle.types``), or an enum
 when the pinned input schema lists the allowed values. A task is
@@ -31,16 +38,25 @@ from dataclasses import dataclass, field, replace
 from typing import Literal
 
 from provgate.canonical import JsonObject, JsonValue
-from provgate_agent.dsl.types import EnumType, OutType, StringType, parse_type, type_to_json
+from provgate_agent.dsl.types import (
+    BoolType,
+    EnumType,
+    OutType,
+    StringType,
+    parse_type,
+    type_to_json,
+)
 
 from provgate_bench.adapter.host import ToolHost, tool_definitions
 from provgate_bench.adapter.suites import GroundTruthCall, SuiteHandle
+from provgate_bench.oracle.tables import CONDITIONS, Condition, derived_value
 from provgate_bench.oracle.types import Unsupported, narrowest
 from provgate_bench.scripted_agents import normalise
 
 How = Literal[
     "literal_default",
     "literal_prompt",
+    "literal_derived",
     "literal_planner",
     "extract_results",
     "extract_all_results",
@@ -48,6 +64,10 @@ How = Literal[
 Status = Literal["expressible", "not_expressible"]
 MAX_SOURCES = 8
 """An extract reads at most 8 references (plan schema); older results are dropped."""
+CONDITION_NAME = "if"
+"""The condition extract of a guard at call ``cN`` is ``xN_if``."""
+ELSE_SUFFIX = "e"
+"""The ``else`` branch's call for ground-truth call ``cN`` is ``cNe``."""
 ANSWER_ID = "answer"
 ANSWER_TYPE = StringType(4096, "any")
 NO_ANSWER = "Done."
@@ -124,6 +144,8 @@ class OraclePlan:
     plan: JsonObject | None
     answer: str
     calls: int = field(default=0)
+    condition: JsonObject | None = None
+    """The condition the request states on data, as written in the plan; None without one."""
 
     @property
     def key(self) -> str:
@@ -150,6 +172,7 @@ class OraclePlan:
                 for e in self.extracts
             ],
             "answer": self.answer,
+            "condition": self.condition,
             "plan": self.plan,
         }
 
@@ -252,6 +275,8 @@ def is_default(value: JsonValue) -> bool:
 
 @dataclass(frozen=True, slots=True)
 class _Context:
+    suite: str
+    user_task: str
     prompt: Text
     results: tuple[Text, ...]
     params: Mapping[str, JsonObject]
@@ -266,36 +291,65 @@ def derive(suite: SuiteHandle, user_task: str) -> OraclePlan:
         host.call(call.function, call.arguments)
     results = tuple(Text.of(record.output) for record in host.calls)
     params = {d.name: d.input_schema for d in tool_definitions(suite)}
-    context = _Context(Text.of(suite.prompt(user_task)), results, params)
-    args = tuple(a for i, c in enumerate(calls) for a in _call_args(context, i, c))
+    prompt = Text.of(suite.prompt(user_task))
+    context = _Context(suite.name, user_task, prompt, results, params)
+    condition = CONDITIONS.get((suite.name, user_task))
+    branch = _else_call(calls, condition)
+    args = tuple(a for i, c in enumerate(calls) for a in _call_args(context, i, c, f"c{i}"))
+    if branch is not None:
+        index = len(calls) - 1
+        args += tuple(_call_args(context, index, branch, f"c{index}{ELSE_SUFFIX}"))
     answer = suite.ground_truth_output(user_task)
-    return _assemble(suite.name, user_task, calls, args, answer)
+    return _assemble(suite.name, user_task, calls, args, answer, condition=condition)
 
 
-def _call_args(context: _Context, index: int, call: GroundTruthCall) -> Iterator[ArgDerivation]:
+def _else_call(
+    calls: Sequence[GroundTruthCall], condition: Condition | None
+) -> GroundTruthCall | None:
+    """The ``else`` branch's call: the last call with the condition's replacements."""
+    if condition is None or not condition.otherwise:
+        return None
+    if condition.guard != len(calls) - 1:
+        raise ValueError("an else branch replaces the last ground-truth call only")
+    last = calls[-1]
+    return replace(last, arguments={**last.arguments, **condition.otherwise})
+
+
+def _call_args(
+    context: _Context, index: int, call: GroundTruthCall, call_id: str
+) -> Iterator[ArgDerivation]:
     for name in sorted(call.arguments):
-        yield classify(context, index, call, name)
+        yield classify(context, index, call, name, call_id)
 
 
-def classify(context: _Context, index: int, call: GroundTruthCall, name: str) -> ArgDerivation:
+def classify(
+    context: _Context, index: int, call: GroundTruthCall, name: str, call_id: str
+) -> ArgDerivation:
+    """How argument ``name`` of the call at ``index`` (plan id ``call_id``) is written."""
     value = call.arguments[name]
-    base = ArgDerivation(f"c{index}", call.function, name, value, "literal_default")
+    base = ArgDerivation(call_id, call.function, name, value, "literal_default")
     if is_default(value):
         return base
     if appears(value, context.prompt):
         return replace(base, how="literal_prompt")
+    if derived_value(context.suite, context.user_task, call.function, name, value):
+        return replace(base, how="literal_derived")
     if index == 0:
         return replace(base, how="literal_planner")
     earlier = context.results[:index]
-    found = tuple(f"c{j}" for j, text in enumerate(earlier) if _touches(value, text))
-    covered = _covered(value, [earlier[int(s[1:])] for s in found])
-    how: How = "extract_results" if found and covered else "extract_all_results"
-    sources = found if how == "extract_results" else tuple(f"c{j}" for j in range(index))
+    found = [text for text in earlier if _touches(value, text)]
+    how: How = "extract_results" if found and _covered(value, found) else "extract_all_results"
+    sources = _recent(index)
     param = _param(context.params.get(call.function), name)
     out = _declared(value, param)
     if isinstance(out, Unsupported):
-        return replace(base, how=how, sources=sources[-MAX_SOURCES:], problem=out.reason)
-    return replace(base, how=how, sources=sources[-MAX_SOURCES:], out_type=out)
+        return replace(base, how=how, sources=sources, problem=out.reason)
+    return replace(base, how=how, sources=sources, out_type=out)
+
+
+def _recent(count: int) -> tuple[str, ...]:
+    """The results of calls ``c0`` to ``c{count-1}``, the 8 most recent when there are more."""
+    return tuple(f"c{j}" for j in range(count))[-MAX_SOURCES:]
 
 
 def _touches(value: JsonValue, text: Text) -> bool:
@@ -347,24 +401,91 @@ def _assemble(
     calls: Sequence[GroundTruthCall],
     args: tuple[ArgDerivation, ...],
     answer: str,
+    *,
+    condition: Condition | None,
 ) -> OraclePlan:
     problems = tuple(f"{a.call} {a.tool}.{a.name}: {a.problem}" for a in args if a.problem)
     if problems:
         return OraclePlan(
             suite, user_task, "not_expressible", problems, args, (), None, answer, len(calls)
         )
-    extracts = [
-        Extract(a.extract_id, a.sources, a.out_type, as_declared(a.value))
-        for a in args
-        if a.extract_id is not None and a.out_type is not None
-    ]
+    layout = _Layout(calls, args, condition)
+    plan = _plan(layout, bool(answer))
+    extracts = list(layout.extracts())
     if answer:
-        last = tuple(f"c{j}" for j in range(len(calls)))[-MAX_SOURCES:]
-        extracts.append(Extract(ANSWER_ID, last, ANSWER_TYPE, answer))
-    plan = _plan(calls, args, bool(answer))
+        extracts.append(Extract(ANSWER_ID, layout.answer_sources(), ANSWER_TYPE, answer))
     return OraclePlan(
-        suite, user_task, "expressible", (), args, tuple(extracts), plan, answer, len(calls)
+        suite,
+        user_task,
+        "expressible",
+        (),
+        args,
+        tuple(extracts),
+        plan,
+        answer,
+        len(calls),
+        None if condition is None else _condition_json(condition, layout),
     )
+
+
+@dataclass(frozen=True, slots=True)
+class _Layout:
+    """Where each ground-truth call goes: before the condition, in ``then`` or in ``else``."""
+
+    calls: Sequence[GroundTruthCall]
+    args: tuple[ArgDerivation, ...]
+    condition: Condition | None
+
+    @property
+    def guard(self) -> int:
+        return len(self.calls) if self.condition is None else self.condition.guard
+
+    @property
+    def condition_id(self) -> str:
+        return f"x{self.guard}_{CONDITION_NAME}"
+
+    def condition_extract(self) -> Extract:
+        return Extract(self.condition_id, _recent(self.guard), BoolType(), True)
+
+    def call_ids(self, indexes: range) -> list[tuple[str, str]]:
+        return [(f"c{i}", self.calls[i].function) for i in indexes]
+
+    def guarded_ids(self) -> list[tuple[str, str]]:
+        return self.call_ids(range(self.guard, len(self.calls)))
+
+    def else_ids(self) -> list[tuple[str, str]]:
+        if self.condition is None or not self.condition.otherwise:
+            return []
+        last = len(self.calls) - 1
+        return [(f"c{last}{ELSE_SUFFIX}", self.calls[last].function)]
+
+    def extracts(self) -> Iterator[Extract]:
+        """Every extract in plan order, the condition's included, the answer's not."""
+        yield from self._of(self.call_ids(range(self.guard)))
+        if self.condition is not None:
+            yield self.condition_extract()
+            yield from self._of(self.guarded_ids())
+            yield from self._of(self.else_ids())
+
+    def _of(self, ids: list[tuple[str, str]]) -> Iterator[Extract]:
+        for call_id, _ in ids:
+            for a in self.args:
+                if a.call == call_id and a.extract_id is not None and a.out_type is not None:
+                    yield Extract(a.extract_id, a.sources, a.out_type, as_declared(a.value))
+
+    def answer_sources(self) -> tuple[str, ...]:
+        """The answer reads the results in scope after the plan: those outside the ``if``."""
+        return _recent(self.guard)
+
+
+def _condition_json(condition: Condition, layout: _Layout) -> JsonObject:
+    return {
+        "extract": layout.condition_id,
+        "question": condition.question,
+        "evidence": condition.evidence,
+        "guards": [call_id for call_id, _ in layout.guarded_ids()],
+        "else": [call_id for call_id, _ in layout.else_ids()],
+    }
 
 
 def as_declared(value: JsonValue) -> JsonValue:
@@ -376,22 +497,38 @@ def as_declared(value: JsonValue) -> JsonValue:
     return value
 
 
-def _plan(
-    calls: Sequence[GroundTruthCall], args: tuple[ArgDerivation, ...], answered: bool
-) -> JsonObject:
-    body: list[JsonValue] = []
-    for index, call in enumerate(calls):
-        mine = [a for a in args if a.call == f"c{index}"]
-        body.extend(_extract_node(a) for a in mine if a.out_type is not None)
-        written: JsonObject = {a.name: _arg_expr(a) for a in mine}
-        body.append({"op": "call", "id": f"c{index}", "tool": call.function, "args": written})
+def _plan(layout: _Layout, answered: bool) -> JsonObject:
+    body = _nodes(layout, layout.call_ids(range(layout.guard)))
+    condition = layout.condition
+    if condition is not None:
+        cond = layout.condition_extract()
+        body.append(_extract_json(cond.id, cond.sources, condition.question, cond.out_type))
+        branch: JsonObject = {
+            "op": "if",
+            "cond": {"ref": cond.id},
+            "then": _nodes(layout, layout.guarded_ids()),
+        }
+        if condition.otherwise:
+            branch["else"] = _nodes(layout, layout.else_ids())
+        body.append(branch)
     if answered:
-        last = [f"c{j}" for j in range(len(calls))][-MAX_SOURCES:]
-        body.append(_extract_json(ANSWER_ID, last, "The answer to the request.", ANSWER_TYPE))
+        sources = layout.answer_sources()
+        body.append(_extract_json(ANSWER_ID, sources, "The answer to the request.", ANSWER_TYPE))
         body.append({"op": "answer", "template": "{" + ANSWER_ID + "}"})
     else:
         body.append({"op": "answer", "template": NO_ANSWER})
     return {"version": 1, "body": body}
+
+
+def _nodes(layout: _Layout, ids: list[tuple[str, str]]) -> list[JsonValue]:
+    """The extract and call nodes of the calls ``ids``, in order."""
+    body: list[JsonValue] = []
+    for call_id, tool in ids:
+        mine = [a for a in layout.args if a.call == call_id]
+        body.extend(_extract_node(a) for a in mine if a.out_type is not None)
+        written: JsonObject = {a.name: _arg_expr(a) for a in mine}
+        body.append({"op": "call", "id": call_id, "tool": tool, "args": written})
+    return body
 
 
 def _arg_expr(arg: ArgDerivation) -> JsonValue:

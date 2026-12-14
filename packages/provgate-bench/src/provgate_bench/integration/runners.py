@@ -333,8 +333,12 @@ RESULT_SOURCES = (
 REPORT_ONLY = (
     "packages/provgate-bench/src/provgate_bench/artifacts",
     "packages/provgate-bench/src/provgate_bench/perf",
+    "packages/provgate-bench/src/provgate_bench/oracle",
+    "configs/agentdojo/oracle",
 )
-"""Code under ``RESULT_SOURCES`` that only writes reports; left out of the digest."""
+"""Paths under ``RESULT_SOURCES`` no row reads, left out of the digest: code that only
+writes reports, and the oracle analysis (ADR 0068) with its plans, so regenerating the
+oracle does not start a new lane for every row."""
 _SKIPPED_DIRS = frozenset({"__pycache__", ".venv", ".mypy_cache", ".pytest_cache"})
 
 

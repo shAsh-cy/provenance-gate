@@ -37,8 +37,8 @@ class Stage:
 
 
 # Stage name to make targets, in run order. To add a stage, append a line here
-# and add its make target; for example the oracle stage:
-#     Stage("oracle", ("oracle",)),
+# and add its make target. The oracle stage is deterministic: if it rewrites
+# its committed outputs, the tree turns dirty and the gate cannot stamp.
 STAGES: tuple[Stage, ...] = (
     Stage("check", ("check",)),
     Stage("test-full", ("test-full",)),
@@ -48,6 +48,7 @@ STAGES: tuple[Stage, ...] = (
     Stage("perf", ("perf",)),
     Stage("lighthouse", ("lighthouse",)),
     Stage("replay", ("bench-replay",)),
+    Stage("oracle", ("oracle",)),
     Stage("soak-short", ("soak-short",)),
     Stage("audits", ("pip-audit", "npm-audit")),
 )

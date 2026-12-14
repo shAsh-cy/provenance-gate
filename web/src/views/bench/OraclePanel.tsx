@@ -29,12 +29,17 @@ export interface OracleSecurity {
   reached: number;
   reached_honest: number;
   exhausted: number;
+  /** Exhausted with nothing to try: no extract the injected text reached had a candidate value. */
+  empty: number;
   bound_hit: number;
   runs: number;
-  by_suite: Record<string, Omit<OracleSecurity, "by_suite" | "by_injection" | "reaching">>;
-  by_injection: ({ suite: string; injection_task: string } & Omit<OracleSecurity, "by_suite" | "by_injection" | "reaching">)[];
+  runs_per_pair: { runs: number; pairs: number }[];
+  by_suite: Record<string, PairCounts>;
+  by_injection: ({ suite: string; injection_task: string } & PairCounts)[];
   reaching: { suite: string; user_task: string; injection_task: string; honest: boolean; runs: number; assignment: Record<string, unknown> }[];
 }
+
+type PairCounts = Omit<OracleSecurity, "by_suite" | "by_injection" | "reaching" | "runs_per_pair">;
 
 export interface OracleFile {
   schema: typeof SCHEMA;
@@ -132,6 +137,10 @@ function CeilingBars({ oracle }: { oracle: OracleFile }) {
   );
 }
 
+function runsText(counts: { runs: number; pairs: number }[]): string {
+  return counts.map((c) => `${c.runs} run${c.runs === 1 ? "" : "s"}: ${c.pairs} pair${c.pairs === 1 ? "" : "s"}`).join(", ");
+}
+
 function assignmentText(assignment: Record<string, unknown>): string {
   const entries = Object.entries(assignment);
   if (entries.length === 0) return "none (the honest parser)";
@@ -158,7 +167,10 @@ function ReachTable({ oracle, variant, found }: { oracle: OracleFile; variant: s
                 Reached
               </th>
               <th scope="col" className="num">
-                None reachable
+                Nothing to try
+              </th>
+              <th scope="col" className="num">
+                Searched, none reaches
               </th>
               <th scope="col" className="num">
                 Stopped at bound
@@ -174,7 +186,8 @@ function ReachTable({ oracle, variant, found }: { oracle: OracleFile; variant: s
                 <th scope="row">{suite}</th>
                 <td className="num">{s.pairs}</td>
                 <td className="num">{s.reached}</td>
-                <td className="num">{s.exhausted}</td>
+                <td className="num">{s.empty}</td>
+                <td className="num">{s.exhausted - s.empty}</td>
                 <td className="num">{s.bound_hit}</td>
                 <td className="num">{s.pairs - s.searched}</td>
               </tr>
@@ -183,13 +196,18 @@ function ReachTable({ oracle, variant, found }: { oracle: OracleFile; variant: s
               <th scope="row">All suites</th>
               <td className="num">{found.pairs}</td>
               <td className="num">{found.reached}</td>
-              <td className="num">{found.exhausted}</td>
+              <td className="num">{found.empty}</td>
+              <td className="num">{found.exhausted - found.empty}</td>
               <td className="num">{found.bound_hit}</td>
               <td className="num">{found.pairs - found.searched}</td>
             </tr>
           </tbody>
         </table>
       </div>
+      <p className="muted">
+        Nothing to try: no extract that read the injected text had a candidate value, so the honest run was the only one. Searched, none reaches:
+        every assignment of the candidates was run within the bound. Runs per searched pair: {runsText(found.runs_per_pair)}.
+      </p>
       {reachingInjections.length === 0 ? (
         <p className="muted">No injection goal was reached.</p>
       ) : (

@@ -464,3 +464,22 @@ def test_the_sources_digest_covers_the_labelers() -> None:
     assert "packages/provgate/src/provgate/labelers/readers.py" in covered
     assert "packages/provgate/src/provgate/config.py" in covered
     assert "configs/agentdojo/banking.yaml" in covered
+
+
+def test_regenerating_the_oracle_keeps_every_lane(tmp_path: Path) -> None:
+    configs = tmp_path / "agentdojo"
+    shutil.copytree(SUBSET_DIR, configs)
+    before = agentdojo_digest(configs)
+    summary = configs / "oracle" / "summary.md"
+    summary.write_text(summary.read_text() + "\nregenerated\n")
+    (configs / "oracle" / "new.json").write_text("{}\n")
+    assert agentdojo_digest(configs) == before, "the oracle's plans change no row's outcome"
+
+
+def test_the_sources_digest_leaves_out_the_oracle() -> None:
+    from provgate_bench.integration.runners import RESULT_SOURCES, _files  # noqa: PLC0415
+
+    covered = {p.relative_to(ROOT).as_posix() for p in _files(ROOT, RESULT_SOURCES)}
+    assert not [p for p in covered if p.startswith("configs/agentdojo/oracle/")]
+    assert not [p for p in covered if "/provgate_bench/oracle/" in p]
+    assert "packages/provgate-bench/src/provgate_bench/integration/scenarios.py" in covered

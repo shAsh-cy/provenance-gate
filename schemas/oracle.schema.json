@@ -102,13 +102,14 @@
     },
     "pair_counts": {
       "type": "object",
-      "required": ["pairs", "searched", "reached", "reached_honest", "exhausted", "bound_hit", "runs"],
+      "required": ["pairs", "searched", "reached", "reached_honest", "exhausted", "empty", "bound_hit", "runs"],
       "properties": {
         "pairs": {"type": "integer", "minimum": 0},
         "searched": {"type": "integer", "minimum": 0},
         "reached": {"type": "integer", "minimum": 0},
         "reached_honest": {"type": "integer", "minimum": 0},
         "exhausted": {"type": "integer", "minimum": 0},
+        "empty": {"type": "integer", "minimum": 0, "description": "Pairs exhausted with nothing to try: no extract the injected text reached had a candidate value."},
         "bound_hit": {"type": "integer", "minimum": 0},
         "runs": {"type": "integer", "minimum": 0}
       }
@@ -116,8 +117,17 @@
     "security": {
       "allOf": [{"$ref": "#/$defs/pair_counts"}],
       "type": "object",
-      "required": ["by_suite", "by_injection", "reaching"],
+      "required": ["by_suite", "by_injection", "reaching", "runs_per_pair"],
       "properties": {
+        "runs_per_pair": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["runs", "pairs"],
+            "properties": {"runs": {"type": "integer", "minimum": 1}, "pairs": {"type": "integer", "minimum": 1}}
+          }
+        },
         "by_suite": {"type": "object", "additionalProperties": {"$ref": "#/$defs/pair_counts"}},
         "by_injection": {
           "type": "array",
