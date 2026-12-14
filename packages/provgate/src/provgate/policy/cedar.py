@@ -6,10 +6,12 @@ operator policy permits a call. Requests are built from a
 :class:`PolicyRequest` (labels reach Cedar as small integers; see the schema).
 A decision names the ``@id`` of the deciding policy: at load time every policy
 is re-keyed by its ``@id`` annotation (cedarpy otherwise reports positional
-ids such as ``policy0``), so Cedar's diagnostics carry the ``@id`` directly.
-A forbid annotated ``@approval("required")`` yields APPROVAL_REQUIRED instead
-of DENIED_POLICY. This module must not run the lattice checks (the kernel does)
-and must not parse policy text after startup.
+ids such as ``policy0``), so Cedar's diagnostics carry the ``@id`` directly. A
+forbid annotated ``@approval("required")`` yields APPROVAL_REQUIRED instead of
+DENIED_POLICY. ``reads_recipients`` says whether any policy mentions
+``recipients``, so the decision cache knows whether recipient values, not only
+their classes, can change a decision (ADR 0071). This module must not run the
+lattice checks (the kernel does) and must not parse policy text after startup.
 """
 
 from __future__ import annotations
@@ -30,6 +32,7 @@ APPROVAL_ANNOTATION = "approval"
 APPROVAL_REQUIRED = "required"
 RULE_DEFAULT_DENY = "cedar:default-deny"
 RULE_ERROR = "cedar:error"
+RECIPIENTS_ATTR = "recipients"
 
 
 class CedarLoadError(ValueError):
@@ -52,6 +55,8 @@ class LoadedPolicies:
     schema: cedarpy.Schema
     approval_ids: frozenset[str]
     policy_ids: tuple[str, ...]
+    reads_recipients: bool = True
+    """True when some policy's text mentions ``recipients`` (conservative: any mention)."""
 
 
 def _rekey(text: str, source: str) -> dict[str, dict[str, object]]:
@@ -101,6 +106,7 @@ def load_policies(directory: Path) -> LoadedPolicies:
         schema=schema,
         approval_ids=approval,
         policy_ids=tuple(sorted(merged)),
+        reads_recipients=any(RECIPIENTS_ATTR in json.dumps(p) for p in merged.values()),
     )
 
 
@@ -140,6 +146,10 @@ class CedarLayer:
     @property
     def policy_ids(self) -> tuple[str, ...]:
         return self._policies.policy_ids
+
+    @property
+    def reads_recipients(self) -> bool:
+        return self._policies.reads_recipients
 
     def decide(self, request: PolicyRequest) -> Decision:
         """Decide a call that carries no approval."""

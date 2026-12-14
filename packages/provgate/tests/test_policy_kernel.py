@@ -361,7 +361,7 @@ def test_varying_only_readers_changes_a_cached_decision() -> None:
 def test_cache_hits_lru_and_clear() -> None:
     e = engine(cache_size=1)
     a = req(SEND, {"to": BOTTOM}, recipients=("bob",))
-    b = req(SEND, {"to": BOTTOM}, recipients=("carol",))
+    b = req(SEND, {"to": BOTTOM}, recipients=())
     e.decide(a)
     e.decide(a)
     e.decide(b)
