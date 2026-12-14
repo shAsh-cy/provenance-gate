@@ -33,8 +33,8 @@ note = "Model 2 and the fallback when cloud quota is gone. Its own column. OLLAM
 
 # Fixed per model, the same for every row of its column. num_ctx: the context
 # window the model is loaded with (ADR 0066: 16384 on the build machine's 8 GB
-# GPU puts 80% of qwen3:8b on the GPU). think: thinking per role (ADR 0067;
-# off until model-check measures both settings). These settings are part of
+# GPU puts 80% of qwen3:8b on the GPU). think: thinking per role (ADR 0067:
+# off, measured with both settings on the same 10 tasks). These settings are part of
 # the record cache key and of the lane configuration.
 [providers.ollama.model_settings."qwen3:8b"]
 num_ctx = 16384

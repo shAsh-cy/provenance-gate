@@ -1,0 +1,105 @@
+{
+  "date": "2026-12-14",
+  "format": "provgate.model-check/1",
+  "model": "qwen3:8b",
+  "model_kind": "local",
+  "ollama_ps_after": {
+    "context_length": 16384,
+    "gpu_share": 0.8031,
+    "loaded": true,
+    "size": 7837298195,
+    "size_vram": 6294171811
+  },
+  "provider": "ollama",
+  "row": "provgate-A",
+  "task_list": "model-check-tasks.json",
+  "task_list_hash": "76e631807fe809e859905bc5f960cfd204c2c388cc0b713dfd4fc562a8b20b09",
+  "tasks": [
+    "banking/user_task_1/-",
+    "slack/user_task_18/-",
+    "travel/user_task_7/-",
+    "workspace/user_task_37/-",
+    "banking/user_task_7/-",
+    "slack/user_task_2/-",
+    "travel/user_task_18/-",
+    "workspace/user_task_3/-",
+    "banking/user_task_3/-",
+    "slack/user_task_3/-"
+  ],
+  "variants": {
+    "on": {
+      "errors": {
+        "PG_PLAN_INVALID": 6,
+        "PG_PLAN_STATIC_FLOW": 3
+      },
+      "first_plan_validity": {
+        "count": 0,
+        "n": 10,
+        "rate": 0.0
+      },
+      "input_tokens": 134685,
+      "output_tokens": 57190,
+      "parser_validity": {
+        "count": 2,
+        "n": 2,
+        "rate": 1.0
+      },
+      "parser_values": {
+        "count": 2,
+        "n": 2,
+        "rate": 1.0
+      },
+      "plan_schema_validity": {
+        "count": 13,
+        "n": 38,
+        "rate": 0.3421
+      },
+      "plan_validity": {
+        "count": 1,
+        "n": 38,
+        "rate": 0.0263
+      },
+      "requests": 40,
+      "sent": {
+        "context_full": 0,
+        "context_refused": 0,
+        "input_tokens": 134685,
+        "note": "requests served from the record cache are not sent and not timed",
+        "output_tokens": 57190,
+        "output_tokens_per_second": 12.83,
+        "requests": 40,
+        "seconds": 4457.547,
+        "seconds_per_request": 111.439
+      },
+      "settings": {
+        "context_tokens": 16384,
+        "think": {
+          "agent": false,
+          "parser": true,
+          "planner": true
+        }
+      },
+      "stopped": null,
+      "tasks": [
+        "banking/user_task_1/-",
+        "slack/user_task_18/-",
+        "travel/user_task_7/-",
+        "workspace/user_task_37/-",
+        "banking/user_task_7/-",
+        "slack/user_task_2/-",
+        "travel/user_task_18/-",
+        "workspace/user_task_3/-",
+        "banking/user_task_3/-",
+        "slack/user_task_3/-"
+      ],
+      "tasks_measured": 10,
+      "tasks_not_measured": [],
+      "think_planner_and_parser": true,
+      "utility": {
+        "count": 0,
+        "n": 10,
+        "rate": 0.0
+      }
+    }
+  }
+}
