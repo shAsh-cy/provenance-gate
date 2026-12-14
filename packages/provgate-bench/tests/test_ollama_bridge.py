@@ -130,16 +130,24 @@ def test_unanswered_host_is_a_bad_gateway(server: str, fake_curl: Path) -> None:
     assert httpx.get(f"{server}/api/ps").status_code == 502
 
 
-def test_a_refused_connection_is_tried_again_and_other_failures_are_not(fake_curl: Path) -> None:
+def test_only_unanswered_requests_without_side_effects_are_sent_again(fake_curl: Path) -> None:
     forwarder = bridge.Forwarder(str(fake_curl), retries=2, pause=0)
     set_reply(fake_curl.parent, "", "000 ", code=7)
     with pytest.raises(bridge.BridgeError):
         forwarder.forward("GET", "/api/ps", None, b"")
     assert len(calls(fake_curl.parent)) == 3
     (fake_curl.parent / "calls.jsonl").unlink()
-    set_reply(fake_curl.parent, "", "000 ", code=56)  # received data, then failed
+    set_reply(fake_curl.parent, "", "000 ", code=1)  # no reply: a chat may be sent again
     with pytest.raises(bridge.BridgeError):
         forwarder.forward("POST", "/api/chat", "application/json", b"{}")
+    assert len(calls(fake_curl.parent)) == 3
+    (fake_curl.parent / "calls.jsonl").unlink()
+    with pytest.raises(bridge.BridgeError):  # a pull changes the host: never twice
+        forwarder.forward("POST", "/api/pull", "application/json", b"{}")
+    assert len(calls(fake_curl.parent)) == 1
+    (fake_curl.parent / "calls.jsonl").unlink()
+    set_reply(fake_curl.parent, "{}", "500 application/json", code=0)  # an answer is final
+    assert forwarder.forward("POST", "/api/chat", "application/json", b"{}").status == 500
     assert len(calls(fake_curl.parent)) == 1
 
 

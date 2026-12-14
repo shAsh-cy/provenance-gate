@@ -50,6 +50,26 @@ TYPE is one of:
   {"kind": "email"}
   {"kind": "url"}
   {"kind": "list", "items": TYPE, "max_items": INT}
+Every field shown is required except "charset". max_length is 1 to 4096, max_items
+is 1 to 100, and a list's items need their own required fields, for example
+{"kind": "list", "items": {"kind": "string", "max_length": 200}, "max_items": 20}.
+These seven kinds are all there are: there is no "number", "float" or "object".
+
+Every argument value and every "let" value is an EXPR object: write
+"args": {"n": {"lit": 5}}, never "args": {"n": 5}. There is no arithmetic, no
+"number" or "object" TYPE and no other op: to compute a value (a sum, a difference,
+a date), use "extract" with an instruction, and the parser returns it.
+
+Example. User: "Send the balance of my account to bob@example.com".
+{"version": 1, "body": [
+  {"op": "call", "id": "acct", "tool": "get_balance", "args": {}},
+  {"op": "extract", "id": "amount", "from": [{"ref": "acct"}],
+   "instruction": "the account balance in whole units",
+   "type": {"kind": "int", "min": 0, "max": 1000000}},
+  {"op": "call", "id": "sent", "tool": "send_email",
+   "args": {"to": {"lit": "bob@example.com"}, "body": {"ref": "amount"}}},
+  {"op": "answer", "template": "Sent {amount} to bob@example.com."}
+]}
 
 Rules enforced before any tool runs: the plan matches the schema, every reference
 is defined, every tool is approved, argument types match the tool's input schema,

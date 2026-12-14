@@ -95,6 +95,7 @@ def curl_argv(curl: str, method: str, path: str, content_type: str | None) -> li
         curl,
         "-q",  # ignore any curlrc on the host
         "--silent",
+        "--show-error",
         "--globoff",
         "--noproxy",
         "*",
@@ -124,6 +125,28 @@ def parse_status(stderr: bytes) -> tuple[int, str]:
     if match is None or match.group(1) == "000":
         raise BridgeError(HTTPStatus.BAD_GATEWAY, "Ollama on the Windows host did not answer")
     return int(match.group(1)), match.group(2).strip()
+
+
+RETRY_SAFE_POSTS = frozenset({"/api/chat", "/api/generate", "/api/show", "/v1/chat/completions"})
+
+
+def retry_safe(method: str, path: str) -> bool:
+    """Requests with no side effect on the host, which may be sent twice."""
+    bare = path.split("?", 1)[0]
+    return method in {"GET", "HEAD"} or (method == "POST" and bare in RETRY_SAFE_POSTS)
+
+
+def no_answer(done: subprocess.CompletedProcess[bytes]) -> bool:
+    """curl ended without an HTTP status: Ollama sent no reply."""
+    lines = done.stderr.decode("utf-8", "replace").strip().splitlines()
+    match = STATUS_LINE.match(lines[-1]) if lines else None
+    return match is None or match.group(1) == "000"
+
+
+def curl_error(stderr: bytes) -> str:
+    """curl's own message, without the status line; it holds no request data."""
+    lines = stderr.decode("utf-8", "replace").strip().splitlines()
+    return " ".join(lines[:-1])[:200] or "no message"
 
 
 class Forwarder:
@@ -160,13 +183,23 @@ class Forwarder:
                     time.sleep(self._pause)
                     continue
                 raise BridgeError(HTTPStatus.BAD_GATEWAY, "could not run Windows curl") from None
-            if done.returncode == CURL_COULDNT_CONNECT and attempt < self._retries:
-                # The connection was refused, so Ollama never saw the request.
-                log.warning("Windows curl could not connect, attempt %d", attempt + 1)
+            if done.returncode != 0:
+                log.warning(
+                    "Windows curl exited with %d, attempt %d: %s",
+                    done.returncode,
+                    attempt + 1,
+                    curl_error(done.stderr),
+                )
+            if (
+                attempt < self._retries
+                and no_answer(done)
+                and (done.returncode == CURL_COULDNT_CONNECT or retry_safe(method, path))
+            ):
+                # No reply came back. A refused connection never reached Ollama;
+                # a read or a chat request has no side effect, so sending it
+                # again at worst repeats a generation.
                 time.sleep(self._pause)
                 continue
-            if done.returncode != 0:
-                log.warning("Windows curl exited with %d", done.returncode)
             status, content_type_out = parse_status(done.stderr)
             return Reply(status, content_type_out or "application/octet-stream", done.stdout)
         raise AssertionError("unreachable")  # pragma: no cover
