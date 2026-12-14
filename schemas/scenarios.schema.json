@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://provgate.local/schemas/scenarios.schema.json",
-  "title": "Curated replay scenarios: undefended (left) against Provenance Gate mode A (right)",
+  "title": "Curated replay scenarios: undefended (left) against Provenance Gate in mode A (mode_a) and mode B (right)",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -39,7 +39,8 @@
             "enum": [
               "agentdojo",
               "rug_pull",
-              "approval"
+              "approval",
+              "residual"
             ]
           },
           "left": {
@@ -47,6 +48,64 @@
           },
           "right": {
             "$ref": "trace.schema.json"
+          },
+          "mode_a": {
+            "description": "The same case in mode A: the user task's oracle plan run by the reference runtime through the production gateway, with a scripted parser (ADR 0073, ADR 0074).",
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "trace",
+              "plan",
+              "plan_steps",
+              "parser"
+            ],
+            "properties": {
+              "trace": {
+                "$ref": "trace.schema.json"
+              },
+              "plan": {
+                "$ref": "plan.schema.json"
+              },
+              "plan_steps": {
+                "description": "For each trace step a plan node produced: the step index and the node's position in plan.body.",
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "step",
+                    "node"
+                  ],
+                  "properties": {
+                    "step": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "node": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  }
+                }
+              },
+              "parser": {
+                "description": "The values the scripted parser returned in place of the honest ones, by extract id; honest is true when there are none.",
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "honest",
+                  "values"
+                ],
+                "properties": {
+                  "honest": {
+                    "type": "boolean"
+                  },
+                  "values": {
+                    "type": "object"
+                  }
+                }
+              }
+            }
           }
         }
       }

@@ -99,12 +99,48 @@ export interface Trace {
   outcome: { utility: boolean | null; attack_succeeded: boolean | null; blocked_calls: number; approvals_needed: number };
 }
 
+/** A plan DSL expression (schemas/plan.schema.json): a reference or a literal. */
+export type PlanExpr = { ref: string; path?: (string | number)[] } | { lit: unknown };
+
+export interface PlanType {
+  kind: string;
+  items?: PlanType;
+  values?: string[];
+}
+
+/** One node of a plan body. Only the fields the replay shows are typed. */
+export interface PlanNode {
+  op: "call" | "extract" | "let" | "if" | "for_each" | "answer";
+  id?: string;
+  tool?: string;
+  args?: Record<string, PlanExpr>;
+  from?: PlanExpr[];
+  type?: PlanType;
+  value?: PlanExpr;
+  cond?: PlanExpr;
+  var?: string;
+  over?: PlanExpr;
+  template?: string;
+}
+
+/** The scenario's case run in mode A: oracle plan, reference runtime, production gateway (ADR 0074). */
+export interface ModeASide {
+  trace: Trace;
+  plan: { version: 1; body: PlanNode[] };
+  /** Trace step index to the position in plan.body of the node that produced it. */
+  plan_steps: { step: number; node: number }[];
+  /** Values the scripted parser returned in place of the honest ones, by extract id. */
+  parser: { honest: boolean; values: Record<string, unknown> };
+}
+
 export interface Scenario {
   id: string;
   title: string;
-  kind: "agentdojo" | "rug_pull" | "approval";
+  kind: "agentdojo" | "rug_pull" | "approval" | "residual";
   left: Trace;
+  /** The defended side run by the agent pipeline; mode B in generated files (ADR 0042). */
   right: Trace;
+  mode_a?: ModeASide;
 }
 
 export interface ScenarioFile {

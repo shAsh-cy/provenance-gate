@@ -1,6 +1,6 @@
 # 0042: Benchmark rows and replay scenarios run through the production gateway
 
-- Status: accepted
+- Status: superseded by 0073 (the replay's defended side; the rest stands)
 - Date: 2026-12-04
 
 ## Context

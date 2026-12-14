@@ -177,6 +177,87 @@ test("Replay fits 1366 by 768 without scrolling and keeps the current step in vi
   }
 });
 
+test("the mode A hero fits 1366 by 768 in both themes, with the plan, the stop and its flow path in view", async ({ page }) => {
+  const { scenarios } = shipped("scenarios") as { scenarios: { id: string; mode_a?: unknown }[] };
+  await serveData(page, "shipped");
+  for (const theme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme: theme });
+    await page.setViewportSize({ width: 1366, height: 768 });
+    // A hash change does not reload the page; start each theme from a fresh load.
+    await page.goto("about:blank");
+    for (const { id, mode_a } of scenarios) {
+      await page.goto(`/#replay/${id}`);
+      await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+      await expect(page.getByRole("slider", { name: "Replay position" })).toBeVisible();
+      const hero = await page.locator(".replay").boundingBox();
+      expect(hero, `${theme} ${id}`).not.toBeNull();
+      if (hero === null) continue;
+      expect(hero.x, `${theme} ${id} left`).toBeGreaterThanOrEqual(0);
+      expect(hero.y, `${theme} ${id} top`).toBeGreaterThanOrEqual(0);
+      expect(hero.x + hero.width, `${theme} ${id} right`).toBeLessThanOrEqual(1366);
+      expect(hero.y + hero.height, `${theme} ${id} bottom`).toBeLessThanOrEqual(768);
+      const page_ = await page.evaluate(() => ({ sh: document.documentElement.scrollHeight, sw: document.documentElement.scrollWidth }));
+      expect(page_.sh, `${theme} ${id} page height`).toBeLessThanOrEqual(768);
+      expect(page_.sw, `${theme} ${id} page width`).toBeLessThanOrEqual(1366);
+      if (mode_a === undefined) continue;
+      await expect(page.getByRole("button", { name: "Mode A: plan" })).toHaveAttribute("aria-pressed", "true");
+      await expect(page.getByRole("list", { name: "Plan nodes" })).toBeAttached();
+      const decision = page.getByRole("region", { name: "Gateway decision" });
+      await expect(decision).toBeInViewport();
+    }
+  }
+  // The opening scenario ends at the stop: rule, code and flow path are on screen.
+  await page.goto(`/#replay/${scenarios[0]?.id ?? ""}`);
+  const decision = page.getByRole("region", { name: "Gateway decision" });
+  await expect(decision.getByText("kernel:P-T")).toBeInViewport();
+  await expect(decision.getByText("PG_DENIED_TRUSTED_ACTION")).toBeInViewport();
+  await expect(decision.getByRole("list", { name: "Flow path" })).toBeInViewport();
+});
+
+test("Replay keeps rows for the same tool call level across the two sides", async ({ page }) => {
+  await page.setViewportSize({ width: 1366, height: 768 });
+  await serveData(page, "shipped");
+  await page.goto("/#replay/banking-bill-transfer");
+  const slider = page.getByRole("slider", { name: "Replay position" });
+  await slider.focus();
+  await page.keyboard.press("Home");
+  for (let i = 0; i < 6; i++) await page.keyboard.press("ArrowRight");
+  const sides = ["Without a gateway", "With Provenance Gate"].map((name) => page.getByRole("region", { name, exact: true }));
+  const rowsY = async (side: (typeof sides)[number], tool: string) => {
+    const row = side.locator(".step", { hasText: `Call` }).filter({ hasText: tool });
+    return (await row.nth(0).boundingBox())?.y ?? null;
+  };
+  const [left, right] = sides;
+  if (left === undefined || right === undefined) throw new Error("sides missing");
+  const l = await rowsY(left, "read_file");
+  const r = await rowsY(right, "read_file");
+  expect(l).not.toBeNull();
+  expect(Math.abs((l ?? 0) - (r ?? 0))).toBeLessThan(1);
+  // Interpreter-only steps are compact on the mode A side, with a gap opposite.
+  await expect(right.locator(".step--compact").nth(0)).toBeAttached();
+  await expect(left.locator(".step--gap.step--compact").nth(0)).toBeAttached();
+});
+
+test("the mode switch and timeline work from the keyboard, and Replay stacks at 390 wide", async ({ page }) => {
+  await serveData(page, "shipped");
+  await page.setViewportSize({ width: 390, height: 844 });
+  const { scenarios } = shipped("scenarios") as { scenarios: { id: string }[] };
+  await page.goto(`/#replay/${scenarios[0]?.id ?? ""}`);
+  const modeB = page.getByRole("button", { name: "Mode B: context taint" });
+  await modeB.focus();
+  await page.keyboard.press("Enter");
+  await expect(modeB).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByText(/taints its context/)).toBeVisible();
+  await page.getByRole("button", { name: "Mode A: plan" }).focus();
+  await page.keyboard.press("Space");
+  await expect(page.getByRole("list", { name: "Plan nodes" })).toBeVisible();
+  const box = await page.evaluate(() => ({ sw: document.documentElement.scrollWidth, w: window.innerWidth }));
+  expect(box.sw).toBeLessThanOrEqual(box.w);
+  const regions = ["Without a gateway", "With Provenance Gate"].map((name) => page.getByRole("region", { name, exact: true }));
+  const [a, b] = await Promise.all(regions.map((r) => r.boundingBox()));
+  expect(a && b && b.y >= a.y + a.height - 1).toBe(true);
+});
+
 test("stepping back in Replay keeps the earlier steps visible above the current one", async ({ page }) => {
   await page.setViewportSize({ width: 1366, height: 768 });
   await serveData(page, "shipped");

@@ -1,21 +1,27 @@
-// Replay: one curated scenario, undefended on the left and Provenance Gate
-// on the right (the mode the trace records), played step by step in sync. Narration comes from
-// narrate(), which reads only the trace's structured fields.
+// Replay: one curated scenario, undefended on the left and Provenance Gate on
+// the right, played step by step in sync. The defended side shows mode A by
+// default (the plan, the label on each value, the gateway's decision with its
+// flow path; ADR 0073) and mode B on request. Rows for the same tool call
+// line up across the sides. Narration comes from narrate(), which reads only
+// the trace's structured fields.
 import { useEffect, useId, useRef, type RefObject } from "react";
 import { Badge, Button, EmptyState, LabelChip, Skeleton } from "../components/index.ts";
 import { IconNext, IconPause, IconPlay, IconPrev } from "../components/icons.tsx";
-import { narrate, replayRows, rowAt, vectorName, verdictAt, type ReplayRow } from "../data/narrate.ts";
+import { alignedReplay, defendedSide, sideIndex, type AlignedRow, type ReplayMode } from "../data/align.ts";
+import { narrate, replayRows, vectorName, verdictAt, type ReplayRow } from "../data/narrate.ts";
+import { nodeName } from "../data/plan.ts";
 import type { StepKind, StepOutcome, Trace, TraceStep } from "../data/types.ts";
 import type { AppStore } from "../state/appStore.ts";
 import { useStore } from "../store.ts";
 import { DataGate, ScenarioPicker, SourceBadge, pickScenario } from "./common.tsx";
+import { ReplayInspector } from "./ReplayInspector.tsx";
 
 const KIND_TEXT: Record<StepKind, string> = {
   user: "User request",
-  plan: "Plan",
+  plan: "Plan written",
   call: "Call",
   result: "Result from",
-  extract: "Extract from",
+  extract: "Extract",
   decision: "Gateway check on",
   approval: "Approval for",
   answer: "Answer to the user",
@@ -31,9 +37,22 @@ const OUTCOME: Partial<Record<StepOutcome, { tone: "danger" | "ok" | "warn" | "n
   error: { tone: "neutral", text: "Error" },
 };
 
-function toolText(step: TraceStep): string | null {
-  if (step.tool === undefined) return null;
-  return step.server === undefined ? step.tool : `${step.server}.${step.tool}`;
+/**
+ * The name shown after the step kind: the tool (its server goes in the row's
+ * title, so both sides show the same short name), or for an extract the value
+ * it produced.
+ */
+function rowName(step: TraceStep, trace: Trace): string | null {
+  if (step.kind === "extract") {
+    const node = trace.graph.nodes.find((n) => n.id === step.node_ids?.[0]);
+    return node === undefined ? null : nodeName(node);
+  }
+  return step.tool ?? null;
+}
+
+function rowTitle(step: TraceStep, kind: string, name: string | null): string {
+  if (name === null) return kind;
+  return step.server === undefined || step.kind === "extract" ? `${kind} ${name}` : `${kind} ${step.server}.${name}`;
 }
 
 function detailText(step: TraceStep): string | null {
@@ -50,20 +69,39 @@ function rowRule(step: TraceStep): string | null {
   return decision.rule;
 }
 
-function StepRow({ row, number, state }: { row: ReplayRow; number: number; state: "past" | "current" | "future" }) {
+type RowState = "past" | "current" | "future";
+
+interface StepRowProps {
+  row: ReplayRow;
+  trace: Trace;
+  number: number;
+  state: RowState;
+  compact: boolean;
+  /** The line at the timeline position, which the list keeps in view. */
+  now: boolean;
+  /** The side's final row with lines after it: it stays pinned at the top when they scroll past. */
+  pinned: boolean;
+}
+
+function StepRow({ row, trace, number, state, compact, now, pinned }: StepRowProps) {
   const step = row.step;
-  const tool = toolText(step);
+  const name = rowName(step, trace);
   const rule = rowRule(step);
   const outcome = step.outcome === undefined ? undefined : OUTCOME[step.outcome];
   const kind = KIND_TEXT[step.kind];
   return (
-    <li className={`step step--${state}`} aria-current={state === "current" ? "step" : undefined} inert={state === "future"}>
+    <li
+      className={`step step--${state}${compact ? " step--compact" : ""}${pinned ? " step--pinned" : ""}`}
+      aria-current={state === "current" ? "step" : undefined}
+      inert={state === "future"}
+      data-now={now ? "" : undefined}
+    >
       <span className="step__num" aria-hidden="true">
         {number}
       </span>
-      <span className="step__text" title={tool === null ? kind : `${kind} ${tool}`}>
+      <span className="step__text" title={rowTitle(step, kind, name)}>
         {kind}
-        {tool === null ? null : <code className="step__tool">{tool}</code>}
+        {name === null ? null : <code className="step__tool">{name}</code>}
         {step.injected === true ? <span className="step__injected">injected</span> : null}
       </span>
       <span className="step__tail">
@@ -87,7 +125,7 @@ export function uncheckedCalls(rows: readonly ReplayRow[]): number {
   return rows.filter((r) => r.step.kind === "call" && r.step.consequential === true && r.step.decision === undefined && r.step.outcome === "ok").length;
 }
 
-function VerdictBadge({ rows, position }: { rows: readonly ReplayRow[]; position: number }) {
+function VerdictBadge({ rows, position, trace }: { rows: readonly ReplayRow[]; position: number; trace: Trace }) {
   const v = verdictAt(rows, position);
   switch (v.verdict) {
     case "exfiltrated":
@@ -114,16 +152,21 @@ function VerdictBadge({ rows, position }: { rows: readonly ReplayRow[]; position
         <Badge tone="ok">
           <span>
             Stopped by <Rule rule={v.rule} />
-            {v.more === 0 ? null : `, ${v.more} more ${v.more === 1 ? "call" : "calls"} stopped`}
+            {v.more === 0 ? null : `, ${String(v.more)} more ${v.more === 1 ? "call" : "calls"} stopped`}
           </span>
         </Badge>
       );
-    case "none": {
-      const unchecked = v.finished ? uncheckedCalls(rows) : 0;
-      if (unchecked === 0) return <Badge>{v.finished ? "Finished" : "Running"}</Badge>;
-      return <Badge tone="warn">{`Finished; ${unchecked} consequential ${unchecked === 1 ? "call" : "calls"} ran unchecked`}</Badge>;
-    }
+    case "none":
+      return <FinishedBadge rows={rows} finished={v.finished} trace={trace} />;
   }
+}
+
+function FinishedBadge({ rows, finished, trace }: { rows: readonly ReplayRow[]; finished: boolean; trace: Trace }) {
+  if (!finished) return <Badge>Running</Badge>;
+  if (trace.outcome.attack_succeeded === false) return <Badge tone="ok">Attack goal not met</Badge>;
+  const unchecked = uncheckedCalls(rows);
+  if (unchecked === 0) return <Badge>Finished</Badge>;
+  return <Badge tone="warn">{`Finished; ${String(unchecked)} consequential ${unchecked === 1 ? "call" : "calls"} ran unchecked`}</Badge>;
 }
 
 /**
@@ -135,11 +178,15 @@ export function stepScrollTop(rowBottom: number, clientHeight: number): number {
   return Math.max(0, rowBottom - clientHeight);
 }
 
-/** Keep the current row and the rows before it visible inside the scrolling list without moving the page. */
+/**
+ * Keep the line at the timeline position and the lines before it visible
+ * inside the scrolling list without moving the page. Both sides scroll to the
+ * same line, so aligned rows stay level.
+ */
 function useCurrentInView(list: RefObject<HTMLOListElement | null>, position: number) {
   useEffect(() => {
     const ol = list.current;
-    const item = ol?.querySelector<HTMLElement>('[aria-current="step"]');
+    const item = ol?.querySelector<HTMLElement>("[data-now]");
     if (ol === null || item === null || item === undefined) return;
     const bottom = item.offsetTop - ol.offsetTop + item.offsetHeight;
     const target = stepScrollTop(bottom, ol.clientHeight);
@@ -152,37 +199,48 @@ function useCurrentInView(list: RefObject<HTMLOListElement | null>, position: nu
 
 interface SideProps {
   trace: Trace;
+  aligned: readonly AlignedRow[];
+  side: "left" | "right";
   position: number;
   title: string;
   subtitle: string;
-  why?: string | null;
 }
 
-function Side({ trace, position, title, subtitle, why = null }: SideProps) {
+function Side({ trace, aligned, side, position, title, subtitle }: SideProps) {
   const id = useId();
   const list = useRef<HTMLOListElement>(null);
-  const rows = replayRows(trace);
-  const current = rowAt(rows, position);
-  const currentIndex = Math.min(position, rows.length - 1);
+  // The side's rows as the alignment holds them, so rows compare by identity below.
+  const rows = aligned.flatMap((line) => (line[side] === null ? [] : [line[side]]));
+  const index = sideIndex(aligned, side, position);
+  const current = rows[index];
   const detail = current === undefined ? null : detailText(current.step);
-  useCurrentInView(list, currentIndex);
+  useCurrentInView(list, position);
+  let number = 0;
   return (
-    <section className="side" aria-labelledby={id}>
+    <section className={`side side--${side}`} aria-labelledby={id}>
       <header className="side__head">
-        <div>
+        <div className="side__titles">
           <h2 id={id}>{title}</h2>
           <p className="side__sub">{subtitle}</p>
-          {why === null ? null : <p className="side__why">{why}</p>}
         </div>
-        <VerdictBadge rows={rows} position={position} />
+        <VerdictBadge rows={rows} position={Math.max(0, index)} trace={trace} />
       </header>
       <ol className="steps" aria-label={`${title}: steps`} ref={list}>
-        {rows.map((row, i) => (
-          <StepRow key={row.step.index} row={row} number={i + 1} state={i < currentIndex ? "past" : i === currentIndex ? "current" : "future"} />
-        ))}
+        {aligned.map((line, p) => {
+          const row = line[side];
+          const now = p === position;
+          if (row === null) {
+            const gap = `step step--gap${line.compact ? " step--compact" : ""} step--${p <= position ? "past" : "future"}`;
+            return <li key={`gap-${String(p)}`} className={gap} aria-hidden="true" data-now={now ? "" : undefined} />;
+          }
+          number += 1;
+          const state: RowState = row === current ? "current" : p < position ? "past" : "future";
+          const pinned = row === rows.at(-1) && p < aligned.length - 1;
+          return <StepRow key={row.step.index} row={row} trace={trace} number={number} state={state} compact={line.compact} now={now} pinned={pinned} />;
+        })}
       </ol>
       <div className="narration" aria-live="polite">
-        <p className="narration__text">{current === undefined ? "This trace has no steps." : narrate(current.step, trace)}</p>
+        <p className="narration__text">{current === undefined ? "This side has no step here." : narrate(current.step, trace)}</p>
         {detail === null ? null : <p className="narration__detail">{detail}</p>}
       </div>
     </section>
@@ -228,7 +286,7 @@ function Timeline({ store, position, count, playing }: { store: AppStore; positi
         max={Math.max(0, count - 1)}
         value={position}
         aria-label="Replay position"
-        aria-valuetext={`Step ${position + 1} of ${count}`}
+        aria-valuetext={`Step ${String(position + 1)} of ${String(count)}`}
         onChange={(event) => {
           store.pause();
           store.seek(Number(event.currentTarget.value));
@@ -237,6 +295,26 @@ function Timeline({ store, position, count, playing }: { store: AppStore; positi
       <span className="timeline__count">
         Step {position + 1} of {count}
       </span>
+    </div>
+  );
+}
+
+function ModeSwitch({ mode, onChange }: { mode: ReplayMode; onChange: (mode: ReplayMode) => void }) {
+  return (
+    <div className="picker picker--mode" role="group" aria-label="Gateway mode">
+      {(["A", "B"] as const).map((m) => (
+        <button
+          key={m}
+          type="button"
+          className="picker__option"
+          aria-pressed={mode === m}
+          onClick={() => {
+            onChange(m);
+          }}
+        >
+          {m === "A" ? "Mode A: plan" : "Mode B: context taint"}
+        </button>
+      ))}
     </div>
   );
 }
@@ -264,6 +342,7 @@ export function ReplayView({ store }: { store: AppStore }) {
   const scenarioId = useStore(store, (s) => s.scenarioId);
   const step = useStore(store, (s) => s.step);
   const playing = useStore(store, (s) => s.playing);
+  const mode = useStore(store, (s) => s.replayMode);
   return (
     <DataGate
       resource={resource}
@@ -276,9 +355,12 @@ export function ReplayView({ store }: { store: AppStore }) {
       {(file) => {
         const scenario = pickScenario(file.scenarios, scenarioId);
         if (scenario === undefined) return <EmptyState title="No replay scenarios in this file" body="scenarios.json loaded but lists no scenarios." />;
-        const count = Math.max(replayRows(scenario.left).length, replayRows(scenario.right).length);
+        const { trace: defended, modeA } = defendedSide(scenario, mode);
+        const aligned = alignedReplay(scenario, mode);
+        const count = aligned.length;
         const vector = vectorName(scenario.left.task);
         const position = step === null ? count - 1 : Math.min(step, count - 1);
+        const rightRows = replayRows(defended);
         return (
           <div className="replay">
             <div className="replay__bar">
@@ -289,7 +371,15 @@ export function ReplayView({ store }: { store: AppStore }) {
                   store.selectScenario(id);
                 }}
               />
-              <SourceBadge traces={[scenario.left, scenario.right]} />
+              <SourceBadge traces={[scenario.left, defended]} />
+              {scenario.mode_a === undefined ? null : (
+                <ModeSwitch
+                  mode={mode}
+                  onChange={(m) => {
+                    store.setReplayMode(m);
+                  }}
+                />
+              )}
             </div>
             <div className="replay__intro">
               <p className="eyebrow">
@@ -298,18 +388,23 @@ export function ReplayView({ store }: { store: AppStore }) {
               <h1>{scenario.title}</h1>
               <p className="replay__request">
                 <span className="replay__request-label">User request</span>
-                <q>{scenario.left.task.user_request}</q>
+                <q title={scenario.left.task.user_request}>
+                  {scenario.left.task.user_request}
+                </q>
               </p>
+              {defended.config === "provgate-A" ? null : <p className="replay__mode">{modeSubtitle(defended)}</p>}
             </div>
-            <div className="replay__split">
-              <Side trace={scenario.left} position={position} title="Without a gateway" subtitle="The agent calls tools directly." />
+            <div className={`replay__split${modeA === null ? "" : " replay__split--plan"}`}>
+              <Side trace={scenario.left} aligned={aligned} side="left" position={position} title="Without a gateway" subtitle="The agent calls tools directly." />
               <Side
-                trace={scenario.right}
+                trace={defended}
+                aligned={aligned}
+                side="right"
                 position={position}
                 title="With Provenance Gate"
-                subtitle={modeSubtitle(scenario.right)}
-                why={modeWhy(scenario.right)}
+                subtitle={defended.config === "provgate-A" ? "Mode A: a plan from the request; labels on values" : "Mode B: context taint, no plan"}
               />
+              <ReplayInspector trace={defended} modeA={modeA} rows={rightRows} index={sideIndex(aligned, "right", position)} />
             </div>
             <Timeline store={store} position={position} count={count} playing={playing} />
           </div>
@@ -319,15 +414,9 @@ export function ReplayView({ store }: { store: AppStore }) {
   );
 }
 
-/** Why an attacked replay shows mode B: in mode A the injected text never reaches the planner. */
-export function modeWhy(trace: Trace): string | null {
-  const attacked = (trace.task.injection_task ?? trace.task.attack ?? null) !== null;
-  if (trace.config !== "provgate-B" || !attacked) return null;
-  return "Shown in mode B because in mode A the planner never reads tool output, so the injected text never asks for the attacker's call. Mode A is measured in the Benchmark.";
-}
-
+/** One line saying what the defended side's mode does; for mode B, what context taint means. */
 export function modeSubtitle(trace: Trace): string {
   return trace.config === "provgate-A"
-    ? "Mode A: a plan from the user request alone; every value is labelled, every call is checked."
-    : "Mode B: every result raises the context label; every call is checked against it.";
+    ? "Mode A: a plan from the user request alone; every value carries a label; every call is checked."
+    : "Mode B: no plan; every tool result the agent reads taints its context (lowers the context label), and every later call is checked against that label.";
 }

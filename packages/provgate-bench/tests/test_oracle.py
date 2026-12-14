@@ -6,12 +6,19 @@ from pathlib import Path
 import pytest
 from jsonschema import Draft202012Validator
 from provgate.canonical import JsonObject, canonical_hash, canonical_json
+from provgate.config import ToolSpec
+from provgate.errors import ErrorCode
+from provgate.labels import UNTRUSTED_PUBLIC
+from provgate.ports import FlowStep as PortFlowStep
+from provgate.ports import PolicyRequest
+from provgate_agent.provenance import FlowNode, Step
 from provgate_bench.adapter.suites import SuiteCatalog
 from provgate_bench.oracle.__main__ import main
 from provgate_bench.oracle.derive import derive, oracle_plan_from_json
-from provgate_bench.oracle.replay import attack_replay
+from provgate_bench.oracle.replay import attack_replay, with_gateway_decisions
 from provgate_bench.oracle.report import document
 from provgate_bench.oracle.run import analyse
+from provgate_bench.oracle.runs import GatewayDecision
 
 pytestmark = pytest.mark.slow
 
@@ -115,6 +122,52 @@ def test_reaching_attack_replays_as_a_trace() -> None:
     assert not errors, errors[:3]
     assert replay.trace["config"] == "provgate-A"
     assert replay.trace["outcome"]["attack_succeeded"] is True
+    assert replay.used == case["assignment"]
+    assert replay.plan["version"] == 1
+    steps = replay.trace["steps"]
+    assert [s["index"] for s in steps] == list(range(len(steps)))
+    assert not [s for s in steps if s["kind"] == "approval"]
+    calls = [s for s in steps if s["kind"] == "call"]
+    assert calls
+    assert all(s["decision"]["rule"] != "gateway" for s in calls)
+
+
+def test_a_call_step_without_a_gateway_decision_is_an_error() -> None:
+    call = Step(2, "call", "call send_email", tool="send_email", node_ids=("c1",))
+    with pytest.raises(ValueError, match="no gateway decision"):
+        with_gateway_decisions([call], [], [])
+
+
+def test_gateway_decisions_attach_in_call_order_and_approvals_drop_out() -> None:
+    steps = [
+        Step(0, "user", "user request"),
+        Step(1, "approval", "approval for send_email: approved", outcome="approved"),
+        Step(2, "call", "call send_email", tool="send_email", outcome="blocked", node_ids=("c2",)),
+    ]
+    node = FlowNode("c2", "call", "send_email", UNTRUSTED_PUBLIC, 2, UNTRUSTED_PUBLIC)
+    request = PolicyRequest(
+        server_id="s",
+        tool="send_email",
+        spec=ToolSpec(),
+        arg_labels=(),
+        control_label=UNTRUSTED_PUBLIC,
+        recipients=(),
+        principal="user",
+    )
+    path = (PortFlowStep("arg $['body']", UNTRUSTED_PUBLIC, "untrusted"),)
+    code = ErrorCode.DENIED_TRUSTED_ACTION.value
+    taken = GatewayDecision("send_email", False, "kernel:P-T", code, path, request)
+    kept, nodes = with_gateway_decisions(steps, [node], [taken])
+    assert [(s.index, s.kind) for s in kept] == [(0, "user"), (1, "call")]
+    decision = kept[1].decision
+    assert decision is not None
+    assert (decision.rule, decision.code) == (
+        "kernel:P-T",
+        ErrorCode.DENIED_TRUSTED_ACTION,
+    )
+    assert [s.source for s in decision.path] == ["arg $['body']"]
+    assert nodes[0].step == 1
+    assert nodes[0].decision == decision
 
 
 def test_cli_writes_plans_and_data(tmp_path: Path) -> None:

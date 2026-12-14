@@ -67,6 +67,18 @@ describe("replay playback", () => {
     store.applyRoute({ view: "audit", scenarioId: null });
     expect(store.getSnapshot().view).toBe("audit");
   });
+
+  it("opens in mode A and switching mode pauses and goes to the end of the new alignment", async () => {
+    vi.useFakeTimers();
+    const store = makeStore();
+    await store.reload("scenarios");
+    expect(store.getSnapshot().replayMode).toBe("A");
+    store.seek(0);
+    store.play();
+    store.setReplayMode("B");
+    expect(store.getSnapshot()).toMatchObject({ replayMode: "B", playing: false, step: null });
+    expect(store.position()).toBe(store.stepCount() - 1);
+  });
 });
 
 describe("audit", () => {

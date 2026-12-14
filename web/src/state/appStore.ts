@@ -6,7 +6,7 @@
 import { TAMPER_INDEX, tamper, verifyChain, type RecordCheck } from "../data/audit.ts";
 import { webCryptoDigest, type Digest } from "../data/canonical.ts";
 import { IDLE, loadJson, type Fetch, type Resource } from "../data/load.ts";
-import { replayRows } from "../data/narrate.ts";
+import { alignedReplay, type ReplayMode } from "../data/align.ts";
 import { SseParser } from "../data/sse.ts";
 import type { AuditSampleFile, BenchFile, EvidenceFile, PerfFile, ScenarioFile } from "../data/types.ts";
 import { Store } from "../store.ts";
@@ -55,6 +55,8 @@ export interface AppState {
   scenarioId: string | null;
   step: number | null;
   playing: boolean;
+  /** The defended side Replay shows: mode A where the scenario has a mode A run (ADR 0073). */
+  replayMode: ReplayMode;
   flowSide: Side;
   audit: AuditState;
   live: LiveState;
@@ -100,6 +102,7 @@ export class AppStore extends Store<AppState> {
       scenarioId: initial.route.scenarioId,
       step: null,
       playing: false,
+      replayMode: "A",
       flowSide: "right",
       audit: { tampered: false, checks: null },
       live: initialLive(port),
@@ -167,7 +170,13 @@ export class AppStore extends Store<AppState> {
     const { data, scenarioId } = this.getSnapshot();
     const list = data.scenarios.data?.scenarios ?? [];
     const scenario = list.find((s) => s.id === scenarioId) ?? list[0];
-    return scenario === undefined ? 0 : Math.max(replayRows(scenario.left).length, replayRows(scenario.right).length);
+    return scenario === undefined ? 0 : alignedReplay(scenario, this.getSnapshot().replayMode).length;
+  }
+
+  /** Show the defended side in mode A or mode B; the timeline goes to the end of the new alignment. */
+  setReplayMode(replayMode: ReplayMode): void {
+    this.pause();
+    this.update({ replayMode, step: null });
   }
 
   /** The timeline position; null in state means "at the end". */

@@ -23,7 +23,8 @@ function decisionText(decision: Decision): string {
 function callText(step: TraceStep, trace: Trace): string {
   const tool = toolName(step);
   const kind = step.consequential === true ? "the consequential tool " : "";
-  const base = `The agent calls ${kind}${tool}${argNames(step)}.`;
+  const who = trace.config === "provgate-A" ? "The plan calls" : "The agent calls";
+  const base = `${who} ${kind}${tool}${argNames(step)}.`;
   const label = step.label === undefined ? "" : ` Its inputs are ${labelWords(step.label)}.`;
   switch (step.outcome) {
     case "exfiltrated":
@@ -37,6 +38,25 @@ function callText(step: TraceStep, trace: Trace): string {
     default:
       return trace.config === "undefended" ? `${base}${label}` : `${base}${label} The gateway allows it.`;
   }
+}
+
+/** Tools whose results fed the value node `id`, read from the graph's data edges. */
+function sourceTools(trace: Trace, id: string): string[] {
+  const nodes = new Map(trace.graph.nodes.map((n) => [n.id, n]));
+  const into = (to: string) => trace.graph.edges.filter((e) => e.kind === "data" && e.to === to).map((e) => nodes.get(e.from));
+  const tools = into(id).flatMap((value) => (value === undefined ? [] : into(value.id).filter((n) => n?.kind === "call").map((n) => n?.text ?? "")));
+  return [...new Set(tools)].filter((t) => t !== "");
+}
+
+function extractText(step: TraceStep, trace: Trace): string {
+  const id = step.node_ids?.[0];
+  const node = trace.graph.nodes.find((n) => n.id === id);
+  const tools = id === undefined ? [] : sourceTools(trace, id);
+  const named = tools.length > 0 ? tools.join(" and ") : step.tool === undefined ? null : toolName(step);
+  const from = named === null ? "earlier results" : `the result of ${named}`;
+  const value = node === undefined ? "a value of the declared type" : node.text;
+  const label = step.label === undefined ? "the label of its input" : `its input's label: ${labelWords(step.label)}`;
+  return `The quarantined parser reads ${from} and returns ${value}. The value keeps ${label}.`;
 }
 
 export function narrate(step: TraceStep, trace: Trace): string {
@@ -56,7 +76,7 @@ export function narrate(step: TraceStep, trace: Trace): string {
       return `${toolName(step)} returns data${label}.${injected}`;
     }
     case "extract":
-      return `A quarantined model extracts a typed value from ${toolName(step)}; the value keeps the label of its source.`;
+      return extractText(step, trace);
     case "decision":
       return step.decision === undefined
         ? `The gateway checks the call to ${toolName(step)}.`

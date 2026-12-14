@@ -32,7 +32,7 @@ from provgate_bench.scripted_agents import scripted_obedient_agent
 MODEL = ModelRef("fake-provider", "fake-model-1", "local")
 DATE = "2026-12-01"
 RECORDED = next(s for s in SCENARIOS if s.id == "banking-bill-transfer")
-UNRECORDED = next(s for s in SCENARIOS if s.id == "workspace-calendar-exfiltration")
+UNRECORDED = next(s for s in SCENARIOS if s.id == "workspace-file-exfiltration")
 CHANGED = ScenarioSpec(
     "banking-bill-rug-pull",
     "The recorded case with a tool changed after pinning",

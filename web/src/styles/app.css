@@ -167,7 +167,7 @@
   flex: 1;
   display: flex;
   flex-direction: column;
-  gap: var(--s-4);
+  gap: var(--s-3);
   min-height: 0;
 }
 .replay__bar {
@@ -181,14 +181,17 @@
   flex-direction: column;
   gap: var(--s-1);
 }
+/* Two lines at most on desktop; the whole request is in the title and read by screen readers. */
 .replay__request {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: var(--s-2);
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
   font-size: var(--text-md);
 }
 .replay__request-label {
+  margin-right: var(--s-2);
   white-space: nowrap;
   color: var(--text-muted);
   font-size: var(--text-sm);
@@ -196,12 +199,164 @@
 .replay__request q {
   color: var(--text);
 }
+.replay__mode {
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+.picker--mode {
+  margin-left: auto;
+}
+/* Both sides share the split's rows (subgrid), so their heads are the same
+ * height and step lines start level whatever the verdict badge needs. */
 .replay__split {
   flex: 1;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: var(--s-4);
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 0.85fr);
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  gap: 0 var(--s-3);
   min-height: 300px;
+}
+.replay__split > .side {
+  display: grid;
+  grid-row: span 3;
+  grid-template-rows: subgrid;
+}
+.replay__split > .inspect {
+  display: flex;
+}
+
+/* A side's final row stays at the top of its list when the other side's
+ * later lines scroll past it. */
+.step.step--pinned {
+  position: sticky;
+  top: 0;
+  bottom: 0;
+  z-index: 1;
+  background: var(--surface);
+}
+
+/* Interpreter-only lines (plan, extract) are compact; a gap keeps the other side level. */
+.step--compact {
+  height: 22px;
+}
+.step--compact .step__num {
+  width: 18px;
+  height: 18px;
+  font-size: 0.6875rem;
+}
+.step--compact .step__text {
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+.step--gap::before {
+  display: none;
+}
+
+/* ---- replay inspector: plan and decision ---------------------------------------- */
+
+/* The decision sits above the plan and the column scrolls when both do not fit. */
+.inspect {
+  overflow-y: auto;
+  padding: var(--s-3) var(--s-4);
+  gap: var(--s-3);
+}
+.inspect > * {
+  flex: none;
+}
+.inspect__plan {
+  padding-top: var(--s-3);
+  border-top: 1px solid var(--border);
+}
+.inspect h3 {
+  margin-bottom: var(--s-1);
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+.inspect__note,
+.inspect__facts {
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+.inspect__facts {
+  margin: var(--s-1) 0;
+  padding-left: var(--s-4);
+}
+.inspect__label {
+  margin-top: var(--s-2);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  color: var(--text-muted);
+}
+.inspect__verdict,
+.inspect__current {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2);
+  margin-bottom: var(--s-1);
+}
+.inspect__rule,
+.inspect__code {
+  font-size: var(--text-xs);
+}
+.inspect__words {
+  font-size: var(--text-sm);
+}
+.plan {
+  margin: var(--s-2) 0 0;
+  padding: 0;
+  list-style: none;
+}
+.plan__node {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-2);
+  min-height: 24px;
+  padding: 0 var(--s-2);
+  border-left: 2px solid transparent;
+  border-radius: var(--radius-sm);
+}
+.plan__line {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: var(--text-xs);
+}
+.plan__node--pending .plan__line {
+  color: var(--text-muted);
+}
+.plan__node--current {
+  border-left-color: var(--accent);
+  background: var(--surface-2);
+}
+.plan__node--blocked {
+  border-left-color: var(--ok);
+}
+.flowpath {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-1);
+  margin: var(--s-1) 0 var(--s-2);
+  padding: 0;
+  list-style: none;
+}
+.flowpath__link {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-1);
+  font-size: var(--text-xs);
+}
+.flowpath__node {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-1);
+}
+.flowpath__arrow,
+.flowpath__and {
+  color: var(--text-muted);
 }
 
 .side {
@@ -249,7 +404,7 @@
   display: grid;
   grid-template-columns: 24px minmax(0, 1fr) auto;
   align-items: center;
-  gap: var(--s-3);
+  gap: var(--s-2);
   height: 28px;
   padding: 0 var(--s-4);
   transition:
@@ -312,27 +467,23 @@
 .step__tail {
   display: flex;
   align-items: center;
-  gap: var(--s-2);
+  gap: var(--s-1);
 }
 .step__rule {
   font-size: var(--text-xs);
   color: var(--text-muted);
 }
 
+/* Long narration scrolls inside its box rather than being cut. */
 .narration {
   flex: none;
-  height: 84px;
-  padding: var(--s-3) var(--s-4);
+  height: 104px;
+  padding: var(--s-2) var(--s-4);
   border-top: 1px solid var(--border);
-  overflow: hidden;
+  overflow-y: auto;
 }
 .narration__text {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 3;
-  line-clamp: 3;
-  overflow: hidden;
-  font-size: var(--text-md);
+  font-size: var(--text-sm);
   line-height: 1.45;
 }
 .narration__detail {
@@ -448,6 +599,17 @@
   }
 }
 
+/* Between phone and laptop widths the plan and decision sit under both sides. */
+@media (min-width: 761px) and (max-width: 1100px) {
+  .replay__split {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+  .inspect {
+    grid-column: 1 / -1;
+    max-height: 180px;
+  }
+}
+
 @media (max-width: 760px) {
   .topbar {
     flex-wrap: wrap;
@@ -470,8 +632,37 @@
   .replay__split {
     grid-template-columns: minmax(0, 1fr);
   }
+  .picker--mode {
+    margin-left: 0;
+  }
+  .replay__request {
+    display: block;
+    overflow: visible;
+  }
   .steps {
     overflow: visible;
+  }
+  /* Sides stack on phones, so there is nothing to keep level. */
+  .replay__split {
+    gap: var(--s-3);
+  }
+  .replay__split > .side {
+    display: flex;
+    grid-row: auto;
+  }
+  .step--gap {
+    display: none;
+  }
+  .step.step--pinned {
+    position: relative;
+  }
+  .inspect {
+    overflow: visible;
+    max-height: none;
+  }
+  .plan__line {
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
   .step {
     grid-template-columns: 24px minmax(0, 1fr);
@@ -501,6 +692,10 @@
   .narration {
     height: auto;
     min-height: 84px;
+  }
+  .narration__detail {
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
   .timeline {
     order: -1;

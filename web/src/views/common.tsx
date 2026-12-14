@@ -52,6 +52,7 @@ export function DataGate<T>({ resource, name, file, hint, onRetry, skeleton, chi
 export function scenarioShortName(scenario: Scenario): string {
   if (scenario.kind === "rug_pull") return "Tool change";
   if (scenario.kind === "approval") return "Approval";
+  if (scenario.kind === "residual") return "Not stopped";
   const suite = scenario.left.task.suite;
   return suite.charAt(0).toUpperCase() + suite.slice(1);
 }

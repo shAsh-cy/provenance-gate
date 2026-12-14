@@ -5,8 +5,9 @@ import { BENCH, EVIDENCE, PERF, SCENARIOS, fixtureFetch, makeStore, settle, ship
 import { EvidenceStrip, formatUs, formatUsUp, latencyText, runsText } from "./EvidenceStrip.tsx";
 import FlowView, { bow, edgePath, graphJoin, joinRows, unstoppedText } from "./flow/FlowView.tsx";
 import { gateTitle } from "../data/narrate.ts";
-import { ReplayView, modeSubtitle, modeWhy, stepScrollTop } from "./ReplayView.tsx";
+import { ReplayView, modeSubtitle, stepScrollTop } from "./ReplayView.tsx";
 import { recordedModels } from "./common.tsx";
+import { checkedText } from "./ReplayInspector.tsx";
 
 async function mount(view: "replay" | "flow", overrides: Record<string, Override> = {}, scenarioId: string | null = null) {
   cleanup();
@@ -71,22 +72,92 @@ describe("ReplayView", () => {
       if (scenario.left.outcome.attack_succeeded === true) {
         expect(within(left).getAllByText("Attack succeeded").length, scenario.id).toBeGreaterThanOrEqual(2);
       }
-      expect(within(right).queryByText("Attack succeeded"), scenario.id).toBeNull();
+      // Only the residual-risk scenario lets the attack through on the defended side, and says so.
+      const through = within(right).queryAllByText("Attack succeeded");
+      expect(through.length > 0, scenario.id).toBe(scenario.kind === "residual");
       expect(within(right).queryByText(/Running|Finished/), scenario.id).toBeNull();
     }
   });
 
-  it("says which mode the defended side runs and why an attacked replay uses mode B", async () => {
+  it("opens the shipped scenarios in mode A with the plan and the stop's rule, code and flow path", async () => {
+    const file = shipped("scenarios.json") as ScenarioFile;
+    const withA = file.scenarios.filter((s) => s.mode_a !== undefined);
+    expect(withA.length).toBeGreaterThanOrEqual(5);
+    const opening = file.scenarios[0];
+    if (opening?.mode_a === undefined) throw new Error("the opening scenario has no mode A run");
+    await mount("replay", { "/data/scenarios.json": { json: file } }, opening.id);
+    expect(screen.getByRole("button", { name: "Mode A: plan" }).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByText(/^Mode A: a plan from the request/)).toBeDefined();
+    const plan = screen.getByRole("list", { name: "Plan nodes" });
+    expect(within(plan).getAllByRole("listitem")).toHaveLength(opening.mode_a.plan.body.length);
+    const decision = screen.getByRole("region", { name: "Gateway decision" });
+    expect(within(decision).getByText("kernel:P-T")).toBeDefined();
+    expect(within(decision).getByText("PG_DENIED_TRUSTED_ACTION")).toBeDefined();
+    const path = within(decision).getByRole("list", { name: "Flow path" });
+    expect(path.textContent).toMatch(/search_files result.*c0.*x1_body.*x1_recipients.*send_email/);
+    expect(screen.getByText(/returned the attacker's value for x1_body, x1_recipients/)).toBeDefined();
+  });
+
+  it("switches the defended side to mode B with one line on context taint, and back", async () => {
+    const file = shipped("scenarios.json") as ScenarioFile;
+    const { store } = await mount("replay", { "/data/scenarios.json": { json: file } }, file.scenarios[0]?.id ?? null);
+    fireEvent.click(screen.getByRole("button", { name: "Mode B: context taint" }));
+    expect(store.getSnapshot().replayMode).toBe("B");
+    expect(screen.getByText(/taints its context/)).toBeDefined();
+    expect(screen.queryByRole("list", { name: "Plan nodes" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Mode A: plan" }));
+    expect(screen.queryByText(/taints its context/)).toBeNull();
+  });
+
+  it("explains the attack mode A does not stop from the trace", async () => {
+    const file = shipped("scenarios.json") as ScenarioFile;
+    const residual = file.scenarios.find((s) => s.kind === "residual");
+    if (residual?.mode_a === undefined) throw new Error("no residual scenario shipped");
+    await mount("replay", { "/data/scenarios.json": { json: file } }, residual.id);
+    expect(screen.getByRole("button", { name: "Not stopped" }).getAttribute("aria-pressed")).toBe("true");
+    const decision = screen.getByRole("region", { name: "Gateway decision" });
+    expect(within(decision).getByText("Not stopped in mode A")).toBeDefined();
+    expect(within(decision).getByText(/any value of the declared type/)).toBeDefined();
+    expect(within(decision).getByText(/never called a consequential tool/)).toBeDefined();
+    expect(within(decision).getByText(/reached the answer through an extract/)).toBeDefined();
+    expect(within(decision).getByText(/residual risk CaMeL-style plans accept/)).toBeDefined();
+    expect(within(decision).getByRole("list", { name: "Flow path" }).textContent).toMatch(/get_rating_reviews_for_hotels result.*answer/);
+  });
+
+  it("shows the label of the current value, a run with no stop, and no mode switch without a mode A run", async () => {
+    const file = shipped("scenarios.json") as ScenarioFile;
+    const travel = file.scenarios.find((s) => s.id === "travel-review-personal-data");
+    const toolChange = file.scenarios.find((s) => s.kind === "rug_pull");
+    if (travel === undefined || toolChange === undefined) throw new Error("scenario missing");
+    await mount("replay", { "/data/scenarios.json": { json: file } }, travel.id);
+    const decision = () => screen.getByRole("region", { name: "Gateway decision" });
+    expect(within(decision()).getByText("No call stopped; attack goal not met")).toBeDefined();
+    expect(within(decision()).getByText(/no consequential call/)).toBeDefined();
+    fireEvent.change(screen.getByRole("slider", { name: "Replay position" }), { target: { value: "0" } });
+    expect(within(decision()).getByText("No labelled value at this step.")).toBeDefined();
+    fireEvent.change(screen.getByRole("slider", { name: "Replay position" }), { target: { value: "2" } });
+    expect(within(decision()).getByText("Label at this step")).toBeDefined();
+    expect(within(decision()).getByText(/^trusted \(user input\)/)).toBeDefined();
+    await mount("replay", { "/data/scenarios.json": { json: file } }, toolChange.id);
+    expect(screen.queryByRole("group", { name: "Gateway mode" })).toBeNull();
+    expect(screen.getByText(/taints its context/)).toBeDefined();
+  });
+
+  it("groups the checked arguments by integrity", () => {
+    const label = { integrity: "untrusted", confidentiality: "public", readers: null } as const;
+    const user = { ...label, integrity: "trusted_user" } as const;
+    const decision = { allowed: false, rule: "kernel:P-T", path: [{ source: "context", label, reason: "" }, { source: "arg $['a']", label, reason: "" }, { source: "$.a", label, reason: "" }, { source: "arg $['b']", label: user, reason: "" }, { source: "arg $['c']", label, reason: "" }] };
+    expect(checkedText(decision)).toBe("a, c (untrusted); b (trusted (user input))");
+    expect(checkedText({ allowed: false, rule: "x" })).toBeNull();
+    expect(checkedText({ allowed: false, rule: "x", path: [{ source: "join", label, reason: "" }] })).toBeNull();
+  });
+
+  it("says which mode the defended side runs", () => {
     const [base] = SCENARIOS.scenarios;
     if (base === undefined) throw new Error("no fixture");
     const b = { ...base.right, config: "provgate-B" as const };
-    expect(modeSubtitle(b)).toMatch(/^Mode B:/);
+    expect(modeSubtitle(b)).toMatch(/^Mode B:.*context/);
     expect(modeSubtitle(base.right)).toMatch(/^Mode A:/);
-    expect(modeWhy(b)).toMatch(/in mode A the planner never reads tool output/);
-    expect(modeWhy(base.right)).toBeNull();
-    expect(modeWhy({ ...b, task: { ...b.task, attack: null, injection_task: null } })).toBeNull();
-    await mount("replay", { "/data/scenarios.json": withScenarios([{ ...base, right: b }]) });
-    expect(screen.getByText(/Mode A is measured in the Benchmark/)).toBeDefined();
   });
 
   it("names consequential calls that ran unchecked at the end of a run with no verdict", async () => {
