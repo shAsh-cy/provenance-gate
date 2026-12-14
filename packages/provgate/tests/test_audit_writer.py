@@ -7,6 +7,7 @@ cannot agree on a wrong hash.
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import signal
@@ -14,18 +15,23 @@ import stat
 import subprocess
 import sys
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
+from provgate.audit import writer
 from provgate.audit.anchor import HEAD_FILE, AnchorError, Head, anchor_key
 from provgate.audit.record import GENESIS, AuditKind, seal
 from provgate.audit.writer import (
+    MAX_DEPTH,
     AuditBodyError,
     AuditClosedError,
     AuditCorruptError,
     AuditLog,
+    AuditWriteError,
+    check_body,
     list_segments,
     read_records,
     read_tail,
@@ -591,3 +597,140 @@ def test_new_keyed_log_is_anchored_at_genesis_before_any_flush(tmp_path: Path) -
     assert verify_dir(tmp_path, KEY).ok
     (tmp_path / HEAD_FILE).unlink()
     assert verify_dir(tmp_path, KEY).reason == "head anchor missing"
+
+
+# ---- unserialisable bodies and writer failures (ADR 0062) ----------------------------
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"context_id": "eve\ud800"},
+        {"\udfff": "x"},
+        {"x": ["ok", {"y": "\ud83d"}]},
+        {"x": 10**5000},
+        {"x": [-(10**5000)]},
+    ],
+)
+def test_bodies_canonical_json_cannot_encode_are_rejected_on_append(
+    tmp_path: Path, body: dict
+) -> None:
+    log = AuditLog(tmp_path, config(), ManualClock(), anchor_key=b"k" * 32)
+    log.append("context_reset", {"context_id": "a"})
+    with pytest.raises(AuditBodyError):
+        log.append("context_reset", body)
+    log.append("context_reset", {"context_id": "b"})
+    log.close()
+    assert [r.body for r in read_records(tmp_path)] == [{"context_id": "a"}, {"context_id": "b"}]
+    assert verify_dir(tmp_path, b"k" * 32).ok
+
+
+def test_nesting_deeper_than_the_limit_is_rejected(tmp_path: Path) -> None:
+    def nested(depth: int) -> dict:
+        body: dict = {}
+        for _ in range(depth):
+            body = {"x": [body]}
+        return body
+
+    check_body(nested(MAX_DEPTH // 2 - 1))
+    with pytest.raises(AuditBodyError):
+        check_body(nested(MAX_DEPTH))
+    with pytest.raises(AuditBodyError):
+        check_body(nested(100_000))
+
+
+def test_text_check_accepts_what_canonical_json_encodes() -> None:
+    check_body({"name": "café \U0001f600", "kéy": ["中"], "n": 10**100})
+
+
+WRITER = AuditConfig(segment_bytes=10_000, fsync_interval_ms=5)
+
+
+def wait_until(predicate: Callable[[], bool]) -> None:
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline and not predicate():
+        time.sleep(0.01)
+    assert predicate()
+
+
+def assert_failed_closed(log: AuditLog, directory: Path, key: bytes | None) -> None:
+    """Every later append and every flush raises, and what is on disk verifies
+    with the head the log reports as written."""
+    with pytest.raises(AuditWriteError):
+        log.append("context_reset", {"context_id": "later"})
+    with pytest.raises(AuditWriteError):
+        log.flush()
+    with pytest.raises(AuditWriteError):
+        _ = log.head
+    with pytest.raises(AuditWriteError):
+        log.close()
+    assert log.failed
+    result = verify_dir(directory, key)
+    assert result.ok, result
+    assert "later" not in repr(read_records(directory))
+
+
+def test_a_record_the_writer_cannot_serialise_fails_the_log(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A body that got past the check (here the check is switched off) and then
+    fails on the writer thread fails the log instead of killing the thread with
+    the head moved past unwritten records."""
+    key = b"k" * 32
+    log = AuditLog(tmp_path, WRITER, ManualClock(), anchor_key=key)
+    log.append("context_reset", {"context_id": "a"})
+    log.flush()
+    written = log.head
+    monkeypatch.setattr(writer, "check_body", lambda body: None)
+    with log._io_lock:  # one batch: b, the poison, c
+        log.append("context_reset", {"context_id": "b"})
+        log.append("context_reset", {"context_id": "eve\ud800"})
+        log.append("context_reset", {"context_id": "c"})
+    assert log._thread is not None
+    wait_until(lambda: log.failed)
+    log._thread.join(5)
+    assert not log._thread.is_alive()
+    assert log._head == written
+    assert_failed_closed(log, tmp_path, key)
+    assert [r.body for r in read_records(tmp_path)] == [{"context_id": "a"}]
+
+
+def test_a_failed_fsync_fails_the_log_and_keeps_the_head(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    key = b"k" * 32
+    log = AuditLog(tmp_path, WRITER, ManualClock(), anchor_key=key)
+    log.append("context_reset", {"context_id": "a"})
+    log.flush()
+    written = log.head
+
+    def no_space(fd: int) -> None:
+        raise OSError(errno.ENOSPC, "no space left on device")
+
+    monkeypatch.setattr(writer.os, "fsync", no_space)
+    log.append("context_reset", {"context_id": "b"})
+    wait_until(lambda: log.failed)
+    monkeypatch.undo()
+    assert log._head == written
+    assert_failed_closed(log, tmp_path, key)
+    reopened = AuditLog(tmp_path, WRITER, ManualClock(), anchor_key=key)
+    reopened.append("context_reset", {"context_id": "after restart"})
+    reopened.close()
+    assert verify_dir(tmp_path, key).ok
+
+
+def test_a_failed_write_on_flush_raises_to_the_caller(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    log = AuditLog(tmp_path, WRITER, ManualClock())
+    monkeypatch.setattr(writer.AuditLog, "_ensure_thread", lambda self: None)
+
+    def io_error(fd: int) -> None:
+        raise OSError(errno.EIO, "input/output error")
+
+    monkeypatch.setattr(writer.os, "fsync", io_error)
+    log.append("context_reset", {"context_id": "a"})
+    with pytest.raises(AuditWriteError):
+        log.flush()
+    monkeypatch.undo()
+    assert_failed_closed(log, tmp_path, None)

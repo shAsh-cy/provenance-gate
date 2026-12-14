@@ -13,6 +13,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 
 from mcp_relay.interceptor import build_chain
+from mcp_relay.registry import listing_began
 from mcp_relay.types import JsonObject, JsonValue, ToolCall, ToolDef, ToolResult
 from mcp_relay.upstream import UpstreamIdentity
 
@@ -266,8 +267,9 @@ class Harness:
         """The server now lists ``tools``; run a client's tools/list through the stages."""
         self.identities.tools[server_id] = list(tools)
         listed = list(tools)
-        for interceptor in self.gateway.interceptors():
-            listed = interceptor.on_list_tools(server_id, listed)
+        with listing_began(self.clock.monotonic()):
+            for interceptor in self.gateway.interceptors():
+                listed = interceptor.on_list_tools(server_id, listed)
         return listed
 
     def pin(self, server_id: str, tools: Sequence[ToolDef]) -> None:

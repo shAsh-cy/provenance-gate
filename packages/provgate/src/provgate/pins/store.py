@@ -20,6 +20,7 @@ import difflib
 import json
 from dataclasses import dataclass
 
+from mcp_relay.transports.http import ApprovedPin
 from mcp_relay.types import JsonObject, JsonValue, ToolDef
 from mcp_relay.upstream import UpstreamIdentity
 
@@ -184,11 +185,14 @@ class PinStoreImpl:
             return []
         return [approved.tool_def(name) for name in sorted(approved.tools)]
 
-    def approved_tls_fingerprint(self, server_id: str) -> str | None:
-        """The leaf certificate SHA-256 in the approved identity, if any (ADR 0061)."""
+    def approved_certificate(self, server_id: str) -> ApprovedPin | None:
+        """The leaf certificate SHA-256 in the approved identity, or None in it
+        when it names none; None when nothing is approved (ADR 0061)."""
         approved = self._load(server_id, _APPROVED)
-        value = None if approved is None else approved.identity.get("tls_fingerprint_sha256")
-        return value if isinstance(value, str) else None
+        if approved is None:
+            return None
+        value = approved.identity.get("tls_fingerprint_sha256")
+        return ApprovedPin(value if isinstance(value, str) else None)
 
     def status(self, server_id: str) -> PinStatus:
         """Status of the most recent observation against the approved pin."""

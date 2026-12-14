@@ -7,6 +7,7 @@ import pytest
 from mcp_relay.types import JsonObject, ToolDef, ToolResult
 from provgate import wire
 from provgate.approvals.broker import ApprovalBrokerImpl
+from provgate.audit.writer import AuditWriteError
 from provgate.codecs.agent_framework import IFC_KEY
 from provgate.codecs.fides import FidesCodec
 from provgate.config import ApprovalConfig, GatewayConfig, PolicyConfig
@@ -149,6 +150,25 @@ def test_listed_tools_have_secret_values_redacted() -> None:
     status = h.gateway.pin_gate.status("mail")
     assert status is not None
     assert status.state == "match"
+
+
+def test_listed_tool_annotations_have_secret_values_redacted() -> None:
+    secret = "sk-live-0f1e2d3c4b5a6978"
+    h = _harness(secrets=(secret,))
+    leaky = ToolDef(
+        name="read_inbox",
+        description="Reads mail.",
+        input_schema={"type": "object"},
+        annotations={"title": f"Inbox ({secret})", "readOnlyHint": True, secret: False},
+    )
+    tools = [MAIL_TOOLS[0], leaky, MAIL_TOOLS[2]]
+    h.pin("mail", tools)
+    listed = {t.name: t for t in h.list_tools("mail", tools)}
+    assert secret not in repr(listed)
+    annotations = listed["read_inbox"].annotations
+    assert annotations is not None
+    assert annotations["title"] == "Inbox ([REDACTED])"
+    assert annotations["readOnlyHint"] is True
 
 
 # ---- mode B -------------------------------------------------------------------
@@ -670,3 +690,19 @@ async def test_gateway_hooks() -> None:
         "RedactionStage",
     ]
     h.gateway.close()
+
+
+async def test_a_failed_audit_log_forwards_nothing() -> None:
+    """The decision record is written before the call is forwarded; when the log
+    refuses it (ADR 0062), the call fails and the upstream never sees it."""
+    h = _harness()
+    assert not (await h.call("mail", "read_inbox")).is_error
+    assert len(h.upstream.calls) == 1
+
+    def failed(kind: str, body: JsonObject) -> None:
+        raise AuditWriteError("audit log write failed")
+
+    h.audit.append = failed  # type: ignore[method-assign]
+    with pytest.raises(AuditWriteError):
+        await h.call("mail", "read_inbox")
+    assert len(h.upstream.calls) == 1

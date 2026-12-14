@@ -15,7 +15,12 @@ import pytest
 from cryptography.hazmat.primitives import serialization
 from mcp_relay.errors import UpstreamError
 from mcp_relay.transports import HttpUpstream
-from mcp_relay.transports.http import InsecureUrlError, check_url, is_loopback_host
+from mcp_relay.transports.http import (
+    ApprovedPin,
+    InsecureUrlError,
+    check_url,
+    is_loopback_host,
+)
 
 type CertFiles = tuple[object, Path, Path]
 
@@ -72,7 +77,11 @@ def _fingerprint(cert: object) -> str:
     return hashlib.sha256(der).hexdigest()
 
 
-def _upstream(server: SwitchingTlsServer, trust: list[Path], approved: str | None) -> HttpUpstream:
+def _upstream(
+    server: SwitchingTlsServer, trust: list[Path], approved: str | ApprovedPin | None
+) -> HttpUpstream:
+    """``approved``: a fingerprint, a whole approved pin, or None for no approval."""
+    pin = ApprovedPin(approved) if isinstance(approved, str) else approved
     context = ssl.create_default_context()
     for path in trust:
         context.load_verify_locations(cafile=str(path))
@@ -82,7 +91,7 @@ def _upstream(server: SwitchingTlsServer, trust: list[Path], approved: str | Non
         {"Authorization": SECRET_HEADER},
         timeout_seconds=5,
         ssl_context=context,
-        approved_fingerprint=lambda: approved,
+        approved_fingerprint=lambda: pin,
     )
 
 
@@ -138,6 +147,24 @@ async def test_opening_connection_to_an_unapproved_certificate_gets_no_credentia
     finally:
         server.close()
     assert caught.value.detail == "CertificateMismatchError"
+
+
+async def test_a_pin_approved_without_a_certificate_gets_no_credentials_over_https(
+    tmp_path: Path, self_signed: Callable[..., CertFiles]
+) -> None:
+    """Pinned at a plain http URL, then switched to https: the approved identity
+    names no certificate, so nothing but the empty probe is sent until the
+    server is pinned again (ADR 0061)."""
+    _, a_cert, a_key = self_signed(tmp_path, "a")
+    server = SwitchingTlsServer([(a_cert, a_key)])
+    try:
+        with pytest.raises(UpstreamError) as caught:
+            async with _upstream(server, [a_cert], ApprovedPin(None)):
+                pass
+    finally:
+        server.close()
+    assert caught.value.detail == "CertificateMismatchError"
+    assert server.received == [b""]
     assert server.received[0] == b""
     assert all(SECRET_HEADER.encode() not in data for data in server.received)
 

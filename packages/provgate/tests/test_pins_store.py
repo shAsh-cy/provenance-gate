@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
+from mcp_relay.transports.http import ApprovedPin
 from mcp_relay.types import ToolDef
 from mcp_relay.upstream import UpstreamIdentity
 from provgate.config import ToolSpec
@@ -223,16 +224,17 @@ def test_approve_refuses_a_manifest_that_changed_after_review() -> None:
     assert [t.description for t in pins.approved_tools("srv")] == ["read mail"]
 
 
-def test_approved_tls_fingerprint_is_read_from_the_approved_identity() -> None:
-    """ADR 0061: the HTTP transport checks connections against this value."""
+def test_approved_certificate_is_read_from_the_approved_identity() -> None:
+    """ADR 0061: the HTTP transport checks connections against this value, and
+    tells no approval apart from an approval that names no certificate."""
     pins = PinStoreImpl(MemoryStore())
     https = UpstreamIdentity("http", url="https://mail.example/mcp", tls_fingerprint_sha256="ab")
-    assert pins.approved_tls_fingerprint("web") is None
+    assert pins.approved_certificate("web") is None
     observed = pins.observe("web", https, [])
-    assert pins.approved_tls_fingerprint("web") is None
+    assert pins.approved_certificate("web") is None
     pins.approve("web", observed.manifest_sha256 or "")
     pins.observe("web", UpstreamIdentity("http", url=https.url, tls_fingerprint_sha256="cd"), [])
-    assert pins.approved_tls_fingerprint("web") == "ab"
+    assert pins.approved_certificate("web") == ApprovedPin("ab")
     plain = UpstreamIdentity("http", url="http://127.0.0.1:9/mcp")
     pins.approve("local", pins.observe("local", plain, []).manifest_sha256 or "")
-    assert pins.approved_tls_fingerprint("local") is None
+    assert pins.approved_certificate("local") == ApprovedPin(None)

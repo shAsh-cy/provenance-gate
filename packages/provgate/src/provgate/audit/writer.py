@@ -18,8 +18,14 @@ booleans, null, lists and objects: a browser re-verifies the chain with its own
 canonical JSON, and floats do not serialise identically everywhere. With an
 anchor key, every flush also rewrites ``head.json`` (see
 :mod:`provgate.audit.anchor`) after the records it names are fsynced, so
-verification can detect a rewritten log or deleted newest records. This
-module must not decide what is recorded or format untrusted data into text.
+verification can detect a rewritten log or deleted newest records. The
+in-memory head moves only after the records it names are fsynced. If writing
+fails (a full disk, an I/O error, a record that cannot be serialised), the log
+is failed for good: every later ``append`` raises ``AuditWriteError``, and so
+do ``flush``, ``head``, ``rotate`` and ``close``, so the gateway, which records
+each decision before it forwards the call, forwards nothing more (ADR 0062).
+This module must not decide what is recorded or format untrusted data into
+text.
 """
 
 from __future__ import annotations
@@ -27,11 +33,13 @@ from __future__ import annotations
 import json
 import os
 import re
+import sys
 import threading
 from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import BinaryIO
+from typing import BinaryIO, cast
 
 from mcp_relay.types import JsonObject, JsonValue
 
@@ -49,6 +57,10 @@ MAX_QUEUE = 65536
 """Queued records above which ``append`` flushes synchronously (back-pressure)."""
 _CHUNK = 65536
 _MS_PER_DAY = 86_400_000
+MAX_DEPTH = 256
+"""Deepest nesting of lists and objects a body may have; ``json`` recurses per level."""
+_MAX_INT_BITS = int((sys.get_int_max_str_digits() or 4300) * 3.32) - 64
+"""Integers wider than this may have more decimal digits than ``int`` will print."""
 
 
 class AuditBodyError(ValueError):
@@ -63,29 +75,63 @@ class AuditCorruptError(RuntimeError):
     """Recovery found a complete line that is not a valid record."""
 
 
+class AuditWriteError(RuntimeError):
+    """Writing the log failed; it takes no more records. The message is fixed text."""
+
+
 _SCALARS: frozenset[type] = frozenset({str, int, bool, type(None)})
 
 
 def check_body(value: JsonValue) -> None:
-    """Raise AuditBodyError unless ``value`` holds only str, int, bool, None, list, dict.
+    """Raise AuditBodyError unless ``value`` holds only str, int, bool, None, list,
+    dict, and canonical serialisation on the writer thread cannot fail on it.
 
-    Runs on the request path, so it walks with a stack and tests exact types;
-    only subclasses (string enums) take the slower ``isinstance`` test.
+    Strings and keys must encode as UTF-8 (no lone surrogates), integers must
+    print in decimal, and nesting is at most ``MAX_DEPTH`` deep. Runs on the
+    request path, so it walks with a stack and tests exact types; only
+    subclasses (string enums) take the slower ``isinstance`` test, and only
+    non-ASCII text is encoded.
     """
-    stack: list[JsonValue] = [value]
+    stack: list[tuple[JsonValue, int]] = [(value, 0)]
     while stack:
-        item = stack.pop()
+        item, depth = stack.pop()
         kind = type(item)
-        if kind in _SCALARS:
+        if kind is str:
+            _check_text(cast(str, item))
+        elif kind is int:
+            _check_int(cast(int, item))
+        elif kind in _SCALARS:
             continue
-        if isinstance(item, dict):
-            if not all(type(key) is str or isinstance(key, str) for key in item):
-                raise AuditBodyError("non-string key")
-            stack.extend(item.values())
+        elif depth >= MAX_DEPTH and isinstance(item, dict | list):
+            raise AuditBodyError("audit body nested too deeply")
+        elif isinstance(item, dict):
+            for key in item:
+                if not (type(key) is str or isinstance(key, str)):
+                    raise AuditBodyError("non-string key")
+                _check_text(key)
+            stack.extend((child, depth + 1) for child in item.values())
         elif isinstance(item, list):
-            stack.extend(item)
-        elif not isinstance(item, str | int):
+            stack.extend((child, depth + 1) for child in item)
+        elif isinstance(item, str):
+            _check_text(item)
+        elif isinstance(item, int):
+            _check_int(item)
+        else:
             raise AuditBodyError(f"audit bodies may not hold {kind.__name__}")
+
+
+def _check_text(text: str) -> None:
+    if text.isascii():
+        return
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        raise AuditBodyError("audit body text is not valid Unicode") from None
+
+
+def _check_int(number: int) -> None:
+    if number.bit_length() > _MAX_INT_BITS:
+        raise AuditBodyError("audit body integer too large")
 
 
 def segment_name(index: int) -> str:
@@ -242,6 +288,7 @@ class AuditLog:
         self._thread: threading.Thread | None = None
         self._stopping = False
         self._closed = False
+        self._failed = False
         self._stop = threading.Event()
 
     # ---- recovery ----------------------------------------------------------------
@@ -260,10 +307,16 @@ class AuditLog:
 
     @property
     def head(self) -> str:
-        """Hash of the newest record, after writing everything queued."""
+        """Hash of the newest record, after writing everything queued. Raises
+        AuditWriteError once writing has failed."""
         with self._io_lock:
             self._flush_locked()
             return self._head
+
+    @property
+    def failed(self) -> bool:
+        """Writing failed; the log takes no more records."""
+        return self._failed
 
     def append(self, kind: str, body: JsonObject) -> None:
         """Number, time and queue the record; the writer thread hashes it in order."""
@@ -273,6 +326,8 @@ class AuditLog:
             raise AuditBodyError(f"unknown record kind {kind}") from exc
         check_body(body)
         with self._chain_lock:
+            if self._failed:
+                raise AuditWriteError("audit log write failed")
             if self._closed:
                 raise AuditClosedError("audit log is closed")
             self._queue.append(self._pending_locked(record_kind, body))
@@ -287,20 +342,23 @@ class AuditLog:
         self._seq += 1
         return pending
 
-    def _seal(self, pending: _Pending) -> _Queued:
-        """Serialise ``pending`` and chain it to the head. Only under the io lock, in order."""
-        record = seal(pending.seq, pending.ts_ms, pending.kind, pending.body, self._head)
-        self._head = record.hash
-        line = record.to_line().encode("utf-8") + b"\n"
-        return _Queued(line, record.hash, record.seq, record.ts_ms)
-
     def _seal_all(self, batch: list[_Pending]) -> list[_Queued]:
-        return [self._seal(pending) for pending in batch]
+        """Serialise ``batch`` and chain it from the head, without moving the head:
+        that happens only when the records are fsynced. Only under the io lock."""
+        out: list[_Queued] = []
+        head = self._head
+        for pending in batch:
+            record = seal(pending.seq, pending.ts_ms, pending.kind, pending.body, head)
+            head = record.hash
+            line = record.to_line().encode("utf-8") + b"\n"
+            out.append(_Queued(line, record.hash, record.seq, record.ts_ms))
+        return out
 
     # ---- writing -----------------------------------------------------------------
 
     def flush(self) -> None:
-        """Write and fsync every queued record; rotate if the segment is full."""
+        """Write and fsync every queued record; rotate if the segment is full.
+        Raises AuditWriteError once writing has failed."""
         with self._io_lock:
             self._flush_locked()
 
@@ -308,12 +366,14 @@ class AuditLog:
         """Flush, then close the current segment (if it holds records) and prune."""
         with self._io_lock:
             self._flush_locked()
-            if self._segments[-1].size > 0:
-                self._roll()
-            self._prune()
+            with self._failing():
+                if self._segments[-1].size > 0:
+                    self._roll()
+                self._prune()
 
     def close(self) -> None:
-        """Stop the writer thread after it writes and fsyncs everything queued."""
+        """Stop the writer thread after it writes and fsyncs everything queued.
+        Raises AuditWriteError, after closing, if writing has failed."""
         with self._chain_lock:
             self._closed = True
             self._stopping = True
@@ -321,8 +381,11 @@ class AuditLog:
         self._stop.set()
         if self._thread is not None:
             self._thread.join()
-        self.flush()
-        self._close_file()
+        with self._io_lock:
+            try:
+                self._flush_locked()
+            finally:
+                self._close_file()
 
     def kill(self) -> None:
         """Stop without writing queued records, as a crash would (tests and soak only)."""
@@ -361,7 +424,10 @@ class AuditLog:
                     self._wake.wait()
                 if self._stopping:
                     return
-            self.flush()
+            try:
+                self.flush()
+            except AuditWriteError:
+                return  # the log is failed; appends and flushes raise from now on
             self._stop.wait(interval)
 
     def _drain(self) -> list[_Pending]:
@@ -371,12 +437,31 @@ class AuditLog:
 
     def _flush_locked(self) -> None:
         """Write the queue, then prune. An empty flush changes nothing on disk."""
+        if self._failed:
+            raise AuditWriteError("audit log write failed")
         batch = self._drain()
         if not batch:
             return
-        self._write(self._seal_all(batch))
-        self._anchor()
-        self._prune()
+        with self._failing():
+            self._write(self._seal_all(batch))
+            self._anchor()
+            self._prune()
+
+    @contextmanager
+    def _failing(self) -> Iterator[None]:
+        """Turn any error while writing into a failed log and AuditWriteError.
+
+        The records of the batch being written may be partly on disk; the head
+        names the last fsynced one. Queued records are dropped: none of them
+        can follow a record that may be missing.
+        """
+        try:
+            yield
+        except Exception as exc:
+            with self._chain_lock:
+                self._failed = True
+                self._queue.clear()
+            raise AuditWriteError("audit log write failed") from exc
 
     def _anchor(self) -> None:
         """Name the newest fsynced record in ``head.json``, when keyed.
@@ -426,6 +511,7 @@ class AuditLog:
         segment, last = self._segments[-1], chunk[-1]
         segment.size += len(data)
         segment.last_hash, segment.last_seq, segment.last_ts_ms = last.hash, last.seq, last.ts_ms
+        self._head = last.hash
 
     # ---- rotation and pruning ------------------------------------------------------
 

@@ -146,7 +146,7 @@ def _http(loaded: Loaded, server: ServerConfig, transport: HttpTransport) -> Ups
         transport.url,
         headers,
         transport.timeout_seconds,
-        approved_fingerprint=partial(pins.approved_tls_fingerprint, server.id),
+        approved_fingerprint=partial(pins.approved_certificate, server.id),
     )
 
 
@@ -219,7 +219,8 @@ def _tokens(loaded: Loaded, clock: SystemClock) -> TokenStore:
 def build_stack(loaded: Loaded) -> Stack:
     config, clock = loaded.config, SystemClock()
     secrets = loaded.secrets()
-    registry = UpstreamRegistry([build_upstream(loaded, s) for s in config.servers])
+    upstreams = [build_upstream(loaded, s) for s in config.servers]
+    registry = UpstreamRegistry(upstreams, monotonic=clock.monotonic)
     audit = AuditLog(loaded.state_dir / "audit", config.audit, clock, anchor_key=_audit_key(loaded))
     gateway = Gateway(
         config,

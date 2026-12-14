@@ -9,16 +9,21 @@ unique across servers, and every colliding tool is exposed as
 that name is withheld. Routing maps an exposed name back to
 ``(server_id, tool)``. Bounds: at most ``MAX_SERVERS`` upstreams and
 ``MAX_TOOLS_PER_SERVER`` tools from each (the rest are dropped and logged).
-An upstream whose list fails is left out of that listing. It must not run
-interceptors itself or call tools.
+An upstream whose list fails is left out of that listing. While a transform
+runs, :func:`listing_started` answers when that upstream's listing began, so
+an interceptor can order listings that overlap. It must not run interceptors
+itself or call tools.
 """
 
 from __future__ import annotations
 
 import logging
 import re
+import time
 from collections import Counter
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from types import TracebackType
 from typing import Final, Protocol, runtime_checkable
@@ -36,6 +41,24 @@ MAX_TOOLS_PER_SERVER: Final = 512
 SERVER_ID_PATTERN: Final = re.compile(r"[A-Za-z0-9_-]{1,64}")
 
 type ListTransform = Callable[[str, Sequence[ToolDef]], list[ToolDef]]
+
+_LISTING_STARTED: Final[ContextVar[float | None]] = ContextVar("listing_started", default=None)
+
+
+def listing_started() -> float | None:
+    """When the listing now being transformed began, on the registry's monotonic
+    clock; None outside a transform."""
+    return _LISTING_STARTED.get()
+
+
+@contextmanager
+def listing_began(at: float) -> Iterator[None]:
+    """Make :func:`listing_started` answer ``at`` inside the block."""
+    token = _LISTING_STARTED.set(at)
+    try:
+        yield
+    finally:
+        _LISTING_STARTED.reset(token)
 
 
 @runtime_checkable
@@ -97,7 +120,10 @@ def _unique_per_server(server_id: str, tools: Sequence[ToolDef]) -> list[ToolDef
 class UpstreamRegistry:
     """A fixed set of upstreams. Enter it (``async with``) to connect them all."""
 
-    def __init__(self, upstreams: Sequence[Upstream]) -> None:
+    def __init__(
+        self, upstreams: Sequence[Upstream], monotonic: Callable[[], float] = time.monotonic
+    ) -> None:
+        """``monotonic`` times the start of each listing (see :func:`listing_started`)."""
         if len(upstreams) > MAX_SERVERS:
             raise RegistryError("*", f"more than {MAX_SERVERS} upstreams")
         by_id: dict[str, Upstream] = {}
@@ -110,6 +136,7 @@ class UpstreamRegistry:
         self._upstreams = dict(sorted(by_id.items()))
         self._by_name: dict[str, ExposedTool] = {}
         self._listed = False
+        self._monotonic = monotonic
 
     @property
     def server_ids(self) -> tuple[str, ...]:
@@ -185,12 +212,14 @@ class UpstreamRegistry:
         lists: dict[str, list[ToolDef]] = {}
 
         async def fetch(server_id: str) -> None:
+            started = self._monotonic()
             try:
                 tools = await self.fetch(server_id)
             except UpstreamError as exc:
                 logger.warning("listing %s failed: %s", server_id, exc.code)
                 return
-            lists[server_id] = transform(server_id, tools)
+            with listing_began(started):
+                lists[server_id] = transform(server_id, tools)
 
         async with anyio.create_task_group() as tg:
             for server_id in self._upstreams:

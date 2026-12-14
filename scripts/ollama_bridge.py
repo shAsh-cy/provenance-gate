@@ -4,10 +4,16 @@ Responsibility: listen on 127.0.0.1 inside WSL (port 11434 unless told
 otherwise) and forward each request to ``http://127.0.0.1:11434`` on the
 Windows host by running the Windows ``curl.exe`` through WSL interop, then
 return its status, content type and body. It forwards only the method, the
-path, the Content-Type header and the body. It refuses any path outside
-``/api/`` and ``/v1/`` and any path that could change the target (``..``,
-``@``, ``\\``, a scheme, URL globbing characters, control characters), so it
-can never reach a host other than the Windows loopback Ollama. A request body
+path, the Content-Type header and the body. It forwards only the read and
+generation endpoints the project uses (``ENDPOINTS``) and refuses every other
+one with 403, so nothing reaching it can pull, push, create, copy or delete a
+model; it refuses any path that could change the target (``..``, ``@``,
+``\\``, a scheme, URL globbing characters, control characters), so it can
+never reach a host other than the Windows loopback Ollama. Ollama refuses
+browser requests by their ``Origin`` header, which the bridge does not
+forward, so the bridge itself refuses any request with an ``Origin`` header or
+a ``Host`` other than a loopback name, which a web page, or one that rebinds
+its DNS name to the loopback address, would send. A request body
 with ``"stream": true`` is refused with 400; a native request that leaves
 ``stream`` out gets the whole stream buffered and returned at once. It logs
 the method, the path without its query, the status and the time taken; never
@@ -39,7 +45,21 @@ TARGET = "http://127.0.0.1:11434"
 WINDOWS_CURL = "/mnt/c/Windows/System32/curl.exe"
 DEFAULT_PORT = 11434
 ALLOWED_PREFIXES = ("/api/", "/v1/")
-METHODS = frozenset({"GET", "POST", "DELETE", "HEAD"})
+METHODS = frozenset({"GET", "POST", "HEAD"})
+ENDPOINTS = frozenset(
+    {
+        ("GET", "/api/tags"),
+        ("GET", "/api/ps"),
+        ("GET", "/api/version"),
+        ("GET", "/v1/models"),
+        ("POST", "/api/chat"),
+        ("POST", "/api/generate"),
+        ("POST", "/api/show"),
+        ("POST", "/v1/chat/completions"),
+    }
+)
+"""(method, path) pairs forwarded; HEAD is allowed wherever GET is."""
+LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "[::1]"})
 MAX_BODY_BYTES = 16 * 1024 * 1024
 TIMEOUT_SECONDS = 900
 CONNECT_RETRIES = 6
@@ -74,6 +94,24 @@ def check_path(path: str) -> str:
     if ".." in path or not SAFE_PATH.match(path):
         raise BridgeError(HTTPStatus.BAD_REQUEST, "path has characters the bridge does not forward")
     return path
+
+
+def check_endpoint(method: str, path: str) -> None:
+    """Raise BridgeError unless ``method`` on ``path`` (without its query) is in ENDPOINTS."""
+    bare = path.split("?", 1)[0]
+    if (("GET" if method == "HEAD" else method), bare) not in ENDPOINTS:
+        raise BridgeError(HTTPStatus.FORBIDDEN, "endpoint not forwarded")
+
+
+def check_origin(host: str | None, origin: str | None) -> None:
+    """Refuse a browser's request: one with an Origin header or a non-loopback Host."""
+    if origin is not None:
+        raise BridgeError(HTTPStatus.FORBIDDEN, "requests with an Origin header are not forwarded")
+    name = host or ""
+    if not name.endswith("]"):
+        name = name.rsplit(":", 1)[0]  # drop the port
+    if name not in LOOPBACK_HOSTS:
+        raise BridgeError(HTTPStatus.FORBIDDEN, "Host is not a loopback name")
 
 
 def check_body(body: bytes) -> None:
@@ -113,7 +151,7 @@ def curl_argv(curl: str, method: str, path: str, content_type: str | None) -> li
         argv.append("--head")
     if content_type:
         argv += ["--header", f"Content-Type: {content_type}"]
-    if method in {"POST", "DELETE"}:
+    if method == "POST":
         argv += ["--data-binary", "@-"]
     argv.append(TARGET + check_path(path))
     return argv
@@ -168,6 +206,8 @@ class Forwarder:
     def forward(self, method: str, path: str, content_type: str | None, body: bytes) -> Reply:
         if method not in METHODS:
             raise BridgeError(HTTPStatus.METHOD_NOT_ALLOWED, "method not forwarded")
+        check_path(path)
+        check_endpoint(method, path)
         check_body(body)
         argv = curl_argv(self._curl, method, path, content_type)
         for attempt in range(self._retries + 1):
@@ -230,6 +270,7 @@ def make_handler(forwarder: Forwarder) -> type[BaseHTTPRequestHandler]:
             started = time.monotonic()
             try:
                 body = self._body()
+                check_origin(self.headers.get("Host"), self.headers.get("Origin"))
                 reply = forwarder.forward(method, self.path, self.headers.get("Content-Type"), body)
             except BridgeError as exc:
                 reply = Reply(exc.status, "application/json", _error_body(str(exc)))

@@ -3,16 +3,18 @@
 Responsibility: on every upstream tool list, record the manifest with the
 ``PinStore`` and list to the client only tools whose upstream definition
 matches the approved pin, served from the pin (never the definitions the
-server just sent), with known secret values redacted from description and
-schemas (threat T7). On every call, make sure the server's tool list is at
+server just sent), with known secret values redacted from description,
+schemas and annotations (threat T7). On every call, make sure the server's tool list is at
 most ``pin_ttl`` seconds old, listing the server again before forwarding when
 it is older, and refuse a tool that is unpinned or changed with a fixed error,
-recording the refusal as a decision (ADR 0060). A blocked call checks the store
-again with the last listed manifest, so an approval made with ``provgate pin
-approve`` takes effect without a restart. It also answers ``tool_pinned`` for
+recording the refusal as a decision (ADR 0060). Listings may complete out of
+order: one that began before the last applied listing may block a tool but
+never unblock one, so it cannot reopen a change a newer listing saw. A blocked
+call checks the store again with the last listed manifest, so an approval made
+with ``provgate pin approve`` takes effect without a restart. It also answers ``tool_pinned`` for
 the labelers and the labelling stage.
 
-Bound: one status, one manifest, one check time and one lock per upstream
+Bound: one status, one manifest, two times and one lock per upstream
 server the relay lists; the relay lists only configured servers, so the maps
 never exceed the config. It must not decide policy or label results.
 """
@@ -20,10 +22,12 @@ never exceed the config. It must not decide policy or label results.
 from __future__ import annotations
 
 import asyncio
+import math
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
 
 from mcp_relay.interceptor import CallNext
+from mcp_relay.registry import listing_started
 from mcp_relay.types import ToolCall, ToolDef, ToolResult
 
 from provgate.errors import ErrorCode
@@ -44,6 +48,7 @@ class PinFreshness:
 
 class PinGate:
     __slots__ = (
+        "_applied",
         "_checked_at",
         "_freshness",
         "_identities",
@@ -75,23 +80,60 @@ class PinGate:
         self._statuses: dict[str, PinStatus] = {}
         self._tools: dict[str, list[ToolDef]] = {}
         self._checked_at: dict[str, float] = {}
+        self._applied: dict[str, float] = {}
         self._locks: dict[str, asyncio.Lock] = {}
 
     def on_list_tools(self, server_id: str, tools: Sequence[ToolDef]) -> list[ToolDef]:
-        self._tools[server_id] = list(tools)
-        status = self._observe(server_id)
+        status = self.observe_listing(server_id, list(tools), listing_started())
         approved = self._pins.approved_tools(server_id)
         return [self._redacted(tool) for tool in approved if not status.blocked(tool.name)]
+
+    def observe_listing(
+        self, server_id: str, tools: list[ToolDef], started: float | None
+    ) -> PinStatus:
+        """Observe a listing of ``server_id`` that began at ``started`` on the
+        freshness clock (None when unknown).
+
+        Listings overlap, so they may complete out of order. A listing that
+        began no earlier than the last applied one replaces it. Any other one
+        may block a tool but never unblock one: a tool it would make callable
+        keeps the definition of the last applied listing (ADR 0060).
+        """
+        applied = self._applied.get(server_id)
+        if applied is None or (started is not None and started >= applied):
+            self._applied[server_id] = -math.inf if started is None else started
+            self._tools[server_id] = tools
+            return self._observe(server_id)
+        return self._observe_late(server_id, tools)
+
+    def _observe_late(self, server_id: str, tools: list[ToolDef]) -> PinStatus:
+        before = self._statuses[server_id]
+        identity = self._identities.identity(server_id)
+        status = self._pins.observe(server_id, identity, tools)
+        approved = {t.name for t in self._pins.approved_tools(server_id)}
+        reopened = _reopened(before, status, approved)
+        if reopened:
+            kept = {t.name: t for t in self._tools[server_id]}
+            tools = [
+                kept[t.name] if t.name in reopened else t
+                for t in tools
+                if t.name not in reopened or t.name in kept
+            ]
+            status = self._pins.observe(server_id, identity, tools)
+        self._tools[server_id] = tools
+        return self._apply(server_id, status)
 
     def _redacted(self, tool: ToolDef) -> ToolDef:
         redact = self._redactor.redact_json
         input_schema = redact(tool.input_schema)
         output_schema = None if tool.output_schema is None else redact(tool.output_schema)
+        annotations = None if tool.annotations is None else redact(tool.annotations)
         return replace(
             tool,
             description=self._redactor.redact_text(tool.description),
             input_schema=input_schema if isinstance(input_schema, dict) else {},
             output_schema=output_schema if isinstance(output_schema, dict) else None,
+            annotations=annotations if isinstance(annotations, dict) else None,
         )
 
     async def on_call(self, call: ToolCall, call_next: CallNext) -> ToolResult:
@@ -130,8 +172,8 @@ class PinGate:
             if not self._stale(server_id, arrived):
                 return
             started = self._freshness.clock.monotonic()
-            self._tools[server_id] = await self._identities.list_tools(server_id)
-            self._observe(server_id)
+            tools = await self._identities.list_tools(server_id)
+            self.observe_listing(server_id, tools, started)
             self._checked_at[server_id] = started
 
     def tool_pinned(self, server_id: str, tool: str) -> bool:
@@ -144,10 +186,20 @@ class PinGate:
     def _observe(self, server_id: str) -> PinStatus:
         identity = self._identities.identity(server_id)
         status = self._pins.observe(server_id, identity, self._tools[server_id])
+        return self._apply(server_id, status)
+
+    def _apply(self, server_id: str, status: PinStatus) -> PinStatus:
         if self._statuses.get(server_id) != status:
             self._recorder.pin(status)
         self._statuses[server_id] = status
         return status
+
+
+def _reopened(before: PinStatus, after: PinStatus, approved: set[str]) -> set[str]:
+    """Tools ``before`` blocks that ``after`` makes callable. Only an approved
+    tool, or one ``before`` lists as changed, can be callable."""
+    names = approved | {c.tool for c in before.changes}
+    return {name for name in names if before.blocked(name) and not after.blocked(name)}
 
 
 def _code(status: PinStatus | None, tool: str) -> ErrorCode:

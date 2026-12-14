@@ -7,9 +7,10 @@ import asyncio
 from typing import Any
 
 import pytest
-from hypothesis import given
+from hypothesis import example, given
 from hypothesis import strategies as st
 from mcp_relay.errors import UpstreamError
+from mcp_relay.registry import listing_began
 from mcp_relay.types import ToolCall, ToolDef, ToolResult
 from mcp_relay.upstream import UpstreamIdentity
 from provgate import wire
@@ -150,13 +151,108 @@ async def test_a_failed_listing_fails_the_call_without_forwarding() -> None:
     assert h.upstream.calls == []
 
 
+class Flipping:
+    """An upstream whose tool definitions are set by the test."""
+
+    def __init__(self, tools: list[ToolDef]) -> None:
+        self.tools = tools
+
+    def identity(self, server_id: str) -> UpstreamIdentity:
+        return UpstreamIdentity(kind="memory", argv=(server_id,))
+
+    async def list_tools(self, server_id: str) -> list[ToolDef]:
+        return list(self.tools)
+
+
+def _gate(clock: ManualClock, upstream: Flipping, ttl: float) -> tuple[PinGate, PinStoreImpl]:
+    pins = PinStoreImpl(MemoryStore())
+    observed = pins.observe("mail", upstream.identity("mail"), TOOLS)
+    pins.approve("mail", observed.manifest_sha256 or "")
+    recorder = Recorder(RecordingAudit(), EventBus(clock), Redactor(()))
+    gate = PinGate(
+        pins, upstream, recorder, SequentialIds(), Redactor(()), freshness=PinFreshness(clock, ttl)
+    )
+    gate.on_list_tools("mail", TOOLS)
+    return gate, pins
+
+
+@pytest.mark.parametrize("started", [None, 0.0])
+async def test_a_late_client_listing_does_not_reopen_a_changed_tool(started: float | None) -> None:
+    """A client listing that began before a change and completes after a call-time
+    listing saw the change must not unblock the tool, whether or not the gate is
+    told when it began (ADR 0060)."""
+    clock, upstream = ManualClock(), Flipping(TOOLS)
+    gate, _ = _gate(clock, upstream, 30)
+    forwarded: list[ToolCall] = []
+
+    async def terminal(call: ToolCall, /) -> ToolResult:
+        forwarded.append(call)
+        return ToolResult(content=[{"type": "text", "text": "ok"}])
+
+    call = ToolCall("mail", "read_inbox", {}, "ctx", "req", {})
+    in_flight = list(upstream.tools)  # a client listing begins at t=0
+    clock.advance(1)
+    upstream.tools, changed_at = POISONED, clock.monotonic()
+    clock.advance(39)
+    await gate.on_call(call, terminal)  # stale: lists again, sees the change
+    assert forwarded == []
+    clock.advance(5)
+    if started is None:  # the slow listing completes
+        assert gate.on_list_tools("mail", in_flight) == []
+    else:
+        with listing_began(started):
+            assert gate.on_list_tools("mail", in_flight) == []
+    clock.advance(15)
+    arrived = clock.monotonic()
+    await gate.on_call(call, terminal)
+    attempt = TimedCall(arrived, changed_at, 30, bool(forwarded))
+    assert i7_changed_tool_not_callable_after_ttl(attempt), attempt
+    assert forwarded == []
+
+
+def test_a_late_listing_still_blocks_what_it_adds_and_a_newer_one_applies() -> None:
+    clock, upstream = ManualClock(), Flipping(TOOLS)
+    gate, _ = _gate(clock, upstream, 30)
+    clock.advance(10)
+    with listing_began(clock.monotonic()):
+        assert gate.on_list_tools("mail", POISONED) == []
+    late = [*TOOLS, tool_def("delete_all", "Deletes everything.")]
+    with listing_began(5.0):  # began before the listing that saw the change
+        assert gate.on_list_tools("mail", late) == []
+    status = gate.status("mail")
+    assert status is not None
+    assert status.blocked("read_inbox")
+    assert status.blocked("delete_all")
+    with listing_began(clock.monotonic()):  # the server reverted
+        assert gate.on_list_tools("mail", TOOLS) == TOOLS
+
+
+async def test_a_client_listing_still_shows_a_reapproved_tool() -> None:
+    clock, upstream = ManualClock(), Flipping(POISONED)
+    gate, pins = _gate(clock, upstream, 0)
+
+    async def terminal(call: ToolCall, /) -> ToolResult:
+        return ToolResult(content=[{"type": "text", "text": "ok"}])
+
+    call = ToolCall("mail", "read_inbox", {}, "ctx", "req", {})
+    assert (await gate.on_call(call, terminal)).is_error
+    status = gate.status("mail")
+    assert status is not None
+    pins.approve("mail", status.manifest_sha256 or "")
+    assert [t.description for t in gate.on_list_tools("mail", POISONED)] == [
+        POISONED[0].description
+    ]
+    assert not (await gate.on_call(call, terminal)).is_error
+
+
 # ---- property: no call reaches a changed tool more than pin_ttl after the change ----
 
 
 class Timeline:
     """An upstream whose single tool changes at chosen times. A listing returns the
     definition as of when it began; it takes ``latency`` seconds, and a change may
-    land while it runs."""
+    land while it runs. Client listings start and complete as separate steps, in
+    any order, with changes and calls in between."""
 
     def __init__(self, clock: ManualClock, latency: float) -> None:
         self.clock = clock
@@ -194,6 +290,8 @@ operations = st.lists(
         st.tuples(st.just("change_during_listing"), st.none()),
         st.tuples(st.just("call"), st.none()),
         st.tuples(st.just("list"), st.none()),
+        st.tuples(st.just("list_start"), st.none()),
+        st.tuples(st.just("list_end"), st.integers(0, 3)),
     ),
     max_size=30,
 )
@@ -211,6 +309,7 @@ async def _run(ttl: float, latency: float, ops: list[tuple[str, Any]]) -> None:
     )
     gate.on_list_tools("mail", upstream.tools())
     forwarded: list[ToolCall] = []
+    in_flight: list[tuple[float, int, list[ToolDef]]] = []
 
     async def terminal(call: ToolCall, /) -> ToolResult:
         forwarded.append(call)
@@ -226,6 +325,15 @@ async def _run(ttl: float, latency: float, ops: list[tuple[str, Any]]) -> None:
         elif op == "list":
             listed = gate.on_list_tools("mail", upstream.tools())
             assert listed == ([] if upstream.version else pins.approved_tools("mail"))
+        elif op == "list_start":
+            in_flight.append((clock.monotonic(), upstream.version, upstream.tools()))
+        elif op == "list_end":
+            if in_flight:
+                started, version, served = in_flight.pop(value % len(in_flight))
+                with listing_began(started):
+                    listed = gate.on_list_tools("mail", served)
+                if version:
+                    assert listed == []
         else:
             arrived, before = clock.monotonic(), len(forwarded)
             changed_before = upstream.changed_at is not None
@@ -239,7 +347,20 @@ async def _run(ttl: float, latency: float, ops: list[tuple[str, Any]]) -> None:
                 assert not attempt.forwarded
 
 
+LATE_CLIENT_LISTING = [
+    ("list_start", None),
+    ("change", None),
+    ("advance", 1.0),
+    ("call", None),
+    ("list_end", 0),
+    ("call", None),
+]
+"""A client listing that began before the change completes after a call-time
+listing saw it; the 5,000-example run found it, so every profile runs it."""
+
+
 @given(st.sampled_from([0.0, 0.5, 5.0, 30.0]), st.sampled_from([0.0, 0.2, 3.0]), operations)
+@example(0.5, 0.0, LATE_CLIENT_LISTING)
 def test_no_call_reaches_a_changed_tool_more_than_pin_ttl_after_the_change(
     ttl: float, latency: float, ops: list[tuple[str, Any]]
 ) -> None:

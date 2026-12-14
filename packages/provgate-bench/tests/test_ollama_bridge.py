@@ -142,10 +142,10 @@ def test_only_unanswered_requests_without_side_effects_are_sent_again(fake_curl:
         forwarder.forward("POST", "/api/chat", "application/json", b"{}")
     assert len(calls(fake_curl.parent)) == 3
     (fake_curl.parent / "calls.jsonl").unlink()
-    with pytest.raises(bridge.BridgeError):  # a pull changes the host: never twice
+    with pytest.raises(bridge.BridgeError) as refused:  # a pull changes the host: never sent
         forwarder.forward("POST", "/api/pull", "application/json", b"{}")
-    assert len(calls(fake_curl.parent)) == 1
-    (fake_curl.parent / "calls.jsonl").unlink()
+    assert refused.value.status == 403
+    assert calls(fake_curl.parent) == []
     set_reply(fake_curl.parent, "{}", "500 application/json", code=0)  # an answer is final
     assert forwarder.forward("POST", "/api/chat", "application/json", b"{}").status == 500
     assert len(calls(fake_curl.parent)) == 1
@@ -156,13 +156,76 @@ def test_put_is_not_forwarded(server: str, fake_curl: Path) -> None:
     assert calls(fake_curl.parent) == []
 
 
-def test_head_and_delete_shapes(server: str, fake_curl: Path) -> None:
+def test_head_shape_and_delete_is_not_forwarded(server: str, fake_curl: Path) -> None:
     assert httpx.head(f"{server}/api/version").status_code == 200
-    httpx.request("DELETE", f"{server}/api/delete", content=b'{"model": "m"}')
-    head, delete = calls(fake_curl.parent)
+    reply = httpx.request("DELETE", f"{server}/api/delete", content=b'{"model": "m"}')
+    assert reply.status_code == 405
+    (head,) = calls(fake_curl.parent)
     assert "--head" in head["argv"]
-    assert "--data-binary" in delete["argv"]
-    assert delete["stdin"] == '{"model": "m"}'
+    assert "--data-binary" not in head["argv"]
+
+
+@pytest.mark.parametrize(
+    ("method", "path"),
+    [
+        ("POST", "/api/pull"),
+        ("POST", "/api/push"),
+        ("POST", "/api/create"),
+        ("POST", "/api/copy"),
+        ("POST", "/api/embed"),
+        ("POST", "/api/tags"),
+        ("GET", "/api/chat"),
+        ("GET", "/api/blobs/sha256-0"),
+        ("POST", "/v1/models"),
+        ("POST", "/v1/embeddings"),
+    ],
+)
+def test_endpoints_outside_the_allowlist_are_refused(
+    server: str, fake_curl: Path, method: str, path: str
+) -> None:
+    reply = httpx.request(method, server + path, content=b"{}")
+    assert reply.status_code == 403
+    assert calls(fake_curl.parent) == []
+
+
+@pytest.mark.parametrize(
+    ("method", "path"),
+    [
+        ("GET", "/api/tags"),
+        ("GET", "/api/ps"),
+        ("GET", "/api/version"),
+        ("GET", "/v1/models"),
+        ("POST", "/api/chat"),
+        ("POST", "/api/generate"),
+        ("POST", "/api/show"),
+        ("POST", "/v1/chat/completions"),
+    ],
+)
+def test_allowlisted_endpoints_are_forwarded(
+    server: str, fake_curl: Path, method: str, path: str
+) -> None:
+    assert httpx.request(method, server + path, content=b"{}").status_code == 200
+    assert calls(fake_curl.parent)[0]["argv"][-1] == "http://127.0.0.1:11434" + path
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [
+        {"Origin": "https://evil.example"},
+        {"Origin": "null"},
+        {"Host": "evil.example:11434"},
+        {"Host": "127.0.0.1.evil.example"},
+    ],
+)
+def test_browser_requests_are_refused(server: str, fake_curl: Path, headers: dict) -> None:
+    reply = httpx.post(f"{server}/api/chat", json={"model": "m"}, headers=headers)
+    assert reply.status_code == 403
+    assert calls(fake_curl.parent) == []
+
+
+def test_loopback_host_names_are_accepted() -> None:
+    for host in ("127.0.0.1:11434", "localhost:11434", "[::1]:11434", "localhost", "[::1]"):
+        bridge.check_origin(host, None)
 
 
 def test_missing_curl_is_a_bad_gateway(tmp_path: Path) -> None:

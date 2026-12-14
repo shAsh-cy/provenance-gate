@@ -93,6 +93,22 @@ async def test_refresh_routes_and_transforms(fake, text):
     assert [e.name for e in r.exposed] == ["fs.read", "mail.read", "send"]
 
 
+async def test_a_transform_sees_when_its_listing_began(fake, text):
+    """Each server's transform sees the time its own listing began, taken before
+    the upstream was asked, and nothing outside a transform."""
+    ticks = iter([10.0, 20.0])
+    seen: dict[str, float | None] = {}
+
+    def record(server_id, tools):
+        seen[server_id] = reg.listing_started()
+        return list(tools)
+
+    r = reg.UpstreamRegistry([fake("a", x=text("x")), fake("b", y=text("y"))], lambda: next(ticks))
+    await r.refresh(record)
+    assert sorted(v for v in seen.values() if v is not None) == [10.0, 20.0]
+    assert reg.listing_started() is None
+
+
 async def test_failed_listing_leaves_that_server_out(fake, text):
     broken = fake("broken", x=text("x"))
     broken.list_error = UpstreamError("broken", "Boom")

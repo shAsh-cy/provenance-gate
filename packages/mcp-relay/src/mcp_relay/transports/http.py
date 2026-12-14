@@ -6,11 +6,13 @@ fingerprint of the server's leaf certificate on a probe connection that sends
 nothing, for ``identity()``. Every TLS connection the HTTP client opens,
 including the opening one, is then checked after its handshake and before any
 request byte is written: against the approved fingerprint when the caller
-supplies one (the pinned certificate), otherwise against the probed one. A
-connection that presents another certificate is closed, so credentials in the
-headers only ever reach the approved certificate (threat T11, ADR 0061). When
-the probe already sees another certificate than the approved one, the client
-is not built at all. Plain ``http`` URLs are refused unless the host is a
+supplies one (the pinned certificate), otherwise, when no pin is approved at
+all (initial contact), against the probed one. A connection that presents
+another certificate is closed, so credentials in the headers only ever reach
+the approved certificate (threat T11, ADR 0061). When the probe already sees
+another certificate than the approved one, or the approved pin names no
+certificate (it was approved for a plain ``http`` URL), the client is not
+built at all. Plain ``http`` URLs are refused unless the host is a
 loopback address. Header values are credentials: they are never logged and
 never appear in ``identity()``. It must not follow redirects off the
 endpoint's origin (the SDK enforces this).
@@ -24,6 +26,7 @@ import socket
 import ssl
 from collections.abc import Callable, Iterable, Mapping
 from contextlib import AsyncExitStack
+from dataclasses import dataclass
 from urllib.parse import urlsplit
 
 import anyio.to_thread
@@ -168,12 +171,33 @@ def pinned_transport(context: ssl.SSLContext, fingerprint: str) -> httpx2.AsyncH
     return transport
 
 
-type ApprovedFingerprint = Callable[[], str | None]
-"""The SHA-256 (hex) of the approved leaf certificate, or None when none is approved."""
+@dataclass(frozen=True, slots=True)
+class ApprovedPin:
+    """The certificate an approved pin names: the SHA-256 (hex) of its leaf
+    certificate, or None when the approved identity names none."""
+
+    tls_fingerprint_sha256: str | None
 
 
-def _none() -> str | None:
+type ApprovedFingerprint = Callable[[], ApprovedPin | None]
+"""The approved pin's certificate, or None when no pin is approved (initial contact)."""
+
+
+def _none() -> ApprovedPin | None:
     return None
+
+
+def expected_certificate(approved: ApprovedPin | None, probed: str) -> str:
+    """The certificate every connection must present. Raises
+    CertificateMismatchError when the probe saw another one, or when a pin is
+    approved but names no certificate: credentials then wait for re-approval."""
+    if approved is None:
+        return probed
+    if approved.tls_fingerprint_sha256 is None:
+        raise CertificateMismatchError("the approved pin names no certificate")
+    if approved.tls_fingerprint_sha256 != probed:
+        raise CertificateMismatchError("upstream certificate is not the approved one")
+    return approved.tls_fingerprint_sha256
 
 
 class HttpUpstream(ClientUpstream):
@@ -210,12 +234,11 @@ class HttpUpstream(ClientUpstream):
         pinned = None
         if urlsplit(self._url).scheme == "https":
             context = self._ssl_context or ssl.create_default_context()
-            self._fingerprint = await anyio.to_thread.run_sync(
+            probed = await anyio.to_thread.run_sync(
                 leaf_certificate_sha256, self._url, context, self._timeout
             )
-            expected = self._approved() or self._fingerprint
-            if expected != self._fingerprint:
-                raise CertificateMismatchError("upstream certificate is not the approved one")
+            self._fingerprint = probed
+            expected = expected_certificate(self._approved(), probed)
             pinned = pinned_transport(context, expected)
         http = await stack.enter_async_context(
             httpx2.AsyncClient(
