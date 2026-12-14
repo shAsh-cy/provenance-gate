@@ -32,7 +32,7 @@ The existing transparency properties (`test_policy_properties.py`) and mutant 11
 
 ## Consequences
 
-- On the steady workload the hit rate goes from 24.3% to 84.6% and the median decision time drops accordingly (numbers with their load in `docs/STATUS.md`). The remaining misses are cold keys and P-F denials.
+- On the steady workload the hit rate goes from 24.3% to 84.6%. Median decision time over the 5,000 decisions, three passes each, measured at a 1-minute load average of 33.5 on 6 CPUs: 99.4 to 129.1 microseconds with the old key, 8.65 to 9.0 microseconds with this key. These were taken on a busy shared machine and are not the published numbers; `make perf` reports `policy_steady_p50_us` and `policy_steady_hit_percent` with its own load. The remaining misses are cold keys and P-F denials.
 - The key costs a few more microseconds to build: one `readable_by` per recipient and input.
 - An operator who writes a Cedar rule on `context.recipients` gets per-value keys and the lower hit rate back, which is correct for such a rule.
 - In mode B the endorsement bit is always false in practice (the gateway never computes endorsement there), so it adds no keys.

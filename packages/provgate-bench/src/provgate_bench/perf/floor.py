@@ -3,9 +3,11 @@
 Responsibility: time ``calls`` no-op tool calls after ``warmup`` calls and
 report p50, p99 and throughput, failing the run when any call (warm-up or
 measured) fails its check; open the floor clients: (a) in memory against the
-no-op server with no proxy, (b) a bare MCP SDK proxy over stdio, (c) the same
-proxy over Streamable HTTP on localhost. It must not round, discard or filter
-samples, and must not import the gateway.
+no-op server with no proxy, (b) the relay with an empty interceptor chain over
+stdio, (c) the same relay over Streamable HTTP on localhost (ADR 0070); and the
+reference clients, a bare FastMCP proxy over stdio and HTTP, reported next to
+the floor and never used as it. It must not round, discard or filter samples,
+and must not import the gateway.
 """
 
 from __future__ import annotations
@@ -15,7 +17,7 @@ import subprocess
 import sys
 import time
 from collections.abc import AsyncIterator, Callable, Sequence
-from contextlib import asynccontextmanager
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass
 
 from mcp import Client, StdioServerParameters
@@ -24,6 +26,7 @@ from provgate_bench.perf.harness import ToolCaller, Transport
 from provgate_bench.perf.servers import TOOL, noop_server
 
 SERVERS_MODULE = "provgate_bench.perf.servers"
+REFERENCE_MODULE = "provgate_bench.perf.reference"
 STARTUP_TIMEOUT_S = 20.0
 
 
@@ -99,22 +102,32 @@ async def floor_client(transport: Transport) -> AsyncIterator[ToolCaller]:
     if transport == "memory":
         async with Client(noop_server()) as client:
             yield client
-    elif transport == "stdio":
-        params = StdioServerParameters(
-            command=sys.executable, args=["-m", SERVERS_MODULE, "proxy", "stdio"]
-        )
+    else:
+        async with _child(transport, [SERVERS_MODULE, "relay"]) as client:
+            yield client
+
+
+def reference_client(transport: Transport) -> AbstractAsyncContextManager[ToolCaller]:
+    """A client of the bare FastMCP proxy over ``transport`` (stdio or http)."""
+    return _child(transport, [REFERENCE_MODULE])
+
+
+@asynccontextmanager
+async def _child(transport: Transport, module: list[str]) -> AsyncIterator[ToolCaller]:
+    if transport == "stdio":
+        params = StdioServerParameters(command=sys.executable, args=["-m", *module, "stdio"])
         async with Client(params) as client:
             yield client
     else:
-        async with _http_floor() as client:
+        async with _http_child(module) as client:
             yield client
 
 
 @asynccontextmanager
-async def _http_floor() -> AsyncIterator[ToolCaller]:
+async def _http_child(module: list[str]) -> AsyncIterator[ToolCaller]:
     port = free_port()
     proc = subprocess.Popen(  # noqa: S603 - fixed argv, our own module
-        [sys.executable, "-m", SERVERS_MODULE, "proxy", "http", str(port)]
+        [sys.executable, "-m", *module, "http", str(port)]
     )
     try:
         wait_for_port(port)

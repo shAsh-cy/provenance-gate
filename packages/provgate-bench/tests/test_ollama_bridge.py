@@ -57,7 +57,7 @@ def calls(directory: Path) -> list[dict]:
 
 @pytest.fixture
 def server(fake_curl: Path) -> Iterator[str]:
-    httpd = bridge.serve(0, bridge.Forwarder(str(fake_curl)))
+    httpd = bridge.serve(0, bridge.Forwarder(str(fake_curl), pause=0))
     thread = threading.Thread(target=httpd.serve_forever, daemon=True)
     thread.start()
     yield f"http://127.0.0.1:{httpd.server_address[1]}"
@@ -166,7 +166,7 @@ def test_head_and_delete_shapes(server: str, fake_curl: Path) -> None:
 
 
 def test_missing_curl_is_a_bad_gateway(tmp_path: Path) -> None:
-    forwarder = bridge.Forwarder(str(tmp_path / "absent.exe"))
+    forwarder = bridge.Forwarder(str(tmp_path / "absent.exe"), pause=0)
     with pytest.raises(bridge.BridgeError) as info:
         forwarder.forward("GET", "/api/tags", None, b"")
     assert info.value.status == 502

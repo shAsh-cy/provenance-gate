@@ -27,34 +27,50 @@
     "machine": {
       "type": "object"
     },
+    "floor_definition": {
+      "type": "string"
+    },
     "floor": {
       "type": "array",
       "items": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "transport",
-          "p50_us",
-          "p99_us",
-          "throughput_rps"
-        ],
-        "properties": {
-          "transport": {
-            "enum": [
-              "memory",
-              "stdio",
-              "http"
-            ]
-          },
-          "p50_us": {
-            "$ref": "#/$defs/spread"
-          },
-          "p99_us": {
-            "$ref": "#/$defs/spread"
-          },
-          "throughput_rps": {
-            "$ref": "#/$defs/spread"
+        "$ref": "#/$defs/sample_row"
+      }
+    },
+    "reference": {
+      "description": "A bare FastMCP proxy in front of the same no-op server (ADR 0070): for comparison, never the floor.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/sample_row"
+      }
+    },
+    "valid": {
+      "description": "False when the quiet guard refused the run; such a file is never published.",
+      "type": "boolean"
+    },
+    "guard": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "valid",
+        "reasons",
+        "before",
+        "after"
+      ],
+      "properties": {
+        "valid": {
+          "type": "boolean"
+        },
+        "reasons": {
+          "type": "array",
+          "items": {
+            "type": "string"
           }
+        },
+        "before": {
+          "$ref": "#/$defs/verdict"
+        },
+        "after": {
+          "$ref": "#/$defs/verdict"
         }
       }
     },
@@ -128,6 +144,18 @@
         },
         "mode_a_plan_overhead_us": {
           "$ref": "#/$defs/spread"
+        },
+        "policy_steady_p50_us": {
+          "$ref": "#/$defs/spread"
+        },
+        "policy_steady_hit_percent": {
+          "$ref": "#/$defs/spread"
+        },
+        "redact_1mb_clean_p50_ms": {
+          "$ref": "#/$defs/spread"
+        },
+        "redact_1mb_secrets_p50_ms": {
+          "$ref": "#/$defs/spread"
         }
       }
     },
@@ -193,6 +221,89 @@
         },
         "max": {
           "type": "number"
+        }
+      }
+    },
+    "sample_row": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "transport",
+        "p50_us",
+        "p99_us",
+        "throughput_rps"
+      ],
+      "properties": {
+        "transport": {
+          "enum": [
+            "memory",
+            "stdio",
+            "http"
+          ]
+        },
+        "p50_us": {
+          "$ref": "#/$defs/spread"
+        },
+        "p99_us": {
+          "$ref": "#/$defs/spread"
+        },
+        "throughput_rps": {
+          "$ref": "#/$defs/spread"
+        }
+      }
+    },
+    "verdict": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "valid",
+        "load1",
+        "mem_available_mb",
+        "heavy_processes",
+        "ollama",
+        "reasons"
+      ],
+      "properties": {
+        "valid": {
+          "type": "boolean"
+        },
+        "load1": {
+          "type": "number"
+        },
+        "mem_available_mb": {
+          "type": "integer"
+        },
+        "heavy_processes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "pid",
+              "name",
+              "cpu_share"
+            ],
+            "properties": {
+              "pid": {
+                "type": "integer"
+              },
+              "name": {
+                "type": "string"
+              },
+              "cpu_share": {
+                "type": "number"
+              }
+            }
+          }
+        },
+        "ollama": {
+          "type": "string"
+        },
+        "reasons": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         }
       }
     }

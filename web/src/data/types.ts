@@ -245,12 +245,34 @@ export interface Spread {
 export type Stage = "decode" | "label" | "codec" | "policy" | "audit" | "encode";
 export type Transport = "memory" | "stdio" | "http";
 
+export interface PerfSampleRow {
+  transport: Transport;
+  p50_us: Spread;
+  p99_us: Spread;
+  throughput_rps: Spread;
+}
+
+export interface PerfVerdict {
+  valid: boolean;
+  load1: number;
+  mem_available_mb: number;
+  heavy_processes: { pid: number; name: string; cpu_share: number }[];
+  ollama: string;
+  reasons: string[];
+}
+
 export interface PerfFile {
   schema: "provgate.perf/1";
   generated_at: string;
   runs: number;
   machine: Record<string, unknown>;
-  floor: { transport: Transport; p50_us: Spread; p99_us: Spread; throughput_rps: Spread }[];
+  floor_definition?: string;
+  floor: PerfSampleRow[];
+  /** A bare FastMCP proxy (ADR 0070): for comparison, never the floor. */
+  reference?: PerfSampleRow[];
+  /** False when the quiet guard refused the run; such a file is never published. */
+  valid?: boolean;
+  guard?: { valid: boolean; reasons: string[]; before: PerfVerdict; after: PerfVerdict };
   gateway: {
     transport: Transport;
     payload_bytes: number;
@@ -258,7 +280,15 @@ export interface PerfFile {
     added_p99_us: Spread;
     stages: { stage: Stage; p50_us: Spread }[];
   }[];
-  micro: { label_1mb_p50_ms?: Spread; policy_cache_hit_p50_us?: Spread; mode_a_plan_overhead_us?: Spread };
+  micro: {
+    label_1mb_p50_ms?: Spread;
+    policy_cache_hit_p50_us?: Spread;
+    mode_a_plan_overhead_us?: Spread;
+    policy_steady_p50_us?: Spread;
+    policy_steady_hit_percent?: Spread;
+    redact_1mb_clean_p50_ms?: Spread;
+    redact_1mb_secrets_p50_ms?: Spread;
+  };
   budgets: { name: string; target: number; measured: number | null; unit: string; met: boolean | null; adr?: string | null }[];
 }
 

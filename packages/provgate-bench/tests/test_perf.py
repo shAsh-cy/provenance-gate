@@ -14,15 +14,35 @@ import pytest
 from jsonschema import Draft202012Validator
 from mcp import Client
 from provgate.clock import ManualClock
-from provgate_bench.perf.cli import main
-from provgate_bench.perf.floor import Load, floor_client, measure, percentile, time_calls
-from provgate_bench.perf.harness import FLOOR_ONLY, PerfHooks, Stage, ToolCaller, Transport
+from provgate_bench.perf.cli import EXIT_NOT_QUIET, main
+from provgate_bench.perf.floor import (
+    Load,
+    floor_client,
+    measure,
+    percentile,
+    reference_client,
+    time_calls,
+)
+from provgate_bench.perf.harness import (
+    FLOOR_ONLY,
+    PerfHooks,
+    Stage,
+    SteadyRun,
+    ToolCaller,
+    Transport,
+)
+from provgate_bench.perf.quiet import Heavy, Verdict
 from provgate_bench.perf.report import budget, build, collect
-from provgate_bench.perf.servers import noop_server, payload, proxy_server
+from provgate_bench.perf.servers import empty_relay, noop_server, payload, proxy_server
 
 ROOT = Path(__file__).resolve().parents[3]
 SCHEMA = json.loads((ROOT / "schemas" / "perf.schema.json").read_text())
 TINY = Load(calls=5, warmup=1)
+CALM = Verdict(load1=0.4, mem_available_mb=8000, heavy=(), ollama="not reachable")
+
+
+def quiet() -> Verdict:
+    return CALM
 
 
 @asynccontextmanager
@@ -44,17 +64,20 @@ class SlowCaller:
 
 class FakeHarness:
     def __init__(self) -> None:
-        self.connected: list[Transport] = []
+        self.connected: list[str] = []
         self.checked = 0
 
     @asynccontextmanager
-    async def _connect(self, transport: Transport) -> AsyncIterator[ToolCaller]:
-        self.connected.append(transport)
+    async def _connect(self, name: str) -> AsyncIterator[ToolCaller]:
+        self.connected.append(name)
         async with Client(noop_server()) as client:
             yield SlowCaller(client)
 
     def connect(self, transport: Transport):
         return self._connect(transport)
+
+    def connect_timed(self, transport: Transport):
+        return self._connect(f"{transport} timed")
 
     def take_stages(self) -> Mapping[Stage, Sequence[float]]:
         return {"decode": [1.0, 3.0], "policy": [2.0], "audit": []}
@@ -95,8 +118,9 @@ async def test_wired_hooks_fill_gateway_stages_micro_and_budgets() -> None:
     collected = await collect(2, TINY, hooks, memory_opener)
     perf = build(collected, 2, TINY, "2026-12-04T00:00:00Z")
     validate(perf)
-    assert harness.connected == ["stdio", "http", "stdio", "http"]
-    assert harness.checked == 2 * 2 * 3 * (TINY.calls + TINY.warmup), "every gateway call checked"
+    once = ["stdio", "stdio timed", "http", "http timed"]
+    assert harness.connected == once + once, "added latency plain, stages timed, separately"
+    assert harness.checked == 2 * 2 * 2 * 3 * (TINY.calls + TINY.warmup), "every call checked"
     points = [(g["transport"], g["payload_bytes"]) for g in perf["gateway"]]
     assert points == [(t, s) for t in ("stdio", "http") for s in (1024, 16384, 65536)]
     stages = {s["stage"]: s["p50_us"]["median"] for s in perf["gateway"][0]["stages"]}
@@ -118,6 +142,13 @@ def test_budget_rounds_up_and_judges_the_unrounded_value() -> None:
     met = budget("x", 500.0, 499.99, "us")
     assert (met["measured"], met["met"]) == (500.0, True)
     assert budget("x", 1.0, None, "ms")["met"] is None
+
+
+def test_a_missed_budget_names_its_adr_and_a_met_one_does_not() -> None:
+    assert budget("x", 500.0, 600.0, "us", "0072")["adr"] == "0072"
+    assert budget("x", 500.0, 400.0, "us", "0072")["adr"] is None
+    assert budget("x", 500.0, None, "us", "0072")["adr"] is None
+    assert budget("x", 500.0, 600.0, "us")["adr"] is None
 
 
 def test_percentile_uses_the_nearest_rank_rule() -> None:
@@ -143,9 +174,10 @@ async def test_proxy_server_passes_results_through() -> None:
 def test_cli_writes_perf_json(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     out = tmp_path / "perf.json"
     argv = ["--runs", "1", "--calls", "3", "--warmup", "0", "--out", str(out)]
-    assert main(argv, clock=ManualClock(1_800_000_000.0), opener=memory_opener) == 0
+    assert main(argv, clock=ManualClock(1_800_000_000.0), opener=memory_opener, guard=quiet) == 0
     perf = json.loads(out.read_text())
     validate(perf)
+    assert perf["valid"] is True
     assert perf["generated_at"] == "2027-01-15T08:00:00Z"
     printed = capsys.readouterr().out
     assert "Gateway harness not wired" in printed
@@ -159,3 +191,59 @@ async def test_real_floor_on_every_transport() -> None:
         async with floor_client(transport) as client:
             sample = await measure(client, TINY)
             assert 0 < sample.p50_us <= sample.p99_us
+
+
+@pytest.mark.e2e
+async def test_real_fastmcp_reference_on_stdio_and_http() -> None:
+    for transport in ("stdio", "http"):
+        async with reference_client(transport) as client:
+            sample = await measure(client, TINY, size=64)
+            assert 0 < sample.p50_us <= sample.p99_us
+
+
+def test_a_busy_machine_is_not_published(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    out, rejected = tmp_path / "perf.json", tmp_path / "rejected.json"
+    out.write_text("published\n")
+    busy = Verdict(3.2, 900, (Heavy(42, "pytest", 0.93),), "loaded: qwen3:8b", ("load1 3.2",))
+    argv = ["--runs", "1", "--calls", "3", "--warmup", "0", "--out", str(out)]
+    argv += ["--rejected-out", str(rejected)]
+    verdicts = iter([CALM, busy])
+    code = main(argv, opener=memory_opener, guard=lambda: next(verdicts))
+    assert code == EXIT_NOT_QUIET
+    assert out.read_text() == "published\n", "the published file is left as it was"
+    perf = json.loads(rejected.read_text())
+    validate(perf)
+    assert perf["valid"] is False
+    assert perf["guard"]["reasons"] == ["after: load1 3.2"]
+    assert perf["guard"]["after"]["heavy_processes"] == [
+        {"pid": 42, "name": "pytest", "cpu_share": 0.93}
+    ]
+    assert perf["guard"]["before"]["load1"] == 0.4
+    assert "NOT PUBLISHED" in capsys.readouterr().out
+
+
+async def test_reference_rows_and_new_micro_hooks() -> None:
+    hooks = PerfHooks(
+        policy_steady=lambda: SteadyRun((3.0, 1.0, 2.0), 0.75),
+        redact_clean_1mb=lambda: None,
+        redact_secrets_1mb=lambda: None,
+    )
+    collected = await collect(2, TINY, hooks, memory_opener, reference=memory_opener)
+    perf = build(collected, 2, TINY, "2026-12-04T00:00:00Z")
+    validate(perf)
+    assert [row["transport"] for row in perf["reference"]] == ["stdio", "http"]
+    assert perf["micro"]["policy_steady_p50_us"]["median"] == 2.0
+    assert perf["micro"]["policy_steady_hit_percent"]["median"] == 75.0
+    assert {"redact_1mb_clean_p50_ms", "redact_1mb_secrets_p50_ms"} <= set(perf["micro"])
+    assert "empty interceptor chain" in perf["floor_definition"]
+
+
+async def test_empty_relay_floor_passes_results_through() -> None:
+    relay = empty_relay()
+    async with relay.running(), Client(relay.lowlevel) as client:
+        result = await client.call_tool("noop", {"size": 16})
+        assert result.content[0].text == "x" * 16
+        sdk_only = all(k.startswith("io.modelcontextprotocol/") for k in result.meta or {})
+        assert sdk_only, "no interceptor adds anything"

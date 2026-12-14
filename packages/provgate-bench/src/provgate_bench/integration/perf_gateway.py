@@ -1,11 +1,14 @@
 """The perf run's gateway: the production gateway in front of the no-op server, timed.
 
 Responsibility: implement ``perf.harness.GatewayHarness`` and the perf
-micro-benchmark hooks. The gateway runs the way the floor proxy does: for
+micro-benchmark hooks. The gateway runs the way the floor relay does: for
 ``memory`` in this process, for ``stdio`` and ``http`` in a child process
-whose upstream is the no-op server in that child. Stage times are measured
-inside the gateway, per call, and written by the child as JSON lines that
-``take_stages`` reads.
+whose upstream is the no-op server in that child. ``connect`` serves the
+gateway exactly as in production, for the added latency; ``connect_timed``
+serves it with the timing hooks, for the stage breakdown only, so the hooks'
+own cost (a frame per call and a line written per call) never enters the
+added latency. Stage times are measured inside the gateway, per call, and
+written by the child as JSON lines that ``take_stages`` reads.
 
 Stages, in microseconds per call:
 
@@ -17,7 +20,7 @@ Stages, in microseconds per call:
   before the relay encodes it.
 
 ``decode`` is not separated: MCP message decoding happens in the SDK in the
-gateway and in the floor proxy alike, so it is part of the floor. Time the
+gateway and in the floor relay alike, so it is part of the floor. Time the
 stages do not cover is the remainder of the added latency (ADR 0043). An
 interceptor of a class not in ``STAGE_OF`` is not timed, so its time is in
 that remainder too. Every measured call must succeed with a gateway decision
@@ -63,12 +66,19 @@ from provgate.ports import AuditSink, PolicyRequest
 from provgate_agent.perf import measure_overhead
 
 from provgate_bench.integration.gateway import (
+    NO_HOOKS,
     PRINCIPAL,
     REPO_ROOT,
     Built,
     GatewayHooks,
     InProcessGateway,
     no_observer,
+)
+from provgate_bench.integration.perf_micro import (
+    policy_steady,
+    redact_clean,
+    redact_secrets,
+    redaction_load,
 )
 from provgate_bench.perf.floor import (
     STARTUP_TIMEOUT_S,
@@ -261,17 +271,28 @@ class TimingHooks(GatewayHooks):
 # ---- serving --------------------------------------------------------------------------
 
 
+def _hooks(stages: StageSink | None) -> GatewayHooks:
+    return NO_HOOKS if stages is None else TimingHooks(stages)
+
+
 @asynccontextmanager
-async def _memory_session(sink: StageSink) -> AsyncIterator[ToolCaller]:
-    gateway = InProcessGateway(hooks=TimingHooks(sink))
+async def _memory_session(sink: StageSink | None) -> AsyncIterator[ToolCaller]:
+    gateway = InProcessGateway(hooks=_hooks(sink))
     async with gateway.session(noop_server(), SERVER, MODE) as session:
         yield session.client
 
 
-async def serve(transport: str, port: int, stages: Path) -> None:  # pragma: no cover - child
-    with stages.open("a", encoding="utf-8") as out:
-        hooks = TimingHooks(StageSink(out))
-        gateway = InProcessGateway(hooks=hooks, http=HttpConfig(port=port or 1))
+async def serve(
+    transport: str, port: int, scratch: Path, stages: Path | None
+) -> None:  # pragma: no cover - child
+    """The gateway child; with ``stages`` its stages are timed and written there."""
+    with contextlib.ExitStack() as files:
+        sink = (
+            None
+            if stages is None
+            else StageSink(files.enter_context(stages.open("a", encoding="utf-8")))
+        )
+        gateway = InProcessGateway(hooks=_hooks(sink), http=HttpConfig(port=port or 1))
         async with gateway.relay(noop_server(), SERVER, MODE) as (relay, built):
             if built is None:
                 raise RuntimeError("mode B builds a gateway")
@@ -280,7 +301,7 @@ async def serve(transport: str, port: int, stages: Path) -> None:  # pragma: no 
                 return
             import uvicorn  # noqa: PLC0415 - only the HTTP child needs it
 
-            token_file = stages.with_suffix(".token")
+            token_file = scratch / f"token-{port}"
             token_file.touch(mode=0o600)
             token_file.write_text(built.tokens.add("perf", "mcp"), encoding="utf-8")
             app = built.gateway.http_app(relay)
@@ -289,43 +310,49 @@ async def serve(transport: str, port: int, stages: Path) -> None:  # pragma: no 
 
 
 class GatewayPerfHarness:
-    """``GatewayHarness`` over the production gateway with timing hooks."""
+    """``GatewayHarness`` over the production gateway: plain for the added latency,
+    with timing hooks for the stage breakdown."""
 
     def __init__(self, scratch: Path) -> None:
+        self._scratch = scratch
         self._sink = StageSink()
         self._stages_file = scratch / "stages.jsonl"
         self._stages_file.touch()
         self._offset = 0
 
+    def connect(self, transport: Transport) -> contextlib.AbstractAsyncContextManager[ToolCaller]:
+        return self._connect(transport, timed=None)
+
+    def connect_timed(
+        self, transport: Transport
+    ) -> contextlib.AbstractAsyncContextManager[ToolCaller]:
+        return self._connect(transport, timed=self._stages_file)
+
     @asynccontextmanager
-    async def _connect(self, transport: Transport) -> AsyncIterator[ToolCaller]:
+    async def _connect(self, transport: Transport, timed: Path | None) -> AsyncIterator[ToolCaller]:
         if transport == "memory":
-            async with _memory_session(self._sink) as caller:
+            async with _memory_session(None if timed is None else self._sink) as caller:
                 yield caller
-        elif transport == "stdio":
+            return
+        argv = [str(self._scratch), *([] if timed is None else [str(timed)])]
+        if transport == "stdio":
             params = StdioServerParameters(
-                command=sys.executable,
-                args=["-m", MODULE, "stdio", "0", str(self._stages_file)],
+                command=sys.executable, args=["-m", MODULE, "stdio", "0", *argv]
             )
             async with Client(params) as client:
                 yield client
         else:
-            async with self._http() as client:
+            async with self._http(argv) as client:
                 yield client
 
-    def connect(self, transport: Transport) -> contextlib.AbstractAsyncContextManager[ToolCaller]:
-        return self._connect(transport)
-
     @asynccontextmanager
-    async def _http(self) -> AsyncIterator[ToolCaller]:
+    async def _http(self, argv: list[str]) -> AsyncIterator[ToolCaller]:
         port = free_port()
-        process = await anyio.open_process(
-            [sys.executable, "-m", MODULE, "http", str(port), str(self._stages_file)]
-        )
+        process = await anyio.open_process([sys.executable, "-m", MODULE, "http", str(port), *argv])
         try:
             with anyio.fail_after(STARTUP_TIMEOUT_S):
                 await anyio.to_thread.run_sync(wait_for_port, port)
-            token = self._stages_file.with_suffix(".token").read_text(encoding="utf-8")
+            token = (self._scratch / f"token-{port}").read_text(encoding="utf-8")
             headers = {"Authorization": f"Bearer {token}"}
             async with (
                 httpx2.AsyncClient(headers=headers) as http,
@@ -403,13 +430,18 @@ async def mode_a_overhead() -> Sequence[float]:
 
 
 def perf_hooks(scratch: Path) -> PerfHooks:
+    redaction = redaction_load()
     return PerfHooks(
         harness=GatewayPerfHarness(scratch),
         label_1mb=label_1mb(scratch / "label"),
         policy_cache_hit=policy_cache_hit(scratch / "policy"),
         mode_a_overhead=mode_a_overhead,
+        policy_steady=policy_steady(scratch / "steady"),
+        redact_clean_1mb=redact_clean(redaction),
+        redact_secrets_1mb=redact_secrets(redaction),
     )
 
 
 if __name__ == "__main__":  # pragma: no cover - child entry point
-    anyio.run(serve, sys.argv[1], int(sys.argv[2]), Path(sys.argv[3]))
+    stages_arg = Path(sys.argv[4]) if len(sys.argv) > 4 else None
+    anyio.run(serve, sys.argv[1], int(sys.argv[2]), Path(sys.argv[3]), stages_arg)

@@ -42,8 +42,9 @@ ALLOWED_PREFIXES = ("/api/", "/v1/")
 METHODS = frozenset({"GET", "POST", "DELETE", "HEAD"})
 MAX_BODY_BYTES = 16 * 1024 * 1024
 TIMEOUT_SECONDS = 900
-CONNECT_RETRIES = 2
-RETRY_PAUSE_SECONDS = 2.0
+CONNECT_RETRIES = 6
+RETRY_PAUSE_SECONDS = 2.0  # doubled after each attempt, at most RETRY_PAUSE_CAP
+RETRY_PAUSE_CAP = 30.0
 CURL_COULDNT_CONNECT = 7  # curl exit code: the connection was never made
 SAFE_PATH = re.compile(r"^/[A-Za-z0-9._~/\-]*(\?[A-Za-z0-9._~=&%\-:,+]*)?$")
 STATUS_LINE = re.compile(r"^(\d{3}) ?(.*)$")
@@ -180,7 +181,7 @@ class Forwarder:
                 # Interop can fail to start a Windows process; nothing was sent.
                 log.warning("could not run Windows curl (%s), attempt %d", error, attempt + 1)
                 if attempt < self._retries:
-                    time.sleep(self._pause)
+                    time.sleep(min(self._pause * 2**attempt, RETRY_PAUSE_CAP))
                     continue
                 raise BridgeError(HTTPStatus.BAD_GATEWAY, "could not run Windows curl") from None
             if done.returncode != 0:
@@ -198,7 +199,7 @@ class Forwarder:
                 # No reply came back. A refused connection never reached Ollama;
                 # a read or a chat request has no side effect, so sending it
                 # again at worst repeats a generation.
-                time.sleep(self._pause)
+                time.sleep(min(self._pause * 2**attempt, RETRY_PAUSE_CAP))
                 continue
             status, content_type_out = parse_status(done.stderr)
             return Reply(status, content_type_out or "application/octet-stream", done.stdout)

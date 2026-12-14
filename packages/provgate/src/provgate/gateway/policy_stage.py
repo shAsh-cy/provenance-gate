@@ -98,9 +98,8 @@ class PolicyStage:
 
     async def on_call(self, call: ToolCall, call_next: CallNext) -> ToolResult:
         labels = self._control.labels_for(call)
-        call_hash = self._hasher(
-            replace(call, meta=upstream_meta(call.meta)), labels.args, labels.control
-        )
+        forwarded = replace(call, meta=upstream_meta(call.meta))
+        call_hash = self._hasher(forwarded, labels.args, labels.control)
         decision_id = self._ids.new_id()
         approval_id = call.meta.get(wire.APPROVAL_ID)
         request = self._request(call, labels)
@@ -117,8 +116,9 @@ class PolicyStage:
         if decision.allowed and not used:
             self._declassified(call, request, decision_id, call_hash)
         if decision.allowed:
-            result = await self._forward(call, call_next, decision_id)
-            return result.with_meta(used)
+            result = await call_next(forwarded)
+            ids: JsonObject = {wire.DECISION_ID: decision_id, wire.CONTEXT_ID: call.context_id}
+            return result.with_meta({**ids, **used})
         return self._deny(call, decision, decision_id, call_hash)
 
     def _request(self, call: ToolCall, labels: CallLabels) -> PolicyRequest:
@@ -164,10 +164,6 @@ class PolicyStage:
                 call_hash=call_hash,
             )
         )
-
-    async def _forward(self, call: ToolCall, call_next: CallNext, decision_id: str) -> ToolResult:
-        result = await call_next(replace(call, meta=upstream_meta(call.meta)))
-        return result.with_meta({wire.DECISION_ID: decision_id, wire.CONTEXT_ID: call.context_id})
 
     def _deny(
         self, call: ToolCall, decision: Decision, decision_id: str, call_hash: str
