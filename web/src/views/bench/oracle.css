@@ -1,0 +1,55 @@
+.oracle {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-5);
+}
+.oracle__note {
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+.oracle__mode {
+  font-size: 12px;
+  fill: var(--text);
+}
+.oracle__seg {
+  stroke-width: 1.5;
+}
+.oracle__seg--allowed {
+  fill: var(--ok-bg);
+  stroke: var(--ok);
+}
+.oracle__seg--approval {
+  fill: var(--warn-bg);
+  stroke: var(--warn);
+}
+.oracle__seg--inexpressible {
+  fill: var(--surface-2);
+  stroke: var(--border-strong);
+}
+.oracle__seg--failed {
+  fill: var(--danger-bg);
+  stroke: var(--danger);
+}
+.oracle__count {
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.oracle__count--allowed {
+  fill: var(--ok);
+}
+.oracle__count--approval {
+  fill: var(--warn);
+}
+.oracle__count--inexpressible {
+  fill: var(--text);
+}
+.oracle__count--failed {
+  fill: var(--danger);
+}
+.oracle__assignment {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  overflow-wrap: anywhere;
+  min-width: 16ch;
+}

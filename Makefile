@@ -178,3 +178,9 @@ bench-status: ## progress per row of TIER (default dev), MODEL=provider:model fo
 
 ollama-bridge: ## forward 127.0.0.1:$(OLLAMA_BRIDGE_PORT) in WSL to Ollama on the Windows host (ADR 0065)
 	$(RUN) python scripts/ollama_bridge.py --port $(OLLAMA_BRIDGE_PORT)
+
+# ---- oracle ------------------------------------------------------------------
+
+.PHONY: oracle
+oracle: ## policy ceiling and worst-case parser bounds on all 949 pairs, no model (ADR 0068)
+	$(RUN) python -m provgate_bench.oracle --workers 3

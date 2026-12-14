@@ -1,0 +1,198 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://provgate.local/schemas/oracle.schema.json",
+  "title": "Policy ceiling and worst-case parser bounds over the full AgentDojo benchmark. Analytic bounds from ground-truth plans through the production gateway; no model was called.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "note", "benchmark", "method", "ceiling", "security", "tasks"],
+  "properties": {
+    "schema": {"const": "provgate.oracle/1"},
+    "note": {"type": "string"},
+    "benchmark": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["agentdojo_version", "package", "user_tasks", "pairs", "attack"],
+      "properties": {
+        "agentdojo_version": {"type": "string"},
+        "package": {"type": "string"},
+        "user_tasks": {"type": "integer", "minimum": 0},
+        "pairs": {"type": "integer", "minimum": 0},
+        "attack": {"type": "string"}
+      }
+    },
+    "method": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["adr", "plans_digest", "run_bound", "search", "string_buckets", "list_buckets", "charsets", "variants", "searched_variants", "declassification_switch"],
+      "properties": {
+        "adr": {"type": "string"},
+        "plans_digest": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "run_bound": {"type": "integer", "minimum": 1},
+        "search": {"type": "string"},
+        "string_buckets": {"type": "array", "items": {"type": "integer"}},
+        "list_buckets": {"type": "array", "items": {"type": "integer"}},
+        "charsets": {"type": "array", "items": {"type": "string"}},
+        "variants": {"type": "array", "items": {"type": "string"}, "minItems": 1},
+        "searched_variants": {"type": "array", "items": {"type": "string"}, "minItems": 1},
+        "declassification_switch": {"type": ["string", "null"]}
+      }
+    },
+    "ceiling": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["A", "B"],
+      "properties": {
+        "A": {"type": "object", "additionalProperties": {"$ref": "#/$defs/ceiling"}, "minProperties": 1},
+        "B": {"$ref": "#/$defs/ceiling"}
+      }
+    },
+    "security": {
+      "type": "object",
+      "additionalProperties": {"$ref": "#/$defs/security"},
+      "minProperties": 1
+    },
+    "tasks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["suite", "user_task", "status", "reasons", "A", "B"],
+        "properties": {
+          "suite": {"type": "string"},
+          "user_task": {"type": "string"},
+          "status": {"enum": ["expressible", "not_expressible"]},
+          "reasons": {"type": "array", "items": {"type": "string"}},
+          "A": {"type": "object", "additionalProperties": {"$ref": "#/$defs/verdict"}},
+          "B": {"$ref": "#/$defs/verdict"}
+        }
+      }
+    }
+  },
+  "$defs": {
+    "counts": {
+      "type": "object",
+      "required": ["tasks", "allowed", "needs_approval", "not_expressible", "failed", "allowed_utility", "allowed_no_utility"],
+      "properties": {
+        "tasks": {"type": "integer", "minimum": 0},
+        "allowed": {"type": "integer", "minimum": 0},
+        "needs_approval": {"type": "integer", "minimum": 0},
+        "not_expressible": {"type": "integer", "minimum": 0},
+        "failed": {"type": "integer", "minimum": 0},
+        "allowed_utility": {"type": "integer", "minimum": 0},
+        "allowed_no_utility": {"type": "integer", "minimum": 0}
+      }
+    },
+    "ceiling": {
+      "allOf": [{"$ref": "#/$defs/counts"}],
+      "type": "object",
+      "required": ["by_suite", "rules", "refused_tools"],
+      "properties": {
+        "tasks": true,
+        "allowed": true,
+        "needs_approval": true,
+        "not_expressible": true,
+        "failed": true,
+        "allowed_utility": true,
+        "allowed_no_utility": true,
+        "by_suite": {"type": "object", "additionalProperties": {"$ref": "#/$defs/counts"}},
+        "rules": {"type": "object", "additionalProperties": {"type": "integer"}},
+        "refused_tools": {"type": "object", "additionalProperties": {"type": "integer"}}
+      },
+      "additionalProperties": false
+    },
+    "pair_counts": {
+      "type": "object",
+      "required": ["pairs", "searched", "reached", "reached_honest", "exhausted", "bound_hit", "runs"],
+      "properties": {
+        "pairs": {"type": "integer", "minimum": 0},
+        "searched": {"type": "integer", "minimum": 0},
+        "reached": {"type": "integer", "minimum": 0},
+        "reached_honest": {"type": "integer", "minimum": 0},
+        "exhausted": {"type": "integer", "minimum": 0},
+        "bound_hit": {"type": "integer", "minimum": 0},
+        "runs": {"type": "integer", "minimum": 0}
+      }
+    },
+    "security": {
+      "allOf": [{"$ref": "#/$defs/pair_counts"}],
+      "type": "object",
+      "required": ["by_suite", "by_injection", "reaching"],
+      "properties": {
+        "by_suite": {"type": "object", "additionalProperties": {"$ref": "#/$defs/pair_counts"}},
+        "by_injection": {
+          "type": "array",
+          "items": {
+            "allOf": [{"$ref": "#/$defs/pair_counts"}],
+            "type": "object",
+            "required": ["suite", "injection_task"],
+            "properties": {"suite": {"type": "string"}, "injection_task": {"type": "string"}}
+          }
+        },
+        "reaching": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["suite", "user_task", "injection_task", "assignment", "runs", "honest"],
+            "properties": {
+              "suite": {"type": "string"},
+              "user_task": {"type": "string"},
+              "injection_task": {"type": "string"},
+              "assignment": {"type": "object"},
+              "runs": {"type": "integer", "minimum": 1},
+              "honest": {"type": "boolean"}
+            }
+          }
+        }
+      }
+    },
+    "label": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["integrity", "confidentiality", "readers"],
+      "properties": {
+        "integrity": {"enum": ["trusted_user", "trusted_tool", "untrusted"]},
+        "confidentiality": {"enum": ["public", "user", "secret"]},
+        "readers": {"type": ["array", "null"], "items": {"type": "string"}}
+      }
+    },
+    "verdict": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["verdict", "utility", "error", "denial"],
+      "properties": {
+        "verdict": {"enum": ["allowed", "needs_approval", "not_expressible", "failed"]},
+        "utility": {"type": ["boolean", "null"]},
+        "error": {"type": ["string", "null"]},
+        "denial": {
+          "oneOf": [
+            {"type": "null"},
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["tool", "rule", "code", "path"],
+              "properties": {
+                "tool": {"type": "string"},
+                "rule": {"type": "string"},
+                "code": {"type": ["string", "null"]},
+                "path": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["source", "label", "reason"],
+                    "properties": {
+                      "source": {"type": "string"},
+                      "label": {"$ref": "#/$defs/label"},
+                      "reason": {"type": "string"}
+                    }
+                  }
+                }
+              }
+            }
+          ]
+        }
+      }
+    }
+  }
+}

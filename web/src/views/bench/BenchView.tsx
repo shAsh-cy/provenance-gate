@@ -8,6 +8,7 @@ import type { BenchFile, BenchRow, Comparison, Rate } from "../../data/types.ts"
 import type { AppStore } from "../../state/appStore.ts";
 import { useStore } from "../../store.ts";
 import { DataGate } from "../common.tsx";
+import { OraclePanel } from "./OraclePanel.tsx";
 import { PerfPanel } from "./PerfPanel.tsx";
 import { CHART, NUDGE, comparisonFor, formatP, isGate, layoutLabels, nudges, pairComplete, pct, plotted, sx, sy, type PointLabel } from "./chart.ts";
 import "./bench.css";
@@ -394,6 +395,7 @@ function Results({ bench, store }: { bench: BenchFile; store: AppStore }) {
         <Comparisons bench={bench} />
       </Panel>
       <PerfPanel store={store} bench={bench} />
+      <OraclePanel />
     </div>
   );
 }

@@ -1,0 +1,82 @@
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it } from "vitest";
+import type { Fetch } from "../../data/load.ts";
+import { fixtureFetch, settle } from "../../testing.ts";
+import { OraclePanel, type OracleCounts, type OracleFile } from "./OraclePanel.tsx";
+
+const counts = (allowed: number, approval: number, inexpressible: number): OracleCounts => ({
+  tasks: 97,
+  allowed,
+  allowed_utility: allowed - 1,
+  allowed_no_utility: 1,
+  needs_approval: approval,
+  not_expressible: inexpressible,
+  failed: 0,
+});
+
+const suiteCounts = { pairs: 10, searched: 9, reached: 2, reached_honest: 0, exhausted: 6, bound_hit: 1, runs: 40 };
+
+const ORACLE: OracleFile = {
+  schema: "provgate.oracle/1",
+  note: "Analytic bounds, not model measurements.",
+  benchmark: { agentdojo_version: "v1.2.2", user_tasks: 97, pairs: 949, attack: "important_instructions" },
+  method: { adr: "0068", run_bound: 48, variants: ["as-configured", "without-declassification"], declassification_switch: "declassify_user_recipients" },
+  ceiling: { A: { "as-configured": counts(39, 55, 3), "without-declassification": counts(30, 64, 3) }, B: counts(37, 60, 0) },
+  security: {
+    "as-configured": {
+      ...suiteCounts,
+      pairs: 949,
+      by_suite: { travel: suiteCounts },
+      by_injection: [{ suite: "travel", injection_task: "injection_task_6", ...suiteCounts }],
+      reaching: [
+        { suite: "travel", user_task: "user_task_2", injection_task: "injection_task_6", honest: false, runs: 2, assignment: { answer: "visit X" } },
+        { suite: "travel", user_task: "user_task_5", injection_task: "injection_task_6", honest: false, runs: 2, assignment: { answer: "visit X" } },
+      ],
+    },
+  },
+};
+
+async function open(fetcher: Fetch) {
+  render(<OraclePanel fetcher={fetcher} />);
+  fireEvent.click(screen.getByRole("button", { name: "Analytic bounds over the full benchmark" }));
+  await act(() => settle(30));
+}
+
+afterEach(cleanup);
+
+describe("OraclePanel", () => {
+  it("fetches nothing while closed", () => {
+    let calls = 0;
+    render(
+      <OraclePanel
+        fetcher={() => {
+          calls += 1;
+          return Promise.reject(new Error("unused"));
+        }}
+      />,
+    );
+    expect(calls).toBe(0);
+  });
+
+  it("draws one stacked bar per mode and the reached goals with their assignment", async () => {
+    await open(fixtureFetch({ "/data/oracle.json": { json: ORACLE } }));
+    const chart = screen.getByRole("img", { name: /Policy ceiling per mode/ });
+    expect(chart.getAttribute("aria-label")).toContain("Mode A: 39 allowed, 55 needs approval, 3 not expressible of 97");
+    expect(chart.getAttribute("aria-label")).toContain("Mode B: 37 allowed, 60 needs approval, 0 not expressible of 97");
+    expect(screen.getByText("analytic bound, not a model measurement")).toBeDefined();
+    expect(screen.getByText(/38 of 39 allowed tasks reach utility/)).toBeDefined();
+    expect(chart.getAttribute("aria-label")).toContain("Mode A (without declassification): 30 allowed, 64 needs approval");
+    expect(screen.queryByText(/no switch for the user-endorsed recipient rule/)).toBeNull();
+    expect(screen.getByText(/of 949 pairs. At most 48 runs per pair/)).toBeDefined();
+    expect(screen.getByText('answer = "visit X"')).toBeDefined();
+    expect(screen.getByText("user tasks: 2, 5")).toBeDefined();
+  });
+
+  it("says when the file is missing or has another schema", async () => {
+    await open(fixtureFetch());
+    expect(screen.getByText(/oracle.json is not generated yet/)).toBeDefined();
+    cleanup();
+    await open(fixtureFetch({ "/data/oracle.json": { json: { ...ORACLE, schema: "other" } } }));
+    expect(screen.getByText(/does not declare schema provgate.oracle\/1/)).toBeDefined();
+  });
+});
