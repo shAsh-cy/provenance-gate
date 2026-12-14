@@ -4,8 +4,9 @@ Responsibility: implement :class:`provgate.ports.PolicyEngine`. A call is
 allowed only when the kernel allows it (P-T and P-F) and Cedar permits it. Any
 exception during evaluation denies. Decisions are cached by the key of ADR
 0013: server, tool, sink fields, argument labels with readers, control label,
-recipients and principal, so after warm-up a decision is one dictionary
-lookup. This module must not cache anything that depends on an approval:
+recipients, principal and the endorsed recipients of ADR 0063, so after
+warm-up a decision is one dictionary lookup. This module must not cache
+anything that depends on an approval:
 :meth:`PolicyEngineImpl.decide_approved` is evaluated on every call.
 """
 
@@ -35,6 +36,7 @@ type CacheKey = tuple[
     LabelKey,
     frozenset[str],
     str,
+    frozenset[str],
 ]
 
 _ERROR_DECISION = Decision(False, RULE_ENGINE_ERROR, ErrorCode.DENIED_POLICY)
@@ -66,6 +68,7 @@ def cache_key(request: PolicyRequest) -> CacheKey:
         _label_key(request.control_label),
         frozenset(request.recipients),
         request.principal,
+        frozenset(request.endorsed_recipients),
     )
 
 

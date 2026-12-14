@@ -893,6 +893,7 @@ audit_sample = {
                             "decision",
                             "approval",
                             "context_reset",
+                            "declassify",
                             "checkpoint",
                         ]
                     },

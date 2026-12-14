@@ -237,7 +237,14 @@ export interface EvidenceFile {
   sandbox: { protection: string; available: boolean; detail?: string | null }[];
 }
 
-export type AuditKind = "config_load" | "pin" | "decision" | "approval" | "context_reset" | "checkpoint";
+export type AuditKind =
+  | "config_load"
+  | "pin"
+  | "decision"
+  | "approval"
+  | "context_reset"
+  | "declassify"
+  | "checkpoint";
 
 export interface AuditRecordJson {
   seq: number;

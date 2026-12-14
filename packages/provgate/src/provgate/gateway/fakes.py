@@ -286,10 +286,13 @@ def build_harness(
     secret_values: Sequence[str] = (),
     labelers: Mapping[str, Labeler] | None = None,
     codecs: Sequence[LabelCodec] = (),
+    policy: KernelPolicy | None = None,
 ) -> Harness:
+    """``policy`` None uses :class:`KernelPolicy`; a test may pass a subclass."""
     clock = ManualClock()
     events = EventBus(clock)
-    policy, broker, pins, audit = KernelPolicy(), FakeBroker(clock), FakePins(), RecordingAudit()
+    policy = policy if policy is not None else KernelPolicy()
+    broker, pins, audit = FakeBroker(clock), FakePins(), RecordingAudit()
     tokens = TokenStore(MemoryStore(), b"k" * 32, clock)
     gateway = Gateway(
         config,

@@ -6,6 +6,7 @@ from provgate_agent.catalog import ToolCatalog
 from provgate_agent.dsl.checker import CheckLimits, PlanChecker
 from provgate_agent.errors import StaticCheckError
 from provgate_agent.fakes import mail_world
+from provgate_agent.policy import no_endorsement
 
 INBOX = {"op": "call", "id": "inbox", "tool": "list_mail", "args": {}}
 CONTACT = {"op": "call", "id": "bob", "tool": "get_contact", "args": {"name": {"lit": "Bob"}}}
@@ -266,11 +267,14 @@ def test_readers_must_include_literal_recipients(catalog, plan_of):
             integrity="trusted_tool", confidentiality="user", readers=("alice@corp.example",)
         ),
     )
-    checker = PlanChecker(ToolCatalog(signatures, specs), CheckLimits())
+    checker = PlanChecker(ToolCatalog(signatures, specs), CheckLimits(), no_endorsement)
     allowed = plan_of([CONTACT, send(lit("alice@corp.example"), ref("bob", "name"))])
     assert checker.check(allowed).flow == ()
-    report = checker.check(plan_of([CONTACT, send(lit("eve@evil.example"), ref("bob", "name"))]))
+    to_eve = plan_of([CONTACT, send(lit("eve@evil.example"), ref("bob", "name"))])
+    report = checker.check(to_eve)
     assert [f.violation.rule for f in report.flow] == ["kernel:P-F"]
+    # A literal recipient comes from the user's request: ADR 0063 makes it a reader.
+    assert PlanChecker(ToolCatalog(signatures, specs), CheckLimits()).check(to_eve).flow == ()
 
 
 def test_open_world_sink_accepts_only_public_data(plan_of):

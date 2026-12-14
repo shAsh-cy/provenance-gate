@@ -73,6 +73,7 @@ from provgate_agent.interpreter import (
 )
 from provgate_agent.parser import QuarantinedParser
 from provgate_agent.planner import Attempt, Planner
+from provgate_agent.policy import no_endorsement, user_endorsed
 from provgate_agent.ports import LLMClient, ToolTransport, Usage
 from provgate_agent.provenance import FlowNode, Step
 
@@ -91,6 +92,9 @@ class RuntimeConfig:
     check_limits: CheckLimits = field(default_factory=CheckLimits)
     run_limits: RunLimits = field(default_factory=RunLimits)
     seed: int = 0
+    declassify_user_recipients: bool = True
+    """ADR 0063: P-F lets public and user data reach a recipient the user named.
+    Keep it equal to the gateway's ``policy.declassify_user_recipients``."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -143,13 +147,15 @@ class Runtime:
         self._config = config
         self._planner = Planner(planner, config.planner_model, catalog, config.seed)
         self._loader = PlanLoader()
-        self._checker = PlanChecker(catalog, config.check_limits)
+        endorse = user_endorsed if config.declassify_user_recipients else no_endorsement
+        self._checker = PlanChecker(catalog, config.check_limits, endorse)
         self._interpreter = Interpreter(
             catalog,
             tools,
             QuarantinedParser(parser, config.parser_model, config.seed),
             approver if approver is not None else DenyAllApprover(),
             config.run_limits,
+            endorse,
         )
 
     async def run(self, user_request: str) -> RunResult:

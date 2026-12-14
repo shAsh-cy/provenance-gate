@@ -1,6 +1,21 @@
 # Status
 
-Updated by the lead at every gate. Last update: 2026-12-05, end of Phase 3.
+Updated by the lead at every gate. Last update: 2026-12-14, iteration 1 started.
+
+## Iteration 1 (in progress)
+
+Started 2026-12-14 from `9c9dc27`. Work items P0-1 to P0-9 and P1 of the iteration brief; each lands with its own ADR.
+
+Preflight, 2026-12-14:
+
+- A stale agent worktree left by the previous run: no process had its working directory there; removed with `git worktree remove --force --force`, branch deleted, pruned.
+- Machine idle at start: load 0.18, 10 GB available of 12 GB, swap 4 GB, 6 CPUs.
+- Ollama: Windows host, version 0.40.21, process listening on 127.0.0.1:11434 only (Windows side). WSL networking is NAT (eth0 172.18.187.181/20, gateway 172.18.176.1); C:\Users\HP\.wslconfig sets memory=12GB, processors=6, swap=4GB and no networkingMode=mirrored. From WSL, 127.0.0.1:11434, localhost and 172.18.176.1:11434 do not answer. Windows' own curl.exe through WSL interop reaches it (0.14 s per call).
+- /api/tags: qwen3:8b (8.2B, Q4_K_M, model max context 40960, capabilities completion, tools, thinking) and glm-5.3-flash:cloud (a remote model on ollama.com; not used: not local and not a provider named in the build prompt).
+- One short generation through /v1/chat/completions succeeded (1.8 s wall). The model emitted reasoning although the prompt said /no_think.
+- /api/ps after it: qwen3:8b fully on GPU (size_vram 5586592726 = size), context_length 4096. The Windows user environment has OLLAMA_CONTEXT_LENGTH=16384, so the running server process did not pick it up (started before the variable was set).
+
+Consequence: the local model is reached through a WSL-side bridge that runs Windows' curl (ADR 0065), and its context is what `/api/ps` reports. The host-side fix is to restart the Ollama app so it starts with `OLLAMA_CONTEXT_LENGTH=16384`, and to set `networkingMode=mirrored` in `C:\Users\HP\.wslconfig` followed by `wsl --shutdown` (which stops every WSL session).
 
 ## Phase
 

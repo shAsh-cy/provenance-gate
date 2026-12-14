@@ -50,7 +50,7 @@ from provgate.gateway.modes import ControlLabels, ModeA, ModeB
 from provgate.gateway.operator_api import ContextControl, HelloInfo, OperatorApi
 from provgate.gateway.pingate import PinGate
 from provgate.gateway.policy_stage import PolicyStage
-from provgate.gateway.recipients import RecipientTable
+from provgate.gateway.recipients import RecipientTable, endorsement
 from provgate.gateway.recorder import Recorder
 from provgate.gateway.seams import CallHasher, IdentitySource, IdSource
 from provgate.gateway.upstream_labels import MetaReader, UpstreamLabels
@@ -122,11 +122,12 @@ class Gateway:
         self.context_control = ContextControl(self.contexts, self.recorder)
         self.stdio_context_id = "stdio:" + ids.new_id()
         control = _control(config, self.contexts, label_codecs)
+        recipients = RecipientTable.compile(config)
         self._stages: list[Interceptor] = [
             self.pin_gate,
             PolicyStage(
                 registry=self.registry,
-                recipients=RecipientTable.compile(config),
+                recipients=recipients,
                 control=control,
                 policy=policy,
                 approvals=approvals,
@@ -134,6 +135,7 @@ class Gateway:
                 recorder=self.recorder,
                 ids=ids,
                 principal=config.principal,
+                endorsement=endorsement(config, recipients),
             ),
             LabellingStage(
                 registry=self.registry,

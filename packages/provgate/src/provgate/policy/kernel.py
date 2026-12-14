@@ -18,6 +18,15 @@ Readers ANY include every recipient only on public data; on ``user`` or
 ``secret`` data they include none (ADR 0049, :meth:`Label.readable_by`). A sink
 with ``open_world`` and no recipient arguments sends to anyone: only labels that
 are public and readable by ANY may flow there.
+
+Declassification to user-named recipients (ADR 0063, mode A only): a
+recipient read from an argument whose label, joined with ``pc``, has integrity
+``trusted_user`` was named by the user, so P-F treats it as a reader of the
+call's ``public`` and ``user`` inputs (never of ``secret`` ones).
+:func:`endorsed_recipients` computes that set; the caller puts it in
+:attr:`PolicyRequest.endorsed_recipients`, and :func:`declassifications`
+names each input a decision let through only because of it, for the audit.
+With the control label ``context`` (mode B) the set is ignored.
 """
 
 from __future__ import annotations
@@ -32,7 +41,7 @@ from urllib.parse import urlsplit
 from provgate.canonical import JsonValue, canonical_hash
 from provgate.config import RecipientArg, ToolSpec
 from provgate.errors import ErrorCode
-from provgate.jsonpath import Path, parse
+from provgate.jsonpath import Path, format_path, parse
 from provgate.labels import Confidentiality, Integrity, Label
 from provgate.ports import ArgLabel, Decision, FlowStep, PolicyRequest
 
@@ -224,6 +233,42 @@ def extract_recipients(sink: CompiledSink, arguments: JsonValue) -> tuple[str, .
     return tuple(sorted(found))
 
 
+def endorsed_recipients(
+    sink: CompiledSink, arguments: JsonValue, arg_labels: tuple[ArgLabel, ...], control: Label
+) -> tuple[str, ...]:
+    """Sorted recipients of the call that the user named (ADR 0063).
+
+    A recipient read by a selector rooted at argument ``a`` is endorsed when
+    ``label(a).join(control)`` has integrity ``trusted_user``: the value came
+    from the user's request and was not chosen under a branch or loop on
+    lower-integrity data. A value joined with anything below ``trusted_user``
+    does not qualify. Extraction (a URL host, a mail domain) of an endorsed
+    value is endorsed. The unparsed recipient never is, and neither is a
+    recipient read from an argument without a label or from the whole
+    argument object.
+    """
+    if control.integrity < Integrity.TRUSTED_USER:
+        return ()
+    by_path = {a.path: a.label for a in arg_labels}
+    found: set[str] = set()
+    for selector in sink.recipients:
+        label = _argument_label(selector.path, by_path)
+        if label is None or label.integrity < Integrity.TRUSTED_USER:
+            continue
+        for value in _values_at(arguments, selector.path):
+            recipient = _extract_one(value, selector.extract)
+            if recipient != UNPARSED_RECIPIENT:
+                found.add(recipient)
+    return tuple(sorted(found))
+
+
+def _argument_label(path: Path, by_path: dict[str, Label]) -> Label | None:
+    """The label of the argument a selector is rooted at, or None if it has none."""
+    if not path or not isinstance(path[0], str):
+        return None
+    return by_path.get(format_path((path[0],)))
+
+
 # ---- checks -----------------------------------------------------------------------
 
 
@@ -258,30 +303,79 @@ def _open_world_ok(label: Label) -> bool:
     return label.readers.is_any and label.confidentiality == Confidentiality.PUBLIC
 
 
-def _flow_reason(label: Label, recipients: tuple[str, ...]) -> str | None:
-    missing = [r for r in recipients if not label.readable_by(r)]
+def _declassifiable(label: Label) -> bool:
+    """Endorsement widens the readers of public and user data, never of secret data."""
+    return label.confidentiality != Confidentiality.SECRET
+
+
+def _may_receive(label: Label, recipient: str, endorsed: frozenset[str]) -> bool:
+    if label.readable_by(recipient):
+        return True
+    return recipient in endorsed and _declassifiable(label)
+
+
+def _flow_reason(label: Label, recipients: tuple[str, ...], endorsed: frozenset[str]) -> str | None:
+    missing = [r for r in recipients if not _may_receive(label, r, endorsed)]
     if not missing:
         return None
     return "readers exclude recipients: " + ", ".join(missing)
 
 
+def _endorsed(request: PolicyRequest, control: ControlSource) -> frozenset[str]:
+    """The endorsed recipients P-F honours: none in mode B (the context label)."""
+    if control != "pc":
+        return frozenset()
+    return frozenset(request.endorsed_recipients)
+
+
 def check_permitted_flow(
     sink: CompiledSink, request: PolicyRequest, control: ControlSource
 ) -> Decision:
-    """P-F: every input's readers include every recipient of the call."""
+    """P-F: every input's readers, plus the endorsed recipients, include every recipient."""
     recipients = tuple(sorted(set(request.recipients)))
+    endorsed = _endorsed(request, control)
     steps: list[FlowStep] = []
     for source, label in _inputs(request, control):
         if sink.open_world and not recipients:
             if not _open_world_ok(label):
                 steps.append(FlowStep(source, label, "open-world sink needs public data"))
             continue
-        reason = _flow_reason(label, recipients)
+        reason = _flow_reason(label, recipients, endorsed)
         if reason is not None:
             steps.append(FlowStep(source, label, reason))
     if steps:
         return Decision(False, RULE_PF, ErrorCode.DENIED_FLOW, tuple(steps))
     return Decision(allowed=True, rule=RULE_PF)
+
+
+@dataclass(frozen=True, slots=True)
+class Declassification:
+    """One endorsed recipient and the inputs whose readers it was added to."""
+
+    recipient: str
+    inputs: tuple[tuple[str, Label], ...]
+    """Each input by its source (``arg <path>`` or the control label) with its label."""
+
+
+def declassifications(
+    request: PolicyRequest, control: ControlSource
+) -> tuple[Declassification, ...]:
+    """The endorsed recipients a P-F decision relied on, in recipient order.
+
+    A recipient is listed when at least one input could not reach it by its
+    own readers and reached it only because the recipient was endorsed.
+    """
+    endorsed = _endorsed(request, control) & frozenset(request.recipients)
+    found: list[Declassification] = []
+    for recipient in sorted(endorsed):
+        inputs = tuple(
+            (source, label)
+            for source, label in _inputs(request, control)
+            if not label.readable_by(recipient) and _declassifiable(label)
+        )
+        if inputs:
+            found.append(Declassification(recipient, inputs))
+    return tuple(found)
 
 
 class Kernel:
@@ -306,3 +400,6 @@ class Kernel:
 
     def recipients(self, spec: ToolSpec, arguments: JsonValue) -> tuple[str, ...]:
         return extract_recipients(self.sinks.get(spec), arguments)
+
+    def declassifications(self, request: PolicyRequest) -> tuple[Declassification, ...]:
+        return declassifications(request, self.control)

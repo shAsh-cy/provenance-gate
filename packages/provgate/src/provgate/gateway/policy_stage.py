@@ -16,7 +16,11 @@ was consumed carries the approval id in ``_meta[wire.APPROVAL_USED]``. The call 
 argument labels, the control label and the ``_meta`` that is forwarded
 upstream, so an approval covers exactly what the server receives. Gateway keys are removed from the
 request ``_meta`` before it goes upstream, and the decision and context ids
-are added to the result. It must never approve anything itself.
+are added to the result. In mode A the request carries the recipients the
+user named (``Endorsement``, ADR 0063); a call that P-F allowed only because
+of one is recorded as a ``declassify`` audit record per recipient, naming
+the decision, the recipient and the inputs whose readers it was added to.
+It must never approve anything itself.
 """
 
 from __future__ import annotations
@@ -31,10 +35,11 @@ from provgate import wire
 from provgate.errors import ErrorCode, ProvgateError
 from provgate.gateway.denials import APPROVABLE, denial
 from provgate.gateway.modes import CallLabels, ControlLabels
-from provgate.gateway.recipients import RecipientTable
-from provgate.gateway.recorder import DecisionRecord, Recorder
+from provgate.gateway.recipients import Endorsement, NoEndorsement, RecipientTable
+from provgate.gateway.recorder import DecisionRecord, DeclassifyRecord, Recorder
 from provgate.gateway.seams import CallHasher, IdSource
 from provgate.labelers.registry import LabelerRegistry
+from provgate.policy.kernel import declassifications
 from provgate.ports import ApprovalBroker, Decision, PolicyEngine, PolicyRequest
 
 APPROVED_RULE = "approval"
@@ -52,6 +57,7 @@ class PolicyStage:
     __slots__ = (
         "_approvals",
         "_control",
+        "_endorsement",
         "_hasher",
         "_ids",
         "_policy",
@@ -73,7 +79,10 @@ class PolicyStage:
         recorder: Recorder,
         ids: IdSource,
         principal: str,
+        endorsement: Endorsement | None = None,
     ) -> None:
+        """``endorsement`` None endorses no recipient (mode B, or turned off)."""
+        self._endorsement = endorsement if endorsement is not None else NoEndorsement()
         self._registry = registry
         self._recipients = recipients
         self._control = control
@@ -105,6 +114,8 @@ class PolicyStage:
         else:
             decision = self._policy.decide(request)
         self._record(call, labels, decision, decision_id, call_hash)
+        if decision.allowed and not used:
+            self._declassified(call, request, decision_id, call_hash)
         if decision.allowed:
             result = await self._forward(call, call_next, decision_id)
             return result.with_meta(used)
@@ -119,7 +130,19 @@ class PolicyStage:
             control_label=labels.control,
             recipients=self._recipients.recipients(call),
             principal=self._principal,
+            endorsed_recipients=self._endorsement.endorsed(call, labels),
         )
+
+    def _declassified(
+        self, call: ToolCall, request: PolicyRequest, decision_id: str, call_hash: str
+    ) -> None:
+        if not request.endorsed_recipients:
+            return
+        for found in declassifications(request, "pc"):
+            self._recorder.declassified(
+                DeclassifyRecord(decision_id, call.context_id, call.server_id, call.tool, found),
+                call_hash,
+            )
 
     def _record(
         self,

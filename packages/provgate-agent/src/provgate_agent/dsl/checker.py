@@ -47,10 +47,12 @@ from provgate_agent.dsl.types import json_schema
 from provgate_agent.errors import StaticCheckError, pointer
 from provgate_agent.policy import (
     CallLabels,
+    Endorse,
     Violation,
     recipients_known,
     recipients_of,
     trusted_action_violations,
+    user_endorsed,
     violations,
 )
 
@@ -139,6 +141,7 @@ class _Ctx:
 class _Walk:
     catalog: ToolCatalog
     limits: CheckLimits
+    endorse: Endorse
     ids: set[str] = field(default_factory=set)
     flow: list[FlowFinding] = field(default_factory=list)
 
@@ -146,13 +149,17 @@ class _Walk:
 class PlanChecker:
     """Runs every static check. Build once per runtime; ``check`` is reentrant."""
 
-    def __init__(self, catalog: ToolCatalog, limits: CheckLimits) -> None:
+    def __init__(
+        self, catalog: ToolCatalog, limits: CheckLimits, endorse: Endorse = user_endorsed
+    ) -> None:
+        """``endorse`` is the interpreter's rule for recipients the user named (ADR 0063)."""
         self._catalog = catalog
         self._limits = limits
+        self._endorse = endorse
 
     def check(self, plan: Plan) -> CheckReport:
         """Raise StaticCheckError on the earliest structural problem; report flow findings."""
-        walk = _Walk(self._catalog, self._limits)
+        walk = _Walk(self._catalog, self._limits, self._endorse)
         _block(walk, plan.body, {}, _Ctx(BOTTOM, 1))
         return CheckReport(tuple(walk.flow))
 
@@ -256,7 +263,9 @@ def _flow(
     literals: JsonObject = {n: a.known.value for n, a in args.items() if a.known is not None}
     labels = CallLabels({name: info.label for name, info in args.items()}, pc)
     if recipients_known(entry.sink, args, literals):
-        found = violations(entry.spec, entry.sink, labels, recipients_of(entry.sink, literals))
+        recipients = recipients_of(entry.sink, literals)
+        endorsed = walk.endorse(entry.sink, literals, labels)
+        found = violations(entry.spec, entry.sink, labels, recipients, endorsed)
     else:
         found = trusted_action_violations(entry.spec, entry.sink, labels)
     for violation in found:

@@ -26,6 +26,8 @@ class AuditKind(StrEnum):
     DECISION = "decision"
     APPROVAL = "approval"
     CONTEXT_RESET = "context_reset"
+    DECLASSIFY = "declassify"
+    """A mode A call reached a recipient the user named (ADR 0063)."""
     CHECKPOINT = "checkpoint"
     """Written when a prefix is pruned; ``body.head_hash`` anchors the remaining log."""
 

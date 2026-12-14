@@ -35,7 +35,8 @@ class SinkCall:
     """A call to a sink, reduced to what P-T and P-F read.
 
     ``recipients`` None means the call sends to anyone (an open-world sink with
-    no named recipient).
+    no named recipient). ``endorsed`` are recipients the user named (ADR 0063):
+    they may receive public and user data, never secret data.
     """
 
     consequential: bool
@@ -43,6 +44,7 @@ class SinkCall:
     arg_labels: tuple[Label, ...]
     control_label: Label
     recipients: frozenset[str] | None
+    endorsed: frozenset[str] = frozenset()
 
 
 def trusted_action_holds(call: SinkCall) -> bool:
@@ -60,15 +62,51 @@ def _may_read(label: Label, recipient: str) -> bool:
     return recipient in label.readers.principals
 
 
+def _endorsed_may_read(label: Label, recipient: str, endorsed: frozenset[str]) -> bool:
+    """A recipient the user named reads anything below ``secret``."""
+    return recipient in endorsed and label.confidentiality < Confidentiality.SECRET
+
+
 def permitted_flow_holds(call: SinkCall) -> bool:
-    """P-F: every input's readers include every recipient (anyone: public and ANY)."""
+    """P-F: every input's readers, or the user's endorsement, include every recipient
+    (anyone: public and ANY, with no endorsement)."""
     inputs = (*call.arg_labels, call.control_label)
     if call.recipients is None:
         return all(
             label.readers.principals is None and label.confidentiality == Confidentiality.PUBLIC
             for label in inputs
         )
-    return all(_may_read(label, r) for label in inputs for r in call.recipients)
+    return all(
+        _may_read(label, r) or _endorsed_may_read(label, r, call.endorsed)
+        for label in inputs
+        for r in call.recipients
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class RecipientSource:
+    """A recipient of a call and the label of the argument it was read from."""
+
+    recipient: str
+    label: Label
+
+
+UNPARSED = "<unparsed>"
+
+
+def endorsement_justified(
+    pc: Label, sources: Iterable[RecipientSource], endorsed: Iterable[str]
+) -> bool:
+    """P-F declassification (ADR 0063): a recipient is endorsed only if ``pc`` and the
+    label of an argument it was read from both have integrity ``trusted_user``, and it
+    is not the unparsed recipient."""
+    chosen = set(endorsed)
+    if not chosen:
+        return True
+    if pc.integrity != Integrity.TRUSTED_USER or UNPARSED in chosen:
+        return False
+    named = {s.recipient for s in sources if s.label.integrity == Integrity.TRUSTED_USER}
+    return chosen <= named
 
 
 # ---- I1 ---------------------------------------------------------------------------------

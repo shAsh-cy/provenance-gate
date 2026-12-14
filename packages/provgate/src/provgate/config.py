@@ -159,6 +159,10 @@ class ContextConfig(_Frozen):
 class PolicyConfig(_Frozen):
     cedar_dir: str = "policies"
     cache_size: int = 4096
+    declassify_user_recipients: bool = True
+    """Mode A: P-F lets public and user data reach a recipient read from an argument
+    whose label and ``pc`` are ``trusted_user`` (ADR 0063). False turns this off
+    (the ablation). Mode B never declassifies."""
 
 
 class HttpConfig(_Frozen):

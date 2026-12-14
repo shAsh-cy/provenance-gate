@@ -9,7 +9,9 @@ Responsibility: two strategies behind one Protocol.
   The control label is ``pc`` from ``_meta[wire.PC_LABEL]``. A missing or
   malformed ``pc`` is taken as ``untrusted``, and a malformed label block
   labels every argument TOP, so a client that forgets to send labels is
-  blocked rather than trusted. Results do not change any state.
+  blocked rather than trusted. Results do not change any state. For
+  recipient endorsement (ADR 0063) it also gives each argument the label
+  the client sent for it, without the request root (see :func:`_own_label`).
 - Mode B (label-unaware client): every argument and the control label are the
   context label, and every result label is joined into it.
 
@@ -40,6 +42,8 @@ _ARGUMENTS: Path = ("arguments",)
 class CallLabels:
     args: tuple[ArgLabel, ...]
     control: Label
+    own: tuple[ArgLabel, ...] = ()
+    """Mode A: each argument's own label, which recipient endorsement reads. Empty in mode B."""
 
 
 class ControlLabels(Protocol):
@@ -77,14 +81,15 @@ class ModeA:
         try:
             decoded = self._codec.decode(call.meta)
         except CodecError:
-            return CallLabels(_uniform(call, TOP), pc.join(TOP))
+            top = _uniform(call, TOP)
+            return CallLabels(top, pc.join(TOP), top)
         if decoded is None:
-            return CallLabels(_uniform(call, pc), pc)
-        args = tuple(
-            ArgLabel(format_path((name,)), _arg_label(decoded, name, pc))
-            for name in sorted(call.arguments)
-        )
-        return CallLabels(args, pc)
+            uniform = _uniform(call, pc)
+            return CallLabels(uniform, pc, uniform)
+        names = sorted(call.arguments)
+        args = tuple(ArgLabel(format_path((n,)), _arg_label(decoded, n, pc)) for n in names)
+        own = tuple(ArgLabel(format_path((n,)), _own_label(decoded, n, pc)) for n in names)
+        return CallLabels(args, pc, own)
 
     def observe(self, context_id: str, label: Label) -> None:
         return None
@@ -107,11 +112,26 @@ def _arg_label(decoded: LabelMap, name: str, pc: Label) -> Label:
     below: a client that labels the request untrusted cannot have an argument read
     as trusted. Without an entry for the argument itself, ``pc`` is joined in too.
     """
-    target: Path = (*_ARGUMENTS, name)
     root = [label for path, label in decoded.entries if not path]
-    found = [
+    return Label.join_all([*root, *(_found(decoded, name) or [pc])])
+
+
+def _own_label(decoded: LabelMap, name: str, pc: Label) -> Label:
+    """Join of the entries on, above (below the root) or inside ``$['arguments'][name]``.
+
+    The root is the client's summary of the whole request (in the fides-gateway
+    convention at least the join of its parts), so it says nothing about which
+    argument a value came from; the client is inside the TCB and its per-argument
+    entries are what it knows. Without such an entry this is :func:`_arg_label`.
+    """
+    found = _found(decoded, name)
+    return Label.join_all(found) if found else _arg_label(decoded, name, pc)
+
+
+def _found(decoded: LabelMap, name: str) -> list[Label]:
+    target: Path = (*_ARGUMENTS, name)
+    return [
         label
         for path, label in decoded.entries
         if path and (is_prefix(path, target) or is_prefix(target, path))
     ]
-    return Label.join_all([*root, *(found or [pc])])

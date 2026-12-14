@@ -4,8 +4,8 @@ Responsibility: turn decisions, result labels, approvals, context resets and
 pin observations into audit records (``AuditSink``) and events (``EventBus``)
 with the shapes of ``schemas/events.schema.json``. Audit bodies carry labels,
 rules, codes and hashes, not call arguments or result content; arguments
-shown in approval events pass through the secret redactor. It must not
-decide anything.
+shown in approval events, and the recipient named in a ``declassify``
+record, pass through the secret redactor. It must not decide anything.
 """
 
 from __future__ import annotations
@@ -20,6 +20,7 @@ from provgate.gateway.events import EventBus
 from provgate.gateway.labeljson import label_json
 from provgate.labelmap import LabelMap
 from provgate.labels import Label
+from provgate.policy.kernel import Declassification
 from provgate.ports import (
     ApprovalRequest,
     ArgLabel,
@@ -41,6 +42,17 @@ class DecisionRecord:
     control_label: Label
     arg_labels: tuple[ArgLabel, ...]
     call_hash: str
+
+
+@dataclass(frozen=True, slots=True)
+class DeclassifyRecord:
+    """One recipient the user named that a forwarded call relied on (ADR 0063)."""
+
+    decision_id: str
+    context_id: str
+    server: str
+    tool: str
+    found: Declassification
 
 
 def flow_json(path: Sequence[FlowStep]) -> list[JsonValue]:
@@ -71,6 +83,24 @@ class Recorder:
         }
         self._audit.append(AuditKind.DECISION.value, {**fields, "call_hash": record.call_hash})
         self._bus.publish("decision", fields)
+
+    def declassified(self, record: DeclassifyRecord, call_hash: str) -> None:
+        """Audit only: the recipient, redacted, and the inputs it was made a reader of."""
+        values: list[JsonValue] = [
+            {"source": source, "label": label_json(label)} for source, label in record.found.inputs
+        ]
+        self._audit.append(
+            AuditKind.DECLASSIFY.value,
+            {
+                "decision_id": record.decision_id,
+                "context_id": record.context_id,
+                "server": record.server,
+                "tool": record.tool,
+                "recipient": self._redactor.redact_json(record.found.recipient),
+                "values": values,
+                "call_hash": call_hash,
+            },
+        )
 
     def labelled(self, context_id: str, server: str, tool: str, labels: LabelMap) -> None:
         fields: JsonObject = {

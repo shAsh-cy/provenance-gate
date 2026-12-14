@@ -54,7 +54,14 @@ from provgate_agent.dsl.ast import (
 from provgate_agent.errors import ConcealedFaultError, ExecutionError, pointer
 from provgate_agent.outcomes import Completed, Denied, classify
 from provgate_agent.parser import ExtractParser, NotEnoughInformation
-from provgate_agent.policy import CallLabels, Violation, recipients_of, violations
+from provgate_agent.policy import (
+    CallLabels,
+    Endorse,
+    Violation,
+    recipients_of,
+    user_endorsed,
+    violations,
+)
 from provgate_agent.ports import LabeledResult, ToolTransport, Usage
 from provgate_agent.provenance import (
     USER_NODE,
@@ -149,14 +156,17 @@ class _Prepared:
 
 
 class Interpreter:
-    def __init__(
+    def __init__(  # noqa: PLR0917 - the documented public constructor
         self,
         catalog: ToolCatalog,
         transport: ToolTransport,
         parser: ExtractParser,
         approver: Approver,
         limits: RunLimits,
+        endorse: Endorse = user_endorsed,
     ) -> None:
+        """``endorse`` picks the recipients P-F treats as named by the user (ADR 0063)."""
+        self._endorsed = endorse
         self._catalog = catalog
         self._transport = transport
         self._parser = parser
@@ -350,11 +360,13 @@ class Interpreter:
             ctx.pc,
             {name: edge for name, (_, edge) in pairs.items()},
         )
+        labels = CallLabels(prepared.labels, ctx.pc)
         found = violations(
             entry.spec,
             entry.sink,
-            CallLabels(prepared.labels, ctx.pc),
+            labels,
             recipients_of(entry.sink, arguments),
+            self._endorsed(entry.sink, arguments, labels),
         )
         if found:
             approval_id = await self._approve(state, prepared, ctx, _denial(found[0]), None)

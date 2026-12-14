@@ -68,6 +68,9 @@ class PolicyRequest:
     """``pc`` in mode A, the context label in mode B."""
     recipients: tuple[str, ...]
     principal: str
+    endorsed_recipients: tuple[str, ...] = ()
+    """Recipients the user named in this call (mode A, ADR 0063): P-F treats them
+    as readers of the call's public and user inputs. Empty in mode B."""
 
 
 @dataclass(frozen=True, slots=True)

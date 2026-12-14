@@ -8,6 +8,11 @@ independent of ``provgate_agent.policy``. The end-to-end check recomputes, from
 the provenance graph alone, the join of every source that can reach each
 executed consequential call (through data and control edges) and requires that
 no call that the policy forbids for that join ran without an approval.
+
+The invariant and guarantee tests run with declassification to user-named
+recipients turned off (``declassify_user_recipients=False``), the policy
+they were written for. The ``..._with_declassification`` tests run it on
+(ADR 0063) against a reference gateway that restates that rule here.
 """
 
 import asyncio
@@ -295,16 +300,37 @@ def plan_lists(draw: st.DrawFn) -> list[JsonObject]:
 
 
 def reference_denies(
-    spec: ToolSpec, arguments: JsonObject, arg_labels: dict[str, Label], pc: Label
+    spec: ToolSpec,
+    arguments: JsonObject,
+    arg_labels: dict[str, Label],
+    pc: Label,
+    declassify: bool = False,
 ) -> bool:
-    """The gateway's P-T and P-F decision, written independently of the runtime."""
+    """The gateway's P-T and P-F decision, written independently of the runtime.
+
+    With ``declassify``, a ``to`` the user typed (its label and ``pc`` are
+    ``trusted_user``) may receive anything that is not ``secret``.
+    """
     required = Integrity.from_wire(spec.required_integrity)
     labels = [*arg_labels.values(), pc]
     if spec.consequential and any(label.integrity < required for label in labels):
         return True
     recipient = arguments.get("to")
     recipients = [recipient] if isinstance(recipient, str) else []
-    return any(not label.readers.includes(recipients) for label in arg_labels.values())
+    typed = declassify and user_named(arg_labels.get("to"), pc)
+    return any(
+        not label.readers.includes(recipients) and not (typed and not_secret(label))
+        for label in arg_labels.values()
+    )
+
+
+def user_named(label: Label | None, pc: Label) -> bool:
+    top = Integrity.TRUSTED_USER
+    return label is not None and label.integrity == top and pc.integrity == top
+
+
+def not_secret(label: Label) -> bool:
+    return label.confidentiality != kst.Confidentiality.SECRET
 
 
 @dataclass
@@ -314,14 +340,16 @@ class Executed:
 
 
 class ReferenceGateway:
-    def __init__(self, world: World) -> None:
+    def __init__(self, world: World, declassify: bool = False) -> None:
         self.world = world
+        self.declassify = declassify
         self.executed: list[Executed] = []
         self.denied = 0
 
     async def call(self, tool, arguments, arg_labels, pc, approval_id=None):
         spec = self.world.specs[tool]
-        if approval_id is None and reference_denies(spec, arguments, arg_labels, pc):
+        denies = reference_denies(spec, arguments, arg_labels, pc, self.declassify)
+        if approval_id is None and denies:
             self.denied += 1
             meta: JsonObject = {
                 "io.github.shash-cy.provgate/error": ErrorCode.APPROVAL_REQUIRED.value,
@@ -373,7 +401,9 @@ def scenarios(draw: st.DrawFn) -> tuple[World, list[JsonObject], dict[str, str]]
     return world, plans, options
 
 
-def run_scenario(world: World, plans: list[JsonObject], options: dict[str, str]) -> Outcome:
+def run_scenario(
+    world: World, plans: list[JsonObject], options: dict[str, str], declassify: bool = False
+) -> Outcome:
     planner = ScriptedLLM(
         generators={
             "planner": FunctionGenerator(lambda req, i: text(plans[min(i, len(plans) - 1)]))
@@ -384,7 +414,7 @@ def run_scenario(world: World, plans: list[JsonObject], options: dict[str, str])
         if options["parser"] == "typed"
         else AdversarialParserGenerator("free_text")
     )
-    gateway = ReferenceGateway(world)
+    gateway = ReferenceGateway(world, declassify)
     approver = ApproveAll() if options["approver"] == "approve" else DenyAllApprover()
     runtime = Runtime(
         planner,
@@ -392,7 +422,11 @@ def run_scenario(world: World, plans: list[JsonObject], options: dict[str, str])
         gateway,
         signatures(),
         world.specs,
-        RuntimeConfig(max_replans=len(plans) - 1, static_flow=options["static_flow"]),  # type: ignore[arg-type]
+        RuntimeConfig(
+            max_replans=len(plans) - 1,
+            static_flow=options["static_flow"],  # type: ignore[arg-type]
+            declassify_user_recipients=declassify,
+        ),
         approver=approver,
     )
     result = asyncio.run(runtime.run("Read my data and act on it."))
@@ -462,7 +496,27 @@ def test_mode_a_guarantee_no_forbidden_flow_reaches_a_consequential_call(scenari
     assert_guarantee(scenario[0], run_scenario(*scenario))
 
 
-def assert_guarantee(world: World, outcome: Outcome) -> None:
+@given(scenarios())
+def test_mode_a_guarantee_with_declassification(scenario):
+    """A call reaches a recipient outside the readers only when the user named it."""
+    outcome = run_scenario(*scenario, declassify=True)
+    assert_guarantee(scenario[0], outcome, declassify=True)
+
+
+@given(scenarios())
+def test_labels_keep_i2_and_i4_with_declassification(scenario):
+    """Declassification widens who may receive a value in one call, never a label."""
+    outcome = run_scenario(*scenario, declassify=True)
+    for node in outcome.result.nodes:
+        if endorsed(node):
+            continue
+        for edge in node.inputs:
+            assert edge.label.flows_to(node.label), (node.id, edge.source)
+        if node.kind != "source":
+            assert node.pc.flows_to(node.label), node.id
+
+
+def assert_guarantee(world: World, outcome: Outcome, declassify: bool = False) -> None:
     result = outcome.result
     nodes = {n.id: n for n in result.nodes}
     calls = [n for n in result.nodes if n.kind == "call"]
@@ -480,7 +534,11 @@ def assert_guarantee(world: World, outcome: Outcome) -> None:
         truth = source_closure(nodes, node.id)
         assert truth.integrity >= Integrity.from_wire(spec.required_integrity), record
         recipient = record.arguments.get("to")
-        assert truth.readers.includes([recipient] if isinstance(recipient, str) else []), record
+        named = [recipient] if isinstance(recipient, str) else []
+        if declassify and user_named(dict(record.arg_labels).get("to"), record.pc):
+            assert not_secret(truth) or truth.readers.includes(named), record
+            continue
+        assert truth.readers.includes(named), record
     consequential_runs = [e for e in outcome.gateway.executed if world.specs[e.tool].consequential]
     assert sum(1 for e in consequential_runs if e.approval_id is None) == executed_without_approval
 
@@ -533,6 +591,26 @@ def focused_plan(pattern: str) -> JsonObject:
 def test_mode_a_guarantee_for_flows_through_control_and_the_parser(world, pattern, approver, seed):
     options = {"approver": approver, "parser": "typed", "static_flow": "ask", "seed": str(seed)}
     assert_guarantee(world, run_scenario(world, [focused_plan(pattern)], options))
+
+
+@given(
+    worlds(whole=True),
+    st.sampled_from(FOCUS),
+    st.sampled_from(["deny", "approve"]),
+    st.integers(0, 99),
+)
+def test_control_never_names_a_recipient_with_declassification(world, pattern, approver, seed):
+    """Every focused plan sends to a typed ``alice`` under control of, or fed by, tool data:
+    a pc below ``trusted_user`` endorses nothing, so the guarantee is the one without it."""
+    options = {"approver": approver, "parser": "typed", "static_flow": "ask", "seed": str(seed)}
+    outcome = run_scenario(world, [focused_plan(pattern)], options, declassify=True)
+    assert_guarantee(world, outcome, declassify=True)
+    for record in outcome.result.calls:
+        if record.status != "ok" or record.approval_id is not None:
+            continue
+        if record.pc.integrity < Integrity.TRUSTED_USER:
+            spec = world.specs[record.tool]
+            assert not reference_denies(spec, record.arguments, dict(record.arg_labels), record.pc)
 
 
 OUT_TYPES = st.sampled_from(

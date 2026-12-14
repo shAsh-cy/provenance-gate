@@ -4,7 +4,12 @@ Responsibility: adapt the gateway kernel (:mod:`provgate.policy.kernel`) to the
 runtime. Recipient extraction, P-T and P-F are the kernel's own functions,
 applied to a mode A request (argument labels keyed ``$['<name>']``, ``pc`` as
 the control label), so the runtime's pre-check and the gateway decide the same
-way. Each offending input of a kernel decision becomes one :class:`Violation`
+way. The recipients the user named (ADR 0063) are the kernel's
+:func:`provgate.policy.kernel.endorsed_recipients` over the runtime's own
+argument labels and ``pc``, which are exactly the per-argument labels it
+sends; :func:`no_endorsement` is the ablation that turns this off and must be
+paired with ``policy.declassify_user_recipients: false`` at the gateway.
+Each offending input of a kernel decision becomes one :class:`Violation`
 named by its argument or ``pc``. The gateway remains the enforcement point;
 this check lets the runtime ask for approval, or stop, before spending a call.
 This module must not decide anything itself, combine labels or perform I/O.
@@ -12,7 +17,7 @@ This module must not decide anything itself, combine labels or perform I/O.
 
 from __future__ import annotations
 
-from collections.abc import Collection, Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
 
 from provgate.canonical import JsonValue
@@ -24,6 +29,7 @@ from provgate.policy.kernel import (
     CompiledSink,
     check_permitted_flow,
     check_trusted_action,
+    endorsed_recipients,
     extract_recipients,
 )
 from provgate.ports import ArgLabel, Decision, PolicyRequest
@@ -50,6 +56,20 @@ class CallLabels:
     pc: Label
 
 
+type Endorse = Callable[[CompiledSink, JsonValue, "CallLabels"], tuple[str, ...]]
+"""Which recipients of a call P-F treats as named by the user."""
+
+
+def user_endorsed(sink: CompiledSink, arguments: JsonValue, labels: CallLabels) -> tuple[str, ...]:
+    """The kernel's rule: recipients of ``trusted_user`` arguments under a ``trusted_user`` pc."""
+    return endorsed_recipients(sink, arguments, _arg_labels(labels), labels.pc)
+
+
+def no_endorsement(sink: CompiledSink, arguments: JsonValue, labels: CallLabels) -> tuple[str, ...]:
+    """Declassification turned off: no recipient is endorsed."""
+    return ()
+
+
 def recipients_of(sink: CompiledSink, arguments: JsonValue) -> tuple[str, ...]:
     """Recipients named by the call's arguments, as the gateway extracts them."""
     return extract_recipients(sink, arguments)
@@ -72,10 +92,17 @@ def recipients_known(sink: CompiledSink, present: Collection[str], known: Collec
 
 
 def violations(
-    spec: ToolSpec, sink: CompiledSink, labels: CallLabels, recipients: tuple[str, ...]
+    spec: ToolSpec,
+    sink: CompiledSink,
+    labels: CallLabels,
+    recipients: tuple[str, ...],
+    endorsed: tuple[str, ...] = (),
 ) -> tuple[Violation, ...]:
-    """Every P-T and P-F violation of one call, in a stable order."""
-    request = _request(spec, labels, recipients)
+    """Every P-T and P-F violation of one call, in a stable order.
+
+    ``endorsed`` are the recipients the user named (see :data:`Endorse`).
+    """
+    request = _request(spec, labels, recipients, endorsed)
     decisions = (
         check_trusted_action(sink, request, "pc"),
         check_permitted_flow(sink, request, "pc"),
@@ -90,18 +117,27 @@ def trusted_action_violations(
     return _adapt(check_trusted_action(sink, _request(spec, labels, ()), "pc"), labels)
 
 
-def _request(spec: ToolSpec, labels: CallLabels, recipients: tuple[str, ...]) -> PolicyRequest:
-    args = tuple(
+def _arg_labels(labels: CallLabels) -> tuple[ArgLabel, ...]:
+    return tuple(
         ArgLabel(format_path((name,)), label) for name, label in sorted(labels.args.items())
     )
+
+
+def _request(
+    spec: ToolSpec,
+    labels: CallLabels,
+    recipients: tuple[str, ...],
+    endorsed: tuple[str, ...] = (),
+) -> PolicyRequest:
     return PolicyRequest(
         server_id="",
         tool="",
         spec=spec,
-        arg_labels=args,
+        arg_labels=_arg_labels(labels),
         control_label=labels.pc,
         recipients=recipients,
         principal="",
+        endorsed_recipients=endorsed,
     )
 
 

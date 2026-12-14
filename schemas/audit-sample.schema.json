@@ -47,6 +47,7 @@
               "decision",
               "approval",
               "context_reset",
+              "declassify",
               "checkpoint"
             ]
           },
