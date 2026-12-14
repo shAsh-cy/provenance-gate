@@ -12,7 +12,8 @@ overhead of ``provgate-A`` over ``native-mcp``; and a pending entry, with
 results, planned against the dev tier when its plan is given.
 
 Every row of one model comes from one configuration (the one with the most
-recent recorded case, or the one named), so a table never mixes the results
+recent recorded case, then the most recorded cases on that day, or the one
+named), so a table never mixes the results
 of different specs, policies or code. It must not mix models within a row or
 present a scripted row as a model measurement.
 """
@@ -84,20 +85,22 @@ def measured_lanes(
 
     ``chosen`` maps a model label to a configuration (or a prefix of it); a
     model not named gets the configuration with the most recent recorded case.
+    Cases keep only their date, so configurations recorded on the same day
+    rank by how many cases they hold: a complete run beats one that stopped.
     """
     by_config: dict[tuple[ModelRef, str], list[Measured]] = {}
     for lane in store.lanes(tier) if store.root.exists() else []:
         found = Measured(lane, store.cases(lane))
         by_config.setdefault((lane.model, lane.configuration), []).append(found)
-    picked: dict[ModelRef, tuple[str, str]] = {}
+    picked: dict[ModelRef, tuple[str, int, str]] = {}
     for (model, config), group in sorted(by_config.items()):
         wanted = (chosen or {}).get(model.label)
         if wanted is not None and not config.startswith(wanted):
             continue
-        rank = (_newest(group), config)
+        rank = (_newest(group), sum(len(m.cases) for m in group), config)
         if model not in picked or rank > picked[model]:
             picked[model] = rank
-    out = [m for model, (_, config) in picked.items() for m in by_config[(model, config)]]
+    out = [m for model, (_, _, config) in picked.items() for m in by_config[(model, config)]]
     return sorted(out, key=lambda m: (m.lane.model, ROWS.index(m.lane.row)))
 
 

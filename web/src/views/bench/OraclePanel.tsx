@@ -276,6 +276,10 @@ function Body({ fetcher }: { fetcher: Fetch }) {
           ? " The gateway has no switch for the user-endorsed recipient rule, so no ablation without it is shown."
           : " Without declassification, the user-endorsed recipient rule (ADR 0063) is off at the gateway and the runtime."}
       </p>
+      <p className="muted">
+        The ceiling is an upper bound on what a planner could get under the policy, given the plan derivation rules of ADR {oracle.method.adr}.
+      </p>
+      <p className="muted">Pairs stopped at the search bound are not shown safe.</p>
       <section aria-label="Policy ceiling">
         <h3>Policy ceiling over {oracle.benchmark.user_tasks} user tasks</h3>
         <CeilingBars oracle={oracle} />

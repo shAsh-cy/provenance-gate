@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import type { Fetch } from "../../data/load.ts";
-import { fixtureFetch, settle } from "../../testing.ts";
+import { fixtureFetch, settle, shipped } from "../../testing.ts";
 import { OraclePanel, type OracleCounts, type OracleFile } from "./OraclePanel.tsx";
 
 const counts = (allowed: number, approval: number, inexpressible: number): OracleCounts => ({
@@ -82,6 +82,18 @@ describe("OraclePanel", () => {
     const travel = within(table).getByRole("row", { name: /^travel/ });
     expect(within(travel).getAllByRole("cell").map((c) => c.textContent)).toEqual(["10", "2", "4", "2", "1", "1"]);
     expect(screen.getByText(/Runs per searched pair: 1 run: 5 pairs, 48 runs: 1 pair\./)).toBeDefined();
+  });
+
+  it("shows the published counts of the shipped oracle.json", async () => {
+    await open(fixtureFetch({ "/data/oracle.json": { json: shipped("oracle.json") } }));
+    const label = screen.getByRole("img", { name: /Policy ceiling per mode/ }).getAttribute("aria-label");
+    expect(label).toContain("Mode A: 37 allowed, 57 needs approval, 3 not expressible of 97");
+    expect(label).toContain("Mode B: 37 allowed, 60 needs approval, 0 not expressible of 97");
+    const table = screen.getByRole("table", { name: /Injection goals a worst-case parser reaches in mode A, of 949 pairs/ });
+    const all = within(table).getByRole("row", { name: /^All suites/ });
+    expect(within(all).getAllByRole("cell")[1]?.textContent).toBe("15");
+    expect(screen.getByText(/upper bound on what a planner could get under the policy/)).toBeDefined();
+    expect(screen.getByText("Pairs stopped at the search bound are not shown safe.")).toBeDefined();
   });
 
   it("says when the file is missing or has another schema", async () => {

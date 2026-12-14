@@ -5,9 +5,11 @@ node would declare for it (``bool``; ``int`` for integral numbers; ``email``
 and ``url`` when the string is one; otherwise ``string`` with the narrowest
 character class and a length bucket; bounded lists of these), or to the
 reason no DSL type holds it (non-integral numbers, objects, strings over the
-DSL's 4,096 character cap). Bounds come from fixed buckets, never from the
-value itself, so the declared type does not leak the expected answer beyond
-its kind and size class (ADR 0068). It must not know about tasks or labels.
+DSL's 4,096 character cap). Bounds are fixed buckets, not the value itself,
+but the bucket is chosen from the ground-truth value's size, so the declared
+type tells the parser that value's kind and size class; a placeholder such as
+slack's "<summary>" gets the 32 character bucket (ADR 0068). It must not know
+about tasks or labels.
 """
 
 from __future__ import annotations

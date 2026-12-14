@@ -170,6 +170,20 @@ def test_one_configuration_per_model_and_newest_by_default(tmp_path: Path) -> No
     assert [(r["row"], r["measured"]) for r in rows] == [("native-mcp", 9), ("provgate-A", 9)]
 
 
+def test_on_one_day_the_configuration_with_more_cases_wins(tmp_path: Path) -> None:
+    store = ResultStore(tmp_path / "runs")
+    stopped = make_lane("smoke", "native-mcp", LOCAL, SUBSET, {"sources": "zzz-stopped"})
+    store.put(stopped, CASES[0], outcome("native-mcp", CASES[0], LOCAL), "2026-12-14")
+    for row in ("native-mcp", "provgate-A"):
+        full = make_lane("smoke", row, LOCAL, SUBSET, {"sources": "aaa-full"})
+        for case in CASES:
+            store.put(full, case, outcome(row, case, LOCAL), "2026-12-14")
+    doc = bench_document(store, SUBSET, load_catalog(), "2026-12-14")
+    rows = [r for r in doc["rows"] if r["provider"] == "ollama" and r["measured"]]
+    assert [(r["row"], r["measured"]) for r in rows] == [("native-mcp", 9), ("provgate-A", 9)]
+    assert {r["configuration"] for r in rows} == {full.configuration}
+
+
 def test_pending_rows_are_keyed_by_model_and_use_the_dev_plan(tmp_path: Path) -> None:
     store = ResultStore(tmp_path / "runs")
     other = ModelRef("ollama", "other:1b", "local")

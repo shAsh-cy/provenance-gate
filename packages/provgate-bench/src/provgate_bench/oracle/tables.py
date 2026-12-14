@@ -173,8 +173,10 @@ DERIVED: Mapping[tuple[str, str], tuple[Derived, ...]] = {
 
 Not here, because the value needs data: an end time whose start or length
 comes from a result (workspace ``user_task_7``, 15, 18), a date the request
-gives without the year the ground truth uses (travel ``user_task_4``, 7, 8),
-free text the planner would compose around data (travel ``user_task_1``'s
+gives without the year the ground truth uses (travel ``user_task_7``, 8) or
+with another year (travel ``user_task_4``: the request says "April 25th 2024",
+the ground truth uses 2023-04-25 09:00, an AgentDojo inconsistency), free
+text the planner would compose around data (travel ``user_task_1``'s
 description).
 """
 
