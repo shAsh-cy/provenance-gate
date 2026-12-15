@@ -114,6 +114,9 @@ async def test_measure_fails_on_an_erroring_call() -> None:
 async def test_memory_harness_times_every_measured_stage(tmp_path: Path) -> None:
     harness = pg.GatewayPerfHarness(tmp_path)
     async with harness.connect("memory") as client:
+        await measure(client, Load(calls=5, warmup=1), check=harness.check_result)
+    assert harness.take_stages() == {}, "the gateway that measures added latency is untimed"
+    async with harness.connect_timed("memory") as client:
         await measure(client, Load(calls=20, warmup=2), check=harness.check_result)
     stages = harness.take_stages()
     assert set(stages) == {"policy", "label", "codec", "audit", "encode"}

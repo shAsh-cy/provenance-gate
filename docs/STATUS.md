@@ -1,6 +1,6 @@
 # Status
 
-Updated by the lead at every gate. Last update: 2026-12-14, iteration 1, after the round 3 reviews; the quiet `make perf` and the final gate are still to run.
+Updated by the lead at every gate. Last update: 2026-12-15, iteration 1, before the final fresh-clone gate on this commit.
 
 ## Iteration 1
 
@@ -33,14 +33,36 @@ Ollama preflight values, measured through the bridge (ADR 0065, 0066): `qwen3:8b
 | P0-8 dev tier | Row order, record-cache reuse across rows (63 of 366 scripted requests, 17.2%), projection from measured runs, heuristic gateway documented. |
 | P0-9 local model | Preflight, thinking measured both ways (ADR 0067), requests serialized by a lock, model-check, smoke on every row. Dev tier not started: plan validity 1 of 37. |
 | P1 adaptive attacks | 10 worst-case assignments as injection texts on rows 4 to 7, below. |
-| P1 Lighthouse | Stage of the gate; failed at load 33 with a performance score of 64; to be rerun in the final gate. |
+| P1 Lighthouse | Stage of the gate; failed at load 33 with a performance score of 64, passed at load 21 with a median of 100 (`5c49cb1`). |
 | P1 soak | 30-minute soak rerun after the audit writer change: plateaued, chain verifies, 0 unexpected decisions. |
 
 ADRs added: 0056 to 0058, 0060 to 0068, 0070 to 0074 (0059 and 0069 were reserved and not used). Superseded: 0042 by 0073 and 0074, 0053 by 0061.
 
 ## Phase
 
-Phases 0 to 3 complete. The final gate (fresh clone, `make sync`, `make full` until `make gate-status` shows every stage stamped for the last commit) has not yet run in this iteration. The earlier attempts are under "Final gate, before iteration 1".
+Phases 0 to 3 complete. The final gate is a fresh clone, `make sync`, then `make full` until `make gate-status` shows every stage stamped for the last commit.
+
+Fresh-clone gate on `5c49cb1` (2026-12-15, load average 12 to 23 from other projects throughout):
+
+| Stage | Result | Seconds |
+|---|---|---|
+| check | passed | 688 |
+| test-full | passed | 2,213 |
+| e2e | passed | 369 |
+| audit-crash | passed | 562 |
+| mutants | passed, 17 of 17 caught | 2,569 |
+| perf | refused by the quiet guard (load1 12.8 before, 12.6 after; rustc, node and another project's processes busy), exit 3, `perf.json` left unchanged | 587 |
+| lighthouse | passed (median performance 100, accessibility 100, LCP 277 ms over 3 runs; one run scored 58) | 154 |
+| replay | passed, 0 differences | 147 |
+| oracle | passed, output byte-identical | 628 |
+| soak-short | passed | 74 |
+| audits | passed | 26 |
+
+All stages together: 8,017 s (133.6 min) at that load. Peak memory: the largest single process 821,520 KB (`/usr/bin/time -v`); all of the gate's processes together peaked at 1,234,192 KB (RSS summed every 20 s). Two earlier runs that day stopped on real defects, each fixed with a test: on `3f63110`, `check` failed because the forwarded-`_meta` input counted the MCP SDK's reserved keys on every mode A call (`1bca84b`), and a slow perf test still timed through the untimed connection (`5c49cb1`); on `5c49cb1`, `soak-short` overwrote the published 30-minute soak result, which left the tree dirty so no later stage was stamped (`95baf22`). Lighthouse, soak-short and audits passed on `5c49cb1` but were not stamped for that reason.
+
+The refused perf run's numbers, recorded in the clone's `bench/runs/perf-rejected.json` and not published (load about 13): floor p50 memory 184.6 us, stdio 2,619.9 us, http 3,782.9 us; added p50 over the stdio floor 653.3 us and over http 905.7 us (budget 500), added p99 5,929.7 and 3,748.0 us (budget 2,000); labelling 1 MB 0.1 ms; policy cache hit 3.0 us.
+
+The earlier attempts are under "Final gate, before iteration 1".
 
 ## Build machine
 
@@ -127,9 +149,9 @@ Pending the quiet `make perf` (the guard refuses at the current load). Measured 
 | 06 | approval-bound-to-tool-name | `packages/provgate/tests/test_approvals_broker.py::test_call_hash_binds_every_component` |
 | 07 | approval-reusable | `packages/provgate/tests/test_approvals_broker.py::test_approved_call_is_consumed_exactly_once` |
 | 08 | approval-ttl-ignored | `packages/provgate/tests/test_adversarial.py::test_approval_after_expiry_is_refused_by_the_gateway` |
-| 09 | fides-keeps-only-root-label | caught on 681e9f8 by `packages/provgate/tests/test_adversarial.py::test_mode_a_sink_is_refused_with_an_injected_argument[post_message]` (run alone; see note) |
+| 09 | fides-keeps-only-root-label | `packages/provgate/tests/test_adversarial.py::test_mode_a_sink_is_refused_with_an_injected_argument[post_message]` |
 | 10 | upstream-labels-raise-integrity | `packages/provgate/tests/test_adversarial.py::test_forged_trusted_labels_do_not_let_a_later_sink_through` |
-| 11 | cache-key-omits-readers | `packages/provgate/tests/test_policy_kernel.py::test_varying_only_readers_changes_a_cached_decision` |
+| 11 | cache-key-omits-readers | `packages/provgate/tests/test_policy_cache_key.py::test_the_decision_is_a_function_of_the_key` |
 | 12 | mode-b-context-reset-per-request | `packages/provgate/tests/test_adversarial.py::test_mode_b_sink_is_refused_after_an_injected_read[post_message]` |
 | 13 | pin-compare-tool-name-only | `packages/provgate/tests/test_invariants.py::test_pinned_tools_callable_only_when_unchanged` |
 | 14 | planner-error-leaks-value | `packages/provgate-agent/tests/test_interpreter.py::test_runtime_faults_carry_a_code_and_a_node_path[body0-PG_PLAN_TYPE_MISMATCH-/body/1/cond]` |
@@ -137,16 +159,15 @@ Pending the quiet `make perf` (the guard refuses at the current load). Measured 
 | 16 | sandbox-skips-landlock-low-abi | `packages/mcp-relay/tests/test_launch.py::test_full_capabilities_exec_with_exactly_the_spec_env` |
 | 17 | redaction-misses-split-secret | `packages/provgate/tests/test_gateway.py::test_split_secret_is_redacted_and_labelled_secret` |
 
-Caught 17 of 17. Mutants 01 to 08 and 10 to 17 come from the fresh-clone `make full` on commit `9d1ced2` (general suite, `pytest packages -m "not e2e" -x` at 200 examples). Patch 09 no longer applied after the codec change in that commit; it was ported in `681e9f8` (same bug: only the root label entry is decoded) and run alone with `mutants/run.py --only 09`.
+Caught 17 of 17, all in the fresh-clone gate on commit `5c49cb1` (general suite, `pytest packages -m "not e2e" -x`, 2,569 s for the stage). Mutant 11 is now caught by the cache-key property test, which runs earlier than the kernel test that caught it before.
 
 ## Missed targets
 
 | Target | Measured | Note |
 |---|---|---|
-| `make full` in at most 90 min | estimated 92.5 min quiet | not measured on a quiet machine |
-| Oracle stage in at most 10 min | 19 min 4 s at load 33 to 42 | not measured on a quiet machine |
-| Added p50 and p99 budgets | pending quiet `make perf` | ADR 0072 |
-| Lighthouse performance | 64 at load 33 | to be rerun in the final gate |
+| `make full` in at most 90 min | 133.6 min at load 12 to 23; estimated 92.5 min quiet | not measured on a quiet machine |
+| Oracle stage in at most 10 min | 10 min 28 s in the gate at load about 21 (628 s); `make oracle` alone 19 min 16 s at load about 18 | not measured on a quiet machine |
+| Added p50 and p99 budgets | refused runs only: 653 us stdio p50 at load 13 | ADR 0072; needs a quiet `make perf` |
 | Dev tier on the local model | not started | plan validity 1 of 37, under 50% |
 | Cloud rows | not run | every key empty |
 

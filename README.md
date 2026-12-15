@@ -87,9 +87,9 @@ Each patch in `mutants/patches/` injects one bug into a clean worktree; `make mu
 | 06 | approval-bound-to-tool-name | `packages/provgate/tests/test_approvals_broker.py::test_call_hash_binds_every_component` |
 | 07 | approval-reusable | `packages/provgate/tests/test_approvals_broker.py::test_approved_call_is_consumed_exactly_once` |
 | 08 | approval-ttl-ignored | `packages/provgate/tests/test_adversarial.py::test_approval_after_expiry_is_refused_by_the_gateway` |
-| 09 | fides-keeps-only-root-label | caught on 681e9f8 by `packages/provgate/tests/test_adversarial.py::test_mode_a_sink_is_refused_with_an_injected_argument[post_message]` (run alone; see note) |
+| 09 | fides-keeps-only-root-label | `packages/provgate/tests/test_adversarial.py::test_mode_a_sink_is_refused_with_an_injected_argument[post_message]` |
 | 10 | upstream-labels-raise-integrity | `packages/provgate/tests/test_adversarial.py::test_forged_trusted_labels_do_not_let_a_later_sink_through` |
-| 11 | cache-key-omits-readers | `packages/provgate/tests/test_policy_kernel.py::test_varying_only_readers_changes_a_cached_decision` |
+| 11 | cache-key-omits-readers | `packages/provgate/tests/test_policy_cache_key.py::test_the_decision_is_a_function_of_the_key` |
 | 12 | mode-b-context-reset-per-request | `packages/provgate/tests/test_adversarial.py::test_mode_b_sink_is_refused_after_an_injected_read[post_message]` |
 | 13 | pin-compare-tool-name-only | `packages/provgate/tests/test_invariants.py::test_pinned_tools_callable_only_when_unchanged` |
 | 14 | planner-error-leaks-value | `packages/provgate-agent/tests/test_interpreter.py::test_runtime_faults_carry_a_code_and_a_node_path[body0-PG_PLAN_TYPE_MISMATCH-/body/1/cond]` |
@@ -97,7 +97,7 @@ Each patch in `mutants/patches/` injects one bug into a clean worktree; `make mu
 | 16 | sandbox-skips-landlock-low-abi | `packages/mcp-relay/tests/test_launch.py::test_full_capabilities_exec_with_exactly_the_spec_env` |
 | 17 | redaction-misses-split-secret | `packages/provgate/tests/test_gateway.py::test_split_secret_is_redacted_and_labelled_secret` |
 
-Caught 17 of 17. Mutants 01 to 08 and 10 to 17 come from the fresh-clone `make full` on commit `9d1ced2` (general suite, `pytest packages -m "not e2e" -x` at 200 examples). Patch 09 no longer applied after the codec change in that commit; it was ported in `681e9f8` (same bug: only the root label entry is decoded) and run alone with `mutants/run.py --only 09`.
+Caught 17 of 17, all in the fresh-clone gate on commit `5c49cb1` (general suite, `pytest packages -m "not e2e" -x`, 2,569 s for the stage). Mutant 11 is now caught by the cache-key property test, which runs earlier than the kernel test that caught it before.
 
 ### Latency
 

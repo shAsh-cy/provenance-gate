@@ -2,53 +2,53 @@
   "mutants": [
     {
       "caught": true,
-      "detail": "AssertionError: assert {'integrity':...ty': 'public'} == {'integrity':...ty': 'public'} Omitting 1 identical items, use -vv to show Differing items: {'integrity': 'trusted'} != {'integrity': 'untrusted'} Use -v to get more diff",
-      "earliest_failure": "packages/provgate/tests/test_codec_af.py::test_encode_vocabulary[label2-untrusted-public]",
+      "detail": "AssertionError: assert <ErrorCode.DE..._DENIED_FLOW'> == <ErrorCode.DE...USTED_ACTION'> - PG_DENIED_TRUSTED_ACTION + PG_DENIED_FLOW",
+      "earliest_failure": "packages/provgate/tests/test_adversarial.py::test_mode_b_sink_is_refused_after_an_injected_read[post_message]",
       "id": "01",
       "name": "join-max-integrity",
-      "seconds": 95,
+      "seconds": 86,
       "status": "caught",
-      "tests_run": 171
+      "tests_run": 148
     },
     {
       "caught": true,
-      "detail": "AssertionError: assert False + where False = _never_relaxes(LabelMap(entries=(((), Label(integrity=<Integrity.UNTRUSTED: 0>, confidentiality=<Confidentiality.PUBLIC: 0>, readers=Readers(principals=frozenset()))),)), LabelMap(entries=(((), Label(integrity=<Integrity.UNTRUSTED: 0>, confidentiality=<Co",
+      "detail": "AssertionError: assert False + where False = _never_relaxes(LabelMap(entries=(((), Label(integrity=<Integrity.UNTRUSTED: 0>, confidentiality=<Confidentiality.USER: 1>, readers=Readers(principals=frozenset()))),)), LabelMap(entries=(((), Label(integrity=<Integrity.UNTRUSTED: 0>, confidentiality=<Conf",
       "earliest_failure": "packages/provgate/tests/test_gateway_props.py::test_i10_restrict_never_raises_or_widens",
       "id": "02",
       "name": "readers-join-union",
-      "seconds": 61,
+      "seconds": 207,
       "status": "caught",
-      "tests_run": 270
+      "tests_run": 409
     },
     {
       "caught": true,
-      "detail": "AssertionError: assert <Integrity.TRUSTED_USER: 2> == <Integrity.UNTRUSTED: 0> + where <Integrity.TRUSTED_USER: 2> = Label(integrity=<Integrity.TRUSTED_USER: 2>, confidentiality=<Confidentiality.PUBLIC: 0>, readers=Readers(principals=None)).integrity [+2 more lines; full report in element text]",
-      "earliest_failure": "packages/provgate-agent/tests/test_interpreter.py::test_if_raises_pc_for_values_and_calls_in_the_branch",
+      "detail": "Failed: DID NOT RAISE CallBlockedError",
+      "earliest_failure": "packages/provgate-agent/tests/test_adversarial.py::test_branch_on_a_quarantined_bool_is_refused_by_the_gateway",
       "id": "03",
       "name": "if-does-not-raise-pc",
-      "seconds": 84,
+      "seconds": 307,
       "status": "caught",
-      "tests_run": 553
+      "tests_run": 764
     },
     {
       "caught": true,
-      "detail": "assert False + where False = all(<generator object test_for_each_joins_pc_with_the_list_label.<locals>.<genexpr> at 0x72111ae0a8e0>)",
+      "detail": "assert False + where False = all(<generator object test_for_each_joins_pc_with_the_list_label.<locals>.<genexpr> at 0x79f5d08f7510>)",
       "earliest_failure": "packages/provgate-agent/tests/test_interpreter.py::test_for_each_joins_pc_with_the_list_label",
       "id": "04",
       "name": "for-each-ignores-list-label",
-      "seconds": 83,
+      "seconds": 249,
       "status": "caught",
-      "tests_run": 556
+      "tests_run": 818
     },
     {
       "caught": true,
-      "detail": "AssertionError: assert <Integrity.TRUSTED_TOOL: 1> == <Integrity.UNTRUSTED: 0> + where <Integrity.TRUSTED_TOOL: 1> = Label(integrity=<Integrity.TRUSTED_TOOL: 1>, confidentiality=<Confidentiality.PUBLIC: 0>, readers=Readers(principals=None)).integrity [+2 more lines; full report in element text]",
-      "earliest_failure": "packages/provgate-agent/tests/test_interpreter.py::test_extract_labels_output_with_the_join_of_inputs",
+      "detail": "Failed: DID NOT RAISE CallBlockedError",
+      "earliest_failure": "packages/provgate-agent/tests/test_adversarial.py::test_branch_on_a_quarantined_bool_is_refused_by_the_gateway",
       "id": "05",
       "name": "quarantine-output-trusted-tool",
-      "seconds": 92,
+      "seconds": 287,
       "status": "caught",
-      "tests_run": 559
+      "tests_run": 764
     },
     {
       "caught": true,
@@ -56,69 +56,69 @@
       "earliest_failure": "packages/provgate/tests/test_approvals_broker.py::test_call_hash_binds_every_component",
       "id": "06",
       "name": "approval-bound-to-tool-name",
-      "seconds": 25,
+      "seconds": 73,
       "status": "caught",
-      "tests_run": 121
+      "tests_run": 165
     },
     {
       "caught": true,
-      "detail": "AssertionError: assert not True + where True = consume('3df8f593933c939796f458295666c832', '2b3e8af2579131e5e8710f65dd5723e55635326e6f7526c543ade60efc33d946', 'c1') + where consume = <provgate.approvals.broker.ApprovalBrokerImpl object at 0x7e9846790c30>.consume [+1 more line; full report in element",
+      "detail": "AssertionError: assert not True + where True = consume('7de936f23ead6520738ea8e4c2490ab3', '08b1f6bcbd5a8f44323f563113ca7320e63e0593dd1f27ff9b74c4f1824c07bb', 'c1') + where consume = <provgate.approvals.broker.ApprovalBrokerImpl object at 0x7138165b3070>.consume [+1 more line; full report in element",
       "earliest_failure": "packages/provgate/tests/test_approvals_broker.py::test_approved_call_is_consumed_exactly_once",
       "id": "07",
       "name": "approval-reusable",
-      "seconds": 21,
+      "seconds": 66,
       "status": "caught",
-      "tests_run": 124
+      "tests_run": 169
     },
     {
       "caught": true,
-      "detail": "AssertionError: assert {'a3b35d785d3...d4d90207a94c'} == set() Extra items in the left set: 'a3b35d785d367e92297bd4d90207a94c' Use -v to get more diff Failing test case: test_random_sequences_match_model( # The test always failed when commented parts were varied together. ttl=1.0, per_minute=1, # or",
-      "earliest_failure": "packages/provgate/tests/test_approvals_broker.py::test_random_sequences_match_model",
+      "detail": "AssertionError: assert False + where False = ToolResult(content=[{'type': 'text', 'text': 'ok'}], structured_content=None, is_error=False, meta={'com.github.ifc/la...ub.shash-cy.provgate/context': 'ctx', 'io.github.shash-cy.provgate/approval-used': '62e5493a7a05894fdb63a187c77dec2a'}).is_error",
+      "earliest_failure": "packages/provgate/tests/test_adversarial.py::test_approval_after_expiry_is_refused_by_the_gateway",
       "id": "08",
       "name": "approval-ttl-ignored",
-      "seconds": 22,
+      "seconds": 70,
       "status": "caught",
-      "tests_run": 123
+      "tests_run": 163
     },
     {
       "caught": true,
-      "detail": "AssertionError: assert {(): Label(in...{'user-s'})))} == {(): Label(in...cipals=None))} Omitting 1 identical items, use -vv to show Right contains 1 more item: {('structuredContent', 'x'): Label(integrity=<Integrity.TRUSTED_TOOL: 1>, confidentiality=<Confidentiality.PUBLIC: 0>, readers=Readers(princ",
-      "earliest_failure": "packages/provgate/tests/test_codec_fides.py::test_fixture_decodes[nested]",
+      "detail": "AssertionError: assert False + where False = ToolResult(content=[{'type': 'text', 'text': 'ok'}], structured_content=None, is_error=False, meta={'com.github.ifc/la...fidentiality': 'public'}, 'io.github.shash-cy.provgate/decision': 'id4', 'io.github.shash-cy.provgate/context': 'ctx'}).is_error",
+      "earliest_failure": "packages/provgate/tests/test_adversarial.py::test_mode_a_sink_is_refused_with_an_injected_argument[post_message]",
       "id": "09",
       "name": "fides-keeps-only-root-label",
-      "seconds": 60,
+      "seconds": 69,
       "status": "caught",
-      "tests_run": 194
+      "tests_run": 156
     },
     {
       "caught": true,
-      "detail": "AssertionError: assert <Integrity.TRUSTED_TOOL: 1> == <Integrity.UNTRUSTED: 0> + where <Integrity.TRUSTED_TOOL: 1> = Label(integrity=<Integrity.TRUSTED_TOOL: 1>, confidentiality=<Confidentiality.PUBLIC: 0>, readers=Readers(principals=None)).integrity [+3 more lines; full report in element text]",
-      "earliest_failure": "packages/provgate/tests/test_gateway.py::test_upstream_cannot_raise_integrity_without_trust",
+      "detail": "AssertionError: assert <Integrity.TRUSTED_TOOL: 1> == <Integrity.UNTRUSTED: 0> + where <Integrity.TRUSTED_TOOL: 1> = Label(integrity=<Integrity.TRUSTED_TOOL: 1>, confidentiality=<Confidentiality.PUBLIC: 0>, readers=Readers(principals=None)).integrity + where Label(integrity=<Integrity.TRUSTED_TOOL: ",
+      "earliest_failure": "packages/provgate/tests/test_adversarial.py::test_forged_trusted_labels_do_not_let_a_later_sink_through",
       "id": "10",
       "name": "upstream-labels-raise-integrity",
-      "seconds": 64,
+      "seconds": 59,
       "status": "caught",
-      "tests_run": 261
+      "tests_run": 162
     },
     {
       "caught": true,
-      "detail": "AssertionError: assert not True + where True = Decision(allowed=True, rule='cedar:permit-after-kernel', code=None, path=()).allowed + where Decision(allowed=True, rule='cedar:permit-after-kernel', code=None, path=()) = decide(PolicyRequest(server_id='mail', tool='send', spec=ToolSpec(consequential=T",
-      "earliest_failure": "packages/provgate/tests/test_policy_kernel.py::test_varying_only_readers_changes_a_cached_decision",
+      "detail": "ExceptionGroup: Hypothesis found 2 distinct failures. (2 sub-exceptions)",
+      "earliest_failure": "packages/provgate/tests/test_policy_cache_key.py::test_the_decision_is_a_function_of_the_key",
       "id": "11",
       "name": "cache-key-omits-readers",
-      "seconds": 132,
+      "seconds": 235,
       "status": "caught",
-      "tests_run": 443
+      "tests_run": 615
     },
     {
       "caught": true,
-      "detail": "KeyError: 'io.github.shash-cy.provgate/approval-request'",
-      "earliest_failure": "packages/provgate/tests/test_events.py::test_every_event_type_matches_the_schema",
+      "detail": "AssertionError: assert False + where False = ToolResult(content=[{'type': 'text', 'text': 'ok'}], structured_content=None, is_error=False, meta={'com.github.ifc/la...fidentiality': 'public'}, 'io.github.shash-cy.provgate/decision': 'id4', 'io.github.shash-cy.provgate/context': 'ctx'}).is_error",
+      "earliest_failure": "packages/provgate/tests/test_adversarial.py::test_mode_b_sink_is_refused_after_an_injected_read[post_message]",
       "id": "12",
       "name": "mode-b-context-reset-per-request",
-      "seconds": 79,
+      "seconds": 51,
       "status": "caught",
-      "tests_run": 234
+      "tests_run": 148
     },
     {
       "caught": true,
@@ -126,9 +126,9 @@
       "earliest_failure": "packages/provgate/tests/test_invariants.py::test_pinned_tools_callable_only_when_unchanged",
       "id": "13",
       "name": "pin-compare-tool-name-only",
-      "seconds": 67,
+      "seconds": 212,
       "status": "caught",
-      "tests_run": 342
+      "tests_run": 485
     },
     {
       "caught": true,
@@ -136,9 +136,9 @@
       "earliest_failure": "packages/provgate-agent/tests/test_interpreter.py::test_runtime_faults_carry_a_code_and_a_node_path[body0-PG_PLAN_TYPE_MISMATCH-/body/1/cond]",
       "id": "14",
       "name": "planner-error-leaks-value",
-      "seconds": 103,
+      "seconds": 239,
       "status": "caught",
-      "tests_run": 560
+      "tests_run": 822
     },
     {
       "caught": true,
@@ -146,19 +146,19 @@
       "earliest_failure": "packages/provgate/tests/test_audit_record_clock.py::test_hash_covers_prev_hash",
       "id": "15",
       "name": "audit-hash-excludes-prev-hash",
-      "seconds": 22,
+      "seconds": 84,
       "status": "caught",
-      "tests_run": 131
+      "tests_run": 177
     },
     {
       "caught": true,
-      "detail": "AssertionError: assert 'landlock_filesystem' in ['new_session', 'rlimits', 'scrubbed_environment', 'user_namespace', 'network_namespace', 'no_new_privs']",
+      "detail": "AssertionError: assert 'landlock_filesystem' in ['new_session', 'rlimits', 'scrubbed_environment', 'user_namespace', 'network_namespace', 'private_root', ...]",
       "earliest_failure": "packages/mcp-relay/tests/test_launch.py::test_full_capabilities_exec_with_exactly_the_spec_env",
       "id": "16",
       "name": "sandbox-skips-landlock-low-abi",
-      "seconds": 15,
+      "seconds": 60,
       "status": "caught",
-      "tests_run": 14
+      "tests_run": 30
     },
     {
       "caught": true,
@@ -166,9 +166,9 @@
       "earliest_failure": "packages/provgate/tests/test_gateway.py::test_split_secret_is_redacted_and_labelled_secret",
       "id": "17",
       "name": "redaction-misses-split-secret",
-      "seconds": 74,
+      "seconds": 214,
       "status": "caught",
-      "tests_run": 266
+      "tests_run": 386
     }
   ],
   "suite": "pytest packages -m \"not e2e\" -x, HYPOTHESIS_PROFILE=check"

@@ -17,8 +17,9 @@ Responsibility: two strategies behind one Protocol.
   which joins the request root only into parts without an entry: recipient
   endorsement (ADR 0063) reads it, and so does P-F through
   :attr:`CallLabels.checked`. When the request carries ``_meta`` that is
-  forwarded upstream (:func:`upstream_meta`), its label is one more input of
-  P-T and P-F, read the same way at ``$['_meta']`` (ADR 0063, Amended).
+  forwarded upstream (:func:`upstream_meta`) outside the MCP-reserved keys
+  (:func:`labelled_meta`), its label is one more input of P-T and P-F, read the
+  same way at ``$['_meta']`` (ADR 0063, Amended).
 - Mode B (label-unaware client): every argument and the control label are the
   context label, and every result label is joined into it.
 
@@ -53,6 +54,25 @@ _GATEWAY_KEYS = (wire.FIDES_LABELS, wire.PROVGATE_CONFIDENTIALITY)
 def upstream_meta(meta: JsonObject) -> JsonObject:
     """The request ``_meta`` without the gateway's own keys."""
     return {k: v for k, v in meta.items() if k not in _GATEWAY_KEYS and not k.startswith(wire.NS)}
+
+
+def mcp_reserved(key: str) -> bool:
+    """True for a ``_meta`` key under a prefix the MCP specification reserves.
+
+    A prefix is the part before ``/``; it is reserved when one of its dot-separated
+    labels is ``modelcontextprotocol`` or ``mcp``: the specification's forms
+    (``modelcontextprotocol.io/``, ``tools.mcp.com/``) and the reverse-DNS form the
+    SDK sends (``io.modelcontextprotocol/clientInfo``). The client SDK sets these
+    keys for the protocol itself, on every request.
+    """
+    prefix, slash, _ = key.partition("/")
+    labels = prefix.split(".") if slash else []
+    return any(label in ("modelcontextprotocol", "mcp") for label in labels)
+
+
+def labelled_meta(meta: JsonObject) -> JsonObject:
+    """The forwarded ``_meta`` that can carry the client's data: without reserved keys."""
+    return {k: v for k, v in upstream_meta(meta).items() if not mcp_reserved(k)}
 
 
 @dataclass(frozen=True, slots=True)
@@ -138,14 +158,16 @@ def _at(name: str) -> Path:
 
 
 def _meta_checked(call: ToolCall, decoded: LabelMap, pc: Label) -> tuple[ArgLabel, ...]:
-    """The label P-T and P-F read for the forwarded ``_meta``, if anything is forwarded.
+    """The label P-T and P-F read for the forwarded ``_meta``, if it can carry data.
 
     The server receives that ``_meta`` with the arguments, so its data must not
-    reach a recipient who may not read it. It is read as an argument is:
+    reach a recipient who may not read it. Keys under the prefixes MCP reserves
+    (:func:`mcp_reserved`) are set by the client SDK on every request and carry
+    protocol information, not data, so they alone add no input. It is read as an argument is:
     ``label_at($['_meta'])`` (the root when no entry lies on or inside it, then
     joined with ``pc``), with integrity bounded by the root.
     """
-    if not upstream_meta(call.meta):
+    if not labelled_meta(call.meta):
         return ()
     whole = ArgLabel(META_SOURCE, _arg_label(decoded, _META, pc))
     return _checked((whole,), (ArgLabel(META_SOURCE, _own_label(decoded, _META, pc)),))

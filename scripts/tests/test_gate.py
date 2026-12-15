@@ -133,3 +133,13 @@ def test_read_stamps_ignores_a_stamp_for_another_commit(tmp_path):
 )
 def test_a_make_dry_run_is_recognised_from_makeflags(flags, dry):
     assert gate.is_dry_run(flags) is dry
+
+
+def test_the_short_soak_writes_no_tracked_file():
+    """A stage that rewrites a tracked file outside OUTPUTS leaves the tree dirty, and
+    no later stage of the same run is stamped. The 60 s soak inside make full once
+    overwrote the published 30-minute result, bench/soak/result.json."""
+    makefile = (Path(__file__).resolve().parents[2] / "Makefile").read_text(encoding="utf-8")
+    recipe = makefile.split("\nsoak-short:", 1)[1].split("\n\n", 1)[0]
+    assert "--out bench/runs/" in recipe
+    assert "bench/soak/result.json" not in recipe

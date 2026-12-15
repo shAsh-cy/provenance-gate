@@ -17,6 +17,7 @@ from provgate.codecs.fides import FidesCodec
 from provgate.config import GatewayConfig
 from provgate.gateway.fakes import Harness, KernelPolicy, build_harness, hash_call, tool_def
 from provgate.gateway.labeljson import label_json
+from provgate.gateway.modes import mcp_reserved
 from provgate.gateway.policy_stage import upstream_meta
 from provgate.jsonpath import Path, format_path, parse
 from provgate.labelmap import LabelMap
@@ -255,6 +256,40 @@ async def test_labelled_meta_forwarded_upstream_is_an_input_of_p_f() -> None:
     assert decision["arg_labels"] == {a.path: label_json(a.label) for a in request.arg_labels}
     # Nothing forwarded: the same label block is decided on the arguments alone.
     assert not (await h.call("mail", "send_email", arguments, meta=sent)).is_error
+
+
+async def test_mcp_reserved_meta_keys_alone_add_no_input() -> None:
+    """The client SDK sends ``io.modelcontextprotocol/...`` keys on every request; they
+    are forwarded but are not the client's data, so the call is decided on its
+    arguments alone. A data key next to them still adds the ``_meta`` input."""
+    h = harness()
+    sent = _entries_meta(
+        {"$['arguments']['to']": TOOL_PUBLIC, "$['arguments']['body']": TOOL_PUBLIC}
+    )
+    protocol = {
+        "io.modelcontextprotocol/clientInfo": {"name": "c", "version": "1"},
+        "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+    }
+    arguments = {"to": "mallory", "body": "hi"}
+    allowed = await h.call("mail", "send_email", arguments, meta={**sent, **protocol})
+    assert not allowed.is_error
+    assert "_meta" not in [a.path for a in h.policy.requests[-1].arg_labels]
+    forwarded = h.upstream.calls[-1].meta
+    assert forwarded is not None
+    assert set(protocol) <= set(forwarded)
+    with_data = {**sent, **protocol, "trace": "a note"}
+    await h.call("mail", "send_email", arguments, meta=with_data)
+    assert h.policy.requests[-1].arg_labels[-1].path == "_meta"
+
+
+def test_reserved_prefixes_follow_the_mcp_rule() -> None:
+    assert mcp_reserved("io.modelcontextprotocol/clientInfo")
+    assert mcp_reserved("dev.mcp/x")
+    assert mcp_reserved("modelcontextprotocol.io/x")
+    assert not mcp_reserved("example.com/mcp")
+    assert mcp_reserved("tools.mcp.com/x")
+    assert not mcp_reserved("trace")
+    assert not mcp_reserved("mcp")
 
 
 async def test_an_entry_inside_an_argument_does_not_hide_the_root_from_p_f() -> None:

@@ -151,8 +151,8 @@ perf: ## latency floor and gateway overhead, median of PERF_RUNS runs
 spike: ## passthrough floor spike: FastMCP proxy against raw SDK (ADR 0009)
 	$(RUN) python bench/perf/spike_passthrough.py
 
-soak-short: ## the soak inside make full: 60 s (ADR 0011)
-	$(MAKE) --no-print-directory soak SOAK_SECS=60
+soak-short: ## the soak inside make full: 60 s (ADR 0011); its result is not the published one
+	$(RUN) python -m provgate_bench.integration.soak_gateway --seconds 60 --out bench/runs/soak-short.json
 
 audits: pip-audit npm-audit ## known vulnerabilities in both lockfiles (reported, not fatal)
 
