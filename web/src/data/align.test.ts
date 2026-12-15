@@ -100,6 +100,17 @@ describe("plan", () => {
     expect(at.filter((r) => r.state === "done").length).toBe(pairs.length - 1);
   });
 
+  it("labels a call node with its result once the result is in, not with the label the call was checked with", () => {
+    const head = opening.plan_steps[0];
+    if (head === undefined) throw new Error("no plan steps");
+    const call = opening.trace.steps[head.step];
+    const result = opening.trace.steps[head.step + 1];
+    if (call?.kind !== "call" || result?.kind !== "result") throw new Error("the opening plan does not start with a call and its result");
+    expect(result.label).not.toEqual(call.label);
+    expect(planRows(opening, head.step)[head.node]?.label).toEqual(call.label);
+    expect(planRows(opening, head.step + 1)[head.node]?.label).toEqual(result.label);
+  });
+
   it("follows the weakest inputs back from the refused call to the tool result they came from", () => {
     const target = blockedNode(opening.trace);
     if (target === null) throw new Error("no refused call");

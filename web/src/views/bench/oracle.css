@@ -7,6 +7,11 @@
   font-size: var(--text-sm);
   color: var(--text-muted);
 }
+/* The bars are drawn at a small viewBox; past this width the text would scale
+ * well beyond the page's own type. */
+.oracle__chart .chart__svg {
+  max-width: 480px;
+}
 .oracle__mode {
   font-size: 12px;
   fill: var(--text);

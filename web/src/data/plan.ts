@@ -65,8 +65,21 @@ export function planRows(side: ModeASide, current: number): PlanRow[] {
     const traced = step === undefined ? undefined : side.trace.steps[step];
     const state: NodeState = step === undefined || step > current ? "pending" : step === current ? "current" : "done";
     const shown = state !== "pending" ? traced : undefined;
-    return { node, line: planLine(node), state, label: shown?.label ?? null, blocked: shown?.outcome === "blocked" };
+    const value = step === undefined ? undefined : resultOf(side.trace, step, current);
+    return { node, line: planLine(node), state, label: (value ?? shown)?.label ?? null, blocked: shown?.outcome === "blocked" };
   });
+}
+
+/**
+ * The result step of the call at trace step `step`, once the replay has
+ * reached it: a call node names its result (`c0 = search_files(...)`), so its
+ * label is the result's, not the label the call was checked with.
+ */
+function resultOf(trace: Trace, step: number, current: number): Trace["steps"][number] | undefined {
+  const call = trace.steps[step];
+  const next = trace.steps[step + 1];
+  if (call?.kind !== "call" || next?.kind !== "result" || next.tool !== call.tool || step + 1 > current) return undefined;
+  return next;
 }
 
 /** One link of a flow path: a graph node with the name it goes by in the plan. */

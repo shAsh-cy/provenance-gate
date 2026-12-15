@@ -188,7 +188,13 @@ Caught 17 of 17. Mutants 01 to 08 and 10 to 17 come from the fresh-clone `make f
 - The stdio added latency (ADR 0072): about 265 us per call not attributed to any stage.
 - A replayed old `head.json` with the log truncated to match is not detected unless the operator passes `--expected-head` (ADR 0051).
 - A host that echoes private data from a request back in a page gets it relabelled public by the fetch labeler (ADR 0049).
-- Round 3 review lows, being fixed: recipient values in P-F denial reasons not redacted; mode A not checking labelled `_meta` parts; a late listing writing a stale manifest briefly; a fides extension able to lower an empty reader list; per-item readers on secret items.
+
+## Reviews in this iteration
+
+- Security: round 1, 2 medium and 3 low; round 2, 1 high (shared with IFC) and lows; round 3, no high or medium, 3 low. All fixed.
+- IFC soundness: round 1, 2 medium and 4 low; round 2, 1 high (an entry inside a mode A argument hid the root label from P-F) and lows; round 3, no high or medium, 3 low (2 fixed, 1 a documented limitation of per-item readers for content blocks that are not renderings of the items).
+- Benchmark validity: round 1, 1 high and 5 medium; round 2, no high, 9 medium (6 fixed by the reviewer's fixer, 3 documentation staleness fixed by the lead). The lead found and fixed afterwards: the results table picking a stale same-day configuration, smoke runs copying model lanes into the replay fixtures, and the projection pooling scripted and model runs.
+- UI, Replay and Bench: round 1, 2 high and 6 medium, all fixed; round 2, no high or medium. Lows left: the evidence strip's "82 row-cases" counts only the local model's rows; the long travel request is cut to two lines on desktop; the top row of a scrolled step list is half cut off; the mode A plan note names the parser's value from step 1 onward; the oracle panel's "Nothing to try" note is larger than the other notes and the 3 "not expressible" segment is too narrow for its count.
 
 ## Final gate, before iteration 1
 

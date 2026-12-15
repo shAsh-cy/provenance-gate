@@ -126,6 +126,14 @@
   fill: var(--text-muted);
   font-variant-numeric: tabular-nums;
 }
+/* A halo in the surface colour keeps label text readable where a whisker or grid line crosses it. */
+.pt__label,
+.pt__n {
+  paint-order: stroke;
+  stroke: var(--surface);
+  stroke-width: 3px;
+  stroke-linejoin: round;
+}
 
 .pending {
   padding: var(--s-4);

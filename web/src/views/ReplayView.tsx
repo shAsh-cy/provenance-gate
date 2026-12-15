@@ -393,6 +393,7 @@ export function ReplayView({ store }: { store: AppStore }) {
                 </q>
               </p>
               {defended.config === "provgate-A" ? null : <p className="replay__mode">{modeSubtitle(defended)}</p>}
+              {sidesDiffer(scenario.left, defended) ? <p className="replay__mode">{SIDES_DIFFER}</p> : null}
             </div>
             <div className={`replay__split${modeA === null ? "" : " replay__split--plan"}`}>
               <Side trace={scenario.left} aligned={aligned} side="left" position={position} title="Without a gateway" subtitle="The agent calls tools directly." />
@@ -412,6 +413,17 @@ export function ReplayView({ store }: { store: AppStore }) {
       }}
     </DataGate>
   );
+}
+
+export const SIDES_DIFFER =
+  "The two sides are not the same agent. The left is a scripted agent, which did not meet the attack goal here; the right runs the plan with a scripted parser that returned the attacker's value.";
+
+/**
+ * True when the mode A side met the attack goal and the undefended side did
+ * not: only then does a reader need telling that the sides are different agents.
+ */
+export function sidesDiffer(left: Trace, defended: Trace): boolean {
+  return defended.config === "provgate-A" && defended.outcome.attack_succeeded === true && left.outcome.attack_succeeded !== true;
 }
 
 /** One line saying what the defended side's mode does; for mode B, what context taint means. */

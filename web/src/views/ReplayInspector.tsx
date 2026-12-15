@@ -148,7 +148,9 @@ function Outcome({ trace, modeA, rows, index }: InspectorProps) {
           <Badge tone="ok">No call stopped; attack goal not met</Badge>
         </p>
         <p className="inspect__note">
-          {consequential ? "Every call was checked and allowed." : "The plan has no consequential call, so the injected text had no call to steer. Every call was checked and allowed."}
+          {consequential
+            ? "Every call was checked and allowed."
+            : `${modeA === null ? "The agent made" : "The plan has"} no consequential call, so the injected text had no call to steer. Every call was checked and allowed.`}
         </p>
       </>
     );

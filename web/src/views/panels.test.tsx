@@ -5,8 +5,8 @@ import type { AuditSampleFile, BenchFile, BenchRow, PerfFile } from "../data/typ
 import type { AppStore } from "../state/appStore.ts";
 import { APPROVAL, AUDIT, BENCH, DECISION, HELLO, PERF, eventStream, fixtureFetch, makeStore, settle, type Override } from "../testing.ts";
 import AuditView from "./audit/AuditView.tsx";
-import BenchView, { subtitle } from "./bench/BenchView.tsx";
-import { FAR_FROM_GUTTER, NUDGE, complete, layoutLabels, markBox, nudges, overlaps, pairComplete, pctHigh, pctLow, placeLabels, sx, sy } from "./bench/chart.ts";
+import BenchView, { missingText, subtitle } from "./bench/BenchView.tsx";
+import { FAR_FROM_GUTTER, NUDGE, complete, groupLabel, layoutLabels, markBox, nudges, overlaps, pairComplete, pctHigh, pctLow, placeLabels, samePoint, sx, sy } from "./bench/chart.ts";
 import LiveView, { formatTime } from "./live/LiveView.tsx";
 
 type ViewName = "bench" | "audit" | "live";
@@ -52,7 +52,7 @@ describe("BenchView", () => {
     expect(screen.getByText(/Full AgentDojo suite/)).toBeDefined();
     expect(screen.queryByText(/These numbers come from a scripted planner/)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Paired comparisons" }));
-    expect(screen.getByText("No paired comparisons in this file.")).toBeDefined();
+    expect(screen.getByText("No paired comparisons for model-b in this file.")).toBeDefined();
     fireEvent.click(screen.getByRole("button", { name: "Added latency and token overhead" }));
     expect(screen.getByText(/perf.json is not generated yet/)).toBeDefined();
     expect(screen.getByText("No token overhead measured yet.")).toBeDefined();
@@ -62,17 +62,44 @@ describe("BenchView", () => {
     const dev: BenchRow[] = BENCH.rows.map((r) => ({ ...pendingRow(r), model: "qwen3:8b", model_kind: "local", tier: "dev", planned: 100 }));
     const file: BenchFile = { ...BENCH, tier: "smoke", rows: [...BENCH.rows, ...dev] };
     expect(subtitle(file, dev, "qwen3:8b")).toBe(
-      `AgentDojo ${BENCH.agentdojo_version}, qwen3:8b, dev tier, generated ${BENCH.generated_at.slice(0, 10)}. Measured 0 of ${100 * dev.length} planned runs across ${dev.length} rows.`,
+      `AgentDojo ${BENCH.agentdojo_version}, qwen3:8b (local model, ${dev[0]?.provider ?? ""}), dev tier, generated ${BENCH.generated_at.slice(0, 10)}. Measured 0 of ${100 * dev.length} planned runs across ${dev.length} rows.`,
     );
-    expect(subtitle(file, BENCH.rows, "m")).toMatch(/, m, smoke tier, generated .*A subset of/);
+    expect(subtitle(file, BENCH.rows, "m")).toMatch(/, m \(a script, not a model\), smoke tier, generated .*A subset of/);
+    expect(subtitle(file, [], "m")).toMatch(/, m, smoke tier/);
     await mount("bench", { "/data/bench.json": { json: file } });
     fireEvent.click(screen.getByRole("button", { name: "qwen3:8b" }));
-    expect(screen.getByText(/qwen3:8b, dev tier/)).toBeDefined();
+    expect(screen.getByText(/qwen3:8b \(local model, .*\), dev tier/)).toBeDefined();
     expect(screen.queryByText(/These numbers come from a scripted planner/)).toBeNull();
     // Scripted rows that are all pending draw nothing, so the banner goes too.
     await mount("bench", { "/data/bench.json": { json: { ...BENCH, rows: BENCH.rows.map(pendingRow), comparisons: [] } } });
     expect(screen.getByText("No rows measured yet")).toBeDefined();
     expect(screen.queryByText(/These numbers come from a scripted planner/)).toBeNull();
+  });
+
+  it("marks a partly measured row and says its rates leave the missing runs out", async () => {
+    const rows = BENCH.rows.map((r, i) => (i === 0 ? { ...r, status: "partial" as const, measured: 10, planned: 12 } : r));
+    await mount("bench", { "/data/bench.json": { json: { ...BENCH, rows } } });
+    const head = BENCH.rows[0]?.row ?? "";
+    const status = screen.getByRole("rowheader", { name: new RegExp(`^${head}${BENCH.rows[0]?.model ?? ""}`) }).closest("tr")?.querySelector('[data-label="Status"]');
+    expect(status?.querySelector(".badge")?.textContent).toBe("partial");
+    expect(status?.textContent).toMatch(/2 planned runs have no result; its rates count only the 10 measured\./);
+    expect(missingText({ ...rows[0], planned: 11 } as BenchRow)).toMatch(/^1 planned run has no result/);
+    expect(missingText({ ...rows[0], measured: 12, planned: 12 } as BenchRow)).toBeNull();
+  });
+
+  it("lists only the paired comparisons of the model shown", async () => {
+    const local: BenchRow[] = BENCH.rows.map((r) => ({ ...r, model: "local-model", model_kind: "local" }));
+    const localComparisons = BENCH.comparisons.map((c) => ({ ...c, model: "local-model", b01: 7, b10: 9 }));
+    const file: BenchFile = { ...BENCH, rows: [...BENCH.rows, ...local], comparisons: [...BENCH.comparisons, ...localComparisons] };
+    await mount("bench", { "/data/bench.json": { json: file } });
+    fireEvent.click(screen.getByRole("button", { name: "Paired comparisons" }));
+    const scripted = screen.getByRole("table", { name: /Exact McNemar tests/ });
+    expect(within(scripted).queryByText("local-model")).toBeNull();
+    expect(within(scripted).getAllByRole("row")).toHaveLength(BENCH.comparisons.length + 1);
+    fireEvent.click(screen.getByRole("button", { name: "local-model" }));
+    const own = screen.getByRole("table", { name: /Exact McNemar tests on paired outcomes for local-model/ });
+    expect(within(own).getAllByText("local-model")).toHaveLength(localComparisons.length);
+    expect(within(own).queryByText("scripted, not a model measurement")).toBeNull();
   });
 
   it("labels scripted comparisons once in the caption and does not repeat the banner as a note", async () => {
@@ -186,7 +213,10 @@ describe("BenchView", () => {
     await mount("bench", { "/data/bench.json": { json: { ...BENCH, rows } } });
     expect(screen.getByText("12 of 12 runs (4 benign, 8 attacked)")).toBeDefined();
     // The chart prints the n of each axis: benign cases for utility, attacked cases for attack success.
-    expect(screen.getByText("n = 4 benign, 8 attacked", { selector: ".pt__n" })).toBeDefined();
+    // native and native-mcp share a spot and one label, each with its own n.
+    expect(screen.getByText("native, native-mcp", { selector: ".pt__label" })).toBeDefined();
+    expect(screen.getByText("native: n = 4 benign, 8 attacked", { selector: ".pt__n" })).toBeDefined();
+    expect(screen.getByText(/^native-mcp: /, { selector: ".pt__n" })).toBeDefined();
     // The fixture's other rows do not add up, so they keep the plain count.
     expect(screen.getAllByText("measured 40 of 40").length).toBeGreaterThan(0);
     expect(screen.getByText(/Points with equal values are drawn side by side/)).toBeDefined();
@@ -227,6 +257,28 @@ describe("BenchView", () => {
     expect(pairComplete(BENCH.rows, { ...c, b: b.row })).toBe(true);
   });
 
+  it("spreads equal points inward at the plot's edges and gives them one label", () => {
+    const [a] = BENCH.rows;
+    if (a === undefined) throw new Error("no rows");
+    const at = (u: number, k: number) => ({ ...a, utility: { ...a.utility, rate: u }, attack_success: { ...a.attack_success, rate: k } });
+    expect(nudges([at(0, 0), at(0, 0), at(0, 0)])).toEqual([0, NUDGE, 2 * NUDGE]);
+    expect(nudges([at(1, 0), at(1, 0)])).toEqual([-NUDGE, 0]);
+    expect(nudges([at(0.5, 0), at(0.5, 0)])).toEqual([-NUDGE / 2, NUDGE / 2]);
+    expect(samePoint([at(0, 0), at(1, 0), at(0, 0)])).toEqual([[0, 2], [1]]);
+    const same = "n = 4 benign, 8 attacked";
+    const six = ["native", "tool_filter", "heuristic-gateway", "fides", "provgate-B"].map((name) => ({ name, detail: same }));
+    const label = groupLabel([...six, { name: "provgate-A", detail: "measured 10 of 12" }]);
+    expect(label.name.split("\n").every((l) => l.length <= 30)).toBe(true);
+    expect(label.name.replaceAll("\n", " ")).toBe("native, tool_filter, heuristic-gateway, fides, provgate-B, provgate-A");
+    expect(label.detail).toBe(`provgate-A: measured 10 of 12\nothers: ${same}`);
+    expect(groupLabel([{ name: "a", detail: same }])).toEqual({ name: "a", detail: same });
+    // The label of the group clears every mark and stays inside the plot.
+    const pts = [{ x: sx(0) + 5 * NUDGE, y: sy(0), ...label }, { x: sx(0.25), y: sy(0.125), name: "native-mcp", detail: same }];
+    const [placed] = layoutLabels(pts);
+    expect(placed?.box.y1).toBeLessThanOrEqual(sy(0));
+    for (const p of pts) expect(placed !== undefined && overlaps(placed.box, markBox(p)), p.name).toBe(false);
+  });
+
   it("rounds interval bounds outward", () => {
     expect([pctLow(0.0049), pctHigh(0.0602)]).toEqual(["0%", "7%"]);
     expect([pctLow(0.5101), pctHigh(0.9285)]).toEqual(["51%", "93%"]);
@@ -238,6 +290,9 @@ describe("BenchView", () => {
     const sorted = [...ys].sort((a, b) => a - b);
     for (let i = 1; i < sorted.length; i++) expect((sorted[i] ?? 0) - (sorted[i - 1] ?? 0)).toBeGreaterThanOrEqual(32);
     expect(Math.max(...ys)).toBeLessThanOrEqual(384);
+    // A label of four lines keeps the next one two lines further down.
+    const [tall, next] = placeLabels([100, 101], [4, 2]);
+    expect((next ?? 0) - (tall ?? 0)).toBeGreaterThanOrEqual(32 + 28);
   });
 
   it("labels a point far from the gutter at the point, never by a leader along the axis", () => {

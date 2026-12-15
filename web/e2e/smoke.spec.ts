@@ -356,3 +356,40 @@ test("reduced motion removes step transitions and loading causes no layout shift
   const cls = await page.evaluate(() => (window as unknown as { cls: number }).cls);
   expect(cls).toBeLessThan(0.1);
 });
+
+test("no two bench chart labels overlap and no point sits outside the axes, for every shipped model", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await serveData(page, "shipped");
+  await page.goto("/#bench");
+  const models = [...new Set((shipped("bench") as { rows: { model: string }[] }).rows.map((r) => r.model))];
+  for (const model of models) {
+    await page.getByRole("button", { name: model, exact: true }).click();
+    if ((await page.locator(".chart__svg .pt__mark").count()) === 0) continue;
+    const found = await page.evaluate(() => {
+      const lines = [...document.querySelectorAll<SVGTextElement>(".chart__svg .pt__label, .chart__svg .pt__n")].map((t) => t.getBoundingClientRect());
+      let overlaps = 0;
+      for (let i = 0; i < lines.length; i++)
+        for (let j = i + 1; j < lines.length; j++) {
+          const a = lines[i];
+          const b = lines[j];
+          if (a !== undefined && b !== undefined && a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 2 && b.top < a.bottom - 2) overlaps += 1;
+        }
+      const grid = [...document.querySelectorAll<SVGLineElement>(".chart__svg .axis__grid")].map((l) => l.getBoundingClientRect());
+      const left = Math.min(...grid.map((g) => g.left));
+      const outside = [...document.querySelectorAll(".chart__svg .pt__mark")].filter((m) => m.getBoundingClientRect().left + m.getBoundingClientRect().width / 2 < left - 1).length;
+      return { overlaps, outside };
+    });
+    expect(found, model).toEqual({ overlaps: 0, outside: 0 });
+  }
+});
+
+test("the oracle bars keep their text near the page's type size on a wide screen", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await serveData(page, "shipped");
+  await page.goto("/#bench");
+  await page.getByRole("button", { name: "Analytic bounds over the full benchmark" }).click();
+  const mode = page.locator(".oracle__mode").nth(0);
+  await expect(mode).toBeVisible();
+  const height = await mode.evaluate((el) => el.getBoundingClientRect().height);
+  expect(height, "height in px of a mode name beside the oracle bars").toBeLessThanOrEqual(20);
+});

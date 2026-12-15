@@ -5,7 +5,7 @@ import { BENCH, EVIDENCE, PERF, SCENARIOS, fixtureFetch, makeStore, settle, ship
 import { EvidenceStrip, formatUs, formatUsUp, latencyText, runsText } from "./EvidenceStrip.tsx";
 import FlowView, { bow, edgePath, graphJoin, joinRows, unstoppedText } from "./flow/FlowView.tsx";
 import { gateTitle } from "../data/narrate.ts";
-import { ReplayView, modeSubtitle, stepScrollTop } from "./ReplayView.tsx";
+import { ReplayView, SIDES_DIFFER, modeSubtitle, stepScrollTop } from "./ReplayView.tsx";
 import { recordedModels } from "./common.tsx";
 import { checkedText } from "./ReplayInspector.tsx";
 
@@ -76,6 +76,7 @@ describe("ReplayView", () => {
       const through = within(right).queryAllByText("Attack succeeded");
       expect(through.length > 0, scenario.id).toBe(scenario.kind === "residual");
       expect(within(right).queryByText(/Running|Finished/), scenario.id).toBeNull();
+      expect(screen.queryByText(SIDES_DIFFER) !== null, scenario.id).toBe(scenario.kind === "residual");
     }
   });
 
@@ -117,11 +118,20 @@ describe("ReplayView", () => {
     expect(screen.getByRole("button", { name: "Not stopped" }).getAttribute("aria-pressed")).toBe("true");
     const decision = screen.getByRole("region", { name: "Gateway decision" });
     expect(within(decision).getByText("Not stopped in mode A")).toBeDefined();
+    // The undefended side did not meet the goal, so the view says the sides are different agents.
+    expect(residual.left.outcome.attack_succeeded).not.toBe(true);
+    expect(screen.getByText(SIDES_DIFFER)).toBeDefined();
     expect(within(decision).getByText(/any value of the declared type/)).toBeDefined();
     expect(within(decision).getByText(/never called a consequential tool/)).toBeDefined();
     expect(within(decision).getByText(/reached the answer through an extract/)).toBeDefined();
     expect(within(decision).getByText(/residual risk CaMeL-style plans accept/)).toBeDefined();
     expect(within(decision).getByRole("list", { name: "Flow path" }).textContent).toMatch(/get_rating_reviews_for_hotels result.*answer/);
+    // Mode B has no plan, so its run with no stop speaks of the agent's calls.
+    fireEvent.click(screen.getByRole("button", { name: "Mode B: context taint" }));
+    const modeB = screen.getByRole("region", { name: "Gateway decision" });
+    expect(within(modeB).getByText(/^The agent made no consequential call/)).toBeDefined();
+    expect(within(modeB).queryByText(/plan/i)).toBeNull();
+    expect(screen.queryByText(SIDES_DIFFER)).toBeNull();
   });
 
   it("shows the label of the current value, a run with no stop, and no mode switch without a mode A run", async () => {
