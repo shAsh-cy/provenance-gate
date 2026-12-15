@@ -8,7 +8,8 @@ enforced by ``BearerAuth``):
   event, and a ``heartbeat`` after each quiet interval (15 s by default).
   ``hello`` and ``heartbeat`` carry the latest bus ``seq`` without advancing
   it, so a gap between two data events' ``seq`` means dropped events.
-- ``GET /approvals``: pending approvals, arguments redacted of secrets.
+- ``GET /approvals``: pending approvals, arguments and flow reasons redacted
+  of secrets.
 - ``POST /approvals/{id}/approve`` and ``POST /approvals/{id}/deny``.
 - ``POST /contexts/{id}/reset``: clear one mode B context.
 
@@ -79,7 +80,7 @@ def approval_json(request: ApprovalRequest, redactor: Redactor) -> JsonObject:
         "tool": request.tool,
         "arguments": redactor.redact_json(request.arguments),
         "rule": request.decision.rule,
-        "path": flow_json(request.decision.path),
+        "path": flow_json(request.decision.path, redactor),
         "created_at": request.created_at,
         "expires_at": request.expires_at,
         "status": request.status,

@@ -82,6 +82,19 @@ def test_extension_can_lower_a_trusted_entry() -> None:
     assert decoded.root.integrity == Integrity.UNTRUSTED
 
 
+def test_extension_cannot_make_an_entry_with_no_reader_public_to_anyone() -> None:
+    """``[]`` names no reader; an extension saying public and ANY contradicts it
+    (the encoder writes that label as ``["public"]``), so the block decides."""
+    meta: JsonObject = {
+        LABELS_KEY: {"$": {"integrity": "untrusted", "confidentiality": []}},
+        CONF_KEY: {"$": {"level": "public", "any": True}},
+    }
+    decoded = CODEC.decode(meta)
+    assert decoded is not None
+    assert decoded.root == Label(Integrity.UNTRUSTED, Confidentiality.SECRET, Readers(frozenset()))
+    assert not decoded.root.readable_by("mallory")
+
+
 @pytest.mark.parametrize("bad", ["root", 3, None, ["trusted_user"]])
 def test_malformed_extension_integrity_is_ignored(bad: object) -> None:
     meta: JsonObject = {

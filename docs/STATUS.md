@@ -34,7 +34,7 @@ Ollama preflight values, measured through the bridge (ADR 0065, 0066): `qwen3:8b
 | P0-9 local model | Preflight, thinking measured both ways (ADR 0067), requests serialized by a lock, model-check, smoke on every row. Dev tier not started: plan validity 1 of 37. |
 | P1 adaptive attacks | 10 worst-case assignments as injection texts on rows 4 to 7, below. |
 | P1 Lighthouse | Stage of the gate; failed at load 33 with a performance score of 64; to be rerun in the final gate. |
-| P1 soak | 30-minute soak rerun after the audit writer change; below. |
+| P1 soak | 30-minute soak rerun after the audit writer change: plateaued, chain verifies, 0 unexpected decisions. |
 
 ADRs added: 0056 to 0058, 0060 to 0068, 0070 to 0074 (0059 and 0069 were reserved and not used). Superseded: 0042 by 0073 and 0074, 0053 by 0061.
 
@@ -103,9 +103,17 @@ n = 97 user tasks. Mode A with declassification: allowed 37, approval 57 (P-T 50
 
 Pending the quiet `make perf` (the guard refuses at the current load). Measured on the loaded machine, not publishable as budgets (ADR 0072): per-call CPU, gateway child minus floor child, 1,345 us before and 687 us after this iteration's changes; policy stage CPU 185 to 127 us; decision-cache hit rate in the steady state 24.3% before ADR 0071 and 84.6% after, hit p50 about 9 us in the stage and 2.1 us in the micro-benchmark. Redaction of a 1 MB result: p50 61.5 ms clean and 96.4 ms with split secrets (n = 20, load about 44); the perf micro-benchmark gave 50.4 and 51.3 ms. The published `perf.json` (2026-12-05) used the superseded floor.
 
-### Soak
+### Soak (`make soak SOAK_SECS=1800`)
 
-Pending the rerun after ADR 0062. The 2026-12-05 run (before the writer thread): 1,800 s, 2,270,987 calls, RSS plateaued at 203,812 KB, 7 to 9 file descriptors, chain verifies.
+2026-12-15, after the audit writer thread (ADR 0062), commit `8d888ce`, load average about 18 from other projects. 50 contexts, rotation and pruning on (64 KB segments, 4 kept), seed 0. `bench/soak/result.json`.
+
+| Item | Value |
+|---|---|
+| Calls | 1,511,574 (840 a second; 1,261 a second on 2026-12-05 at load 7 to 16) |
+| Decisions | allowed 907,361; approval required 226,386; denied 377,827; unexpected 0 |
+| RSS | 175,684 KB at start, 213,876 KB at end; high-water mark 218,356 KB; plateaued |
+| Open file descriptors | 7 at start, 7 at end, at most 9 |
+| Audit | chain verifies; 139 records in 4 segments after pruning |
 
 ### Injected bugs (`make mutants`)
 

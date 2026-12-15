@@ -204,7 +204,12 @@ class FakePins:
         self, server_id: str, identity: UpstreamIdentity, tools: list[ToolDef]
     ) -> PinStatus:
         self.observed[server_id] = list(tools)
-        digest = self.digest(server_id)
+        return self.compare(server_id, identity, tools)
+
+    def compare(
+        self, server_id: str, identity: UpstreamIdentity, tools: list[ToolDef]
+    ) -> PinStatus:
+        digest = canonical_hash([[t.name, t.description] for t in tools])
         pinned = self.approved.get(server_id)
         if pinned is None:
             return PinStatus(server_id, "unpinned", False, (), digest)

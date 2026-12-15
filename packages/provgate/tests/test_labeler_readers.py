@@ -157,9 +157,24 @@ def test_readers_never_raise_integrity_or_lower_confidentiality(base: Label, lis
         assert label.confidentiality >= base.confidentiality
         assert label.flows_to(found.root) or path == ()
     for index, item in enumerate(listed):
-        readers = found.as_dict()[(*RESULT, index)].readers.principals
-        assert readers == {ME, item["sender"], *item["cc"]}
+        readers = found.as_dict()[(*RESULT, index)].readers
+        if base.confidentiality == Confidentiality.SECRET:
+            assert readers == base.readers, "secret items keep their readers"
+        else:
+            assert readers.principals == {ME, item["sender"], *item["cc"]}
     assert parse(MAIL.items) == RESULT
+
+
+def test_an_item_the_spec_marks_secret_keeps_its_readers() -> None:
+    """Secret data is never declassified (ADR 0063), so a secret item does not
+    become readable by the parties it names; a user item next to it does."""
+    secret = Label(Integrity.TRUSTED_TOOL, Confidentiality.SECRET, Readers(frozenset()))
+    base = LabelMap.from_strings({"$['structuredContent']['result'][0]": secret}, USER)
+    found = ItemReaders(MAIL).apply(base, result([mail("ann@x", ["mallory@x"]), mail("b@x", [])]))
+    assert found.as_dict()[(*RESULT, 0)] == secret
+    assert not found.label_at((*RESULT, 0, "body")).readable_by("mallory@x")
+    assert found.as_dict()[(*RESULT, 1)].readers == Readers.of(ME, "b@x")
+    assert not found.root.readable_by("mallory@x")
 
 
 def test_a_plain_value_next_to_an_object_item_is_not_widened() -> None:

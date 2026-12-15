@@ -179,6 +179,13 @@ class PinStore(Protocol):
         self, server_id: str, identity: UpstreamIdentity, tools: list[ToolDef]
     ) -> PinStatus: ...
 
+    def compare(
+        self, server_id: str, identity: UpstreamIdentity, tools: list[ToolDef]
+    ) -> PinStatus:
+        """The status ``observe`` would return, without recording ``tools`` as the
+        observation: nothing is written."""
+        ...
+
     def approve(self, server_id: str, sha256: str) -> None:
         """Approve the observed manifest of ``server_id`` only if its SHA-256 is
         ``sha256`` (from :attr:`PinStatus.manifest_sha256`), so a manifest that

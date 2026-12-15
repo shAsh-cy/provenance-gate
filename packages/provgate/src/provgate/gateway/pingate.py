@@ -112,10 +112,12 @@ class PinGate:
         """Apply what a late listing blocks, but keep the applied listing's
         definitions, in the gate and as the store's observation: a re-check
         after ``pin approve`` and the manifest the operator approves are the
-        newest the gate has seen, not the stale ones."""
+        newest the gate has seen, not the stale ones. The late listing is only
+        compared with the pin (``PinStore.compare``), so the store's observation
+        is never the stale manifest, not even for a moment."""
         before = self._statuses[server_id]
         identity = self._identities.identity(server_id)
-        status = self._pins.observe(server_id, identity, tools)
+        status = self._pins.compare(server_id, identity, tools)
         approved = {t.name for t in self._pins.approved_tools(server_id)}
         reopened = _reopened(before, status, approved)
         if reopened:
@@ -125,8 +127,7 @@ class PinGate:
                 for t in tools
                 if t.name not in reopened or t.name in kept
             ]
-            status = self._pins.observe(server_id, identity, tools)
-        self._pins.observe(server_id, identity, self._tools[server_id])
+            status = self._pins.compare(server_id, identity, tools)
         return self._apply(server_id, status)
 
     def _redacted(self, tool: ToolDef) -> ToolDef:

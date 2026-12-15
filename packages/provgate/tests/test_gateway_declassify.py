@@ -233,6 +233,30 @@ SECRET_ALICE = Label(Integrity.TRUSTED_TOOL, Confidentiality.SECRET, Readers.of(
 TOOL_PUBLIC = Label(Integrity.TRUSTED_TOOL, Confidentiality.PUBLIC)
 
 
+async def test_labelled_meta_forwarded_upstream_is_an_input_of_p_f() -> None:
+    """``_meta`` outside the gateway's keys goes to the server with the arguments,
+    so its label must allow the recipient as theirs must."""
+    h = harness()
+    entries = {
+        "$['arguments']['to']": TOOL_PUBLIC,
+        "$['arguments']['body']": TOOL_PUBLIC,
+        "$['_meta']['trace']": SECRET_ALICE,
+    }
+    sent = _entries_meta(entries)
+    arguments = {"to": "mallory", "body": "hi"}
+    denied = await h.call("mail", "send_email", arguments, meta={**sent, "trace": "a note"})
+    assert denied.is_error
+    assert h.upstream.calls == []
+    request = h.policy.requests[-1]
+    step = request.arg_labels[-1]
+    assert (step.path, step.label) == ("_meta", SECRET_ALICE)
+    (decision,) = [body for kind, body in h.audit.records if kind == "decision"]
+    assert (decision["rule"], decision["code"]) == ("kernel:P-F", "PG_DENIED_FLOW")
+    assert decision["arg_labels"] == {a.path: label_json(a.label) for a in request.arg_labels}
+    # Nothing forwarded: the same label block is decided on the arguments alone.
+    assert not (await h.call("mail", "send_email", arguments, meta=sent)).is_error
+
+
 async def test_an_entry_inside_an_argument_does_not_hide_the_root_from_p_f() -> None:
     """Only ``body.subject`` is labelled; ``body.text`` inherits the secret root.
 

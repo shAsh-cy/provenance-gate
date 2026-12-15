@@ -255,6 +255,40 @@ async def test_a_late_listing_leaves_the_newest_definitions_for_a_re_check() -> 
     assert pins.status("mail").manifest_sha256 == status.manifest_sha256
 
 
+class WriteLog(MemoryStore):
+    """A memory store that records every key written."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.written: list[str] = []
+
+    def put(self, key: str, value: bytes) -> None:
+        self.written.append(key)
+        super().put(key, value)
+
+
+def test_a_late_listing_writes_nothing_to_the_store() -> None:
+    """The store's observation, which ``pin diff`` and ``pin approve`` read, is
+    never the stale manifest of a late listing, not even between two writes."""
+    clock, upstream = ManualClock(), Flipping(TOOLS)
+    store = WriteLog()
+    pins = PinStoreImpl(store)
+    observed = pins.observe("mail", upstream.identity("mail"), TOOLS)
+    pins.approve("mail", observed.manifest_sha256 or "")
+    recorder = Recorder(RecordingAudit(), EventBus(clock), Redactor(()))
+    freshness = PinFreshness(clock, 30)
+    gate = PinGate(pins, upstream, recorder, SequentialIds(), Redactor(()), freshness=freshness)
+    clock.advance(10)
+    with listing_began(clock.monotonic()):
+        gate.on_list_tools("mail", POISONED)
+    newest = pins.status("mail").manifest_sha256
+    store.written.clear()
+    with listing_began(5.0):
+        assert gate.on_list_tools("mail", [*TOOLS, tool_def("delete_all", "Deletes.")]) == []
+    assert store.written == []
+    assert pins.status("mail").manifest_sha256 == newest
+
+
 async def test_a_client_listing_still_shows_a_reapproved_tool() -> None:
     clock, upstream = ManualClock(), Flipping(POISONED)
     gate, pins = _gate(clock, upstream, 0)

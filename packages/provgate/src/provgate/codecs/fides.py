@@ -27,6 +27,12 @@ Mapping (documented in docs/INTEROP.md):
   key ``_meta["io.github.shash-cy.provgate/confidentiality"]`` (path to
   ``{"level": ..., "any": bool, "integrity": ...}``). Without it, a reader list other than
   ``["public"]`` decodes as ``secret``: the most restrictive preimage.
+- The extension never makes an entry public data that anyone may read unless
+  the block says ``["public"]``. On an entry with no reader (``[]``) its ANY
+  marker is read only with a level above ``public``, the only way the encoder
+  writes it; ``public`` with ANY there contradicts the block and decodes as
+  the block alone reads it, ``secret`` with no reader (the more restrictive
+  of the two readings).
 
 This module must not decide whether decoded labels are trusted.
 """
@@ -179,5 +185,10 @@ def _decode_label(raw: JsonValue, extension: tuple[Confidentiality, bool] | None
     if extension is None:
         return Label(integrity, Confidentiality.SECRET, Readers(names))
     level, any_marker = extension
-    readers = ANY if any_marker and not names else Readers(names)
-    return Label(integrity, level, readers)
+    if any_marker and not names:
+        if level == Confidentiality.PUBLIC:
+            # Public data anyone may read is ``["public"]`` on the wire, so this
+            # extension contradicts the block, and the block alone decides.
+            return Label(integrity, Confidentiality.SECRET, Readers(names))
+        return Label(integrity, level, ANY)
+    return Label(integrity, level, Readers(names))

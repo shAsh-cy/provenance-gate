@@ -16,7 +16,9 @@ Responsibility: two strategies behind one Protocol.
   sent for it, its effective label in the label map (see :func:`_own_label`),
   which joins the request root only into parts without an entry: recipient
   endorsement (ADR 0063) reads it, and so does P-F through
-  :attr:`CallLabels.checked`.
+  :attr:`CallLabels.checked`. When the request carries ``_meta`` that is
+  forwarded upstream (:func:`upstream_meta`), its label is one more input of
+  P-T and P-F, read the same way at ``$['_meta']`` (ADR 0063, Amended).
 - Mode B (label-unaware client): every argument and the control label are the
   context label, and every result label is joined into it.
 
@@ -28,7 +30,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Protocol
 
-from mcp_relay.types import ToolCall
+from mcp_relay.types import JsonObject, ToolCall
 
 from provgate import wire
 from provgate.codecs.base import CodecError, LabelCodec
@@ -41,6 +43,16 @@ from provgate.ports import ArgLabel
 
 MISSING_PC = UNTRUSTED_PUBLIC
 _ARGUMENTS: Path = ("arguments",)
+_META: Path = ("_meta",)
+META_SOURCE = "_meta"
+"""The path of the forwarded ``_meta`` among the labels decided on. It is not an
+argument path (those start with ``$``), so no argument can share it."""
+_GATEWAY_KEYS = (wire.FIDES_LABELS, wire.PROVGATE_CONFIDENTIALITY)
+
+
+def upstream_meta(meta: JsonObject) -> JsonObject:
+    """The request ``_meta`` without the gateway's own keys."""
+    return {k: v for k, v in meta.items() if k not in _GATEWAY_KEYS and not k.startswith(wire.NS)}
 
 
 @dataclass(frozen=True, slots=True)
@@ -53,8 +65,9 @@ class CallLabels:
     own: tuple[ArgLabel, ...] = ()
     """Mode A: each argument's own label, which recipient endorsement reads. Empty in mode B."""
     checked: tuple[ArgLabel, ...] = ()
-    """Mode A: the argument labels P-T and P-F decide on (see :func:`_checked`). Empty in
-    mode B, where they are :attr:`args`."""
+    """Mode A: the argument labels P-T and P-F decide on (see :func:`_checked`), and the
+    label of the forwarded ``_meta`` under :data:`META_SOURCE` when there is one. Empty
+    in mode B, where they are :attr:`args`."""
 
     def decided_on(self) -> tuple[ArgLabel, ...]:
         """The argument labels the policy decides this call on."""
@@ -102,9 +115,9 @@ class ModeA:
             uniform = _uniform(call, pc)
             return CallLabels(uniform, pc, uniform)
         names = sorted(call.arguments)
-        args = tuple(ArgLabel(format_path((n,)), _arg_label(decoded, n, pc)) for n in names)
-        own = tuple(ArgLabel(format_path((n,)), _own_label(decoded, n, pc)) for n in names)
-        return CallLabels(args, pc, own, _checked(args, own))
+        args = tuple(ArgLabel(format_path((n,)), _arg_label(decoded, _at(n), pc)) for n in names)
+        own = tuple(ArgLabel(format_path((n,)), _own_label(decoded, _at(n), pc)) for n in names)
+        return CallLabels(args, pc, own, _checked(args, own) + _meta_checked(call, decoded, pc))
 
     def observe(self, context_id: str, label: Label) -> None:
         return None
@@ -120,19 +133,37 @@ def _pc(call: ToolCall) -> Label:
         return MISSING_PC
 
 
-def _arg_label(decoded: LabelMap, name: str, pc: Label) -> Label:
-    """Join of the root entry and the entries on, above or inside ``$['arguments'][name]``.
+def _at(name: str) -> Path:
+    return (*_ARGUMENTS, name)
+
+
+def _meta_checked(call: ToolCall, decoded: LabelMap, pc: Label) -> tuple[ArgLabel, ...]:
+    """The label P-T and P-F read for the forwarded ``_meta``, if anything is forwarded.
+
+    The server receives that ``_meta`` with the arguments, so its data must not
+    reach a recipient who may not read it. It is read as an argument is:
+    ``label_at($['_meta'])`` (the root when no entry lies on or inside it, then
+    joined with ``pc``), with integrity bounded by the root.
+    """
+    if not upstream_meta(call.meta):
+        return ()
+    whole = ArgLabel(META_SOURCE, _arg_label(decoded, _META, pc))
+    return _checked((whole,), (ArgLabel(META_SOURCE, _own_label(decoded, _META, pc)),))
+
+
+def _arg_label(decoded: LabelMap, target: Path, pc: Label) -> Label:
+    """Join of the root entry and the entries on, above or inside ``target``.
 
     The root (``$``) labels the whole request, so it bounds every argument from
     below: a client that labels the request untrusted cannot have an argument read
     as trusted. Without an entry for the argument itself, ``pc`` is joined in too.
     """
     root = [label for path, label in decoded.entries if not path]
-    return Label.join_all([*root, *(_found(decoded, name) or [pc])])
+    return Label.join_all([*root, *(_found(decoded, target) or [pc])])
 
 
-def _own_label(decoded: LabelMap, name: str, pc: Label) -> Label:
-    """The effective label of ``$['arguments'][name]`` (:meth:`LabelMap.label_at`).
+def _own_label(decoded: LabelMap, target: Path, pc: Label) -> Label:
+    """The effective label of ``target``, an argument (:meth:`LabelMap.label_at`).
 
     That is the nearest entry at or above the argument, falling back to the root
     (``$``), joined with every entry inside it. An argument with its own entry (or
@@ -144,9 +175,9 @@ def _own_label(decoded: LabelMap, name: str, pc: Label) -> Label:
     ``label_at`` does. Without any entry for the argument this is
     :func:`_arg_label`, the root joined with ``pc`` (ADR 0021).
     """
-    if not _found(decoded, name):
-        return _arg_label(decoded, name, pc)
-    return decoded.label_at((*_ARGUMENTS, name))
+    if not _found(decoded, target):
+        return _arg_label(decoded, target, pc)
+    return decoded.label_at(target)
 
 
 def _checked(args: tuple[ArgLabel, ...], own: tuple[ArgLabel, ...]) -> tuple[ArgLabel, ...]:
@@ -167,8 +198,7 @@ def _checked(args: tuple[ArgLabel, ...], own: tuple[ArgLabel, ...]) -> tuple[Arg
     )
 
 
-def _found(decoded: LabelMap, name: str) -> list[Label]:
-    target: Path = (*_ARGUMENTS, name)
+def _found(decoded: LabelMap, target: Path) -> list[Label]:
     return [
         label
         for path, label in decoded.entries

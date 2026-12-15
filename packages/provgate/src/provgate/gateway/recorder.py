@@ -4,8 +4,10 @@ Responsibility: turn decisions, result labels, approvals, context resets and
 pin observations into audit records (``AuditSink``) and events (``EventBus``)
 with the shapes of ``schemas/events.schema.json``. Audit bodies carry labels,
 rules, codes and hashes, not call arguments or result content; arguments
-shown in approval events, and the recipient named in a ``declassify``
-record, pass through the secret redactor. It must not decide anything.
+shown in approval events, the source and reason text of every flow step (a
+P-F reason names the recipients), and the recipient named in a
+``declassify`` record, pass through the secret redactor. It must not decide
+anything.
 """
 
 from __future__ import annotations
@@ -57,8 +59,17 @@ class DeclassifyRecord:
     found: Declassification
 
 
-def flow_json(path: Sequence[FlowStep]) -> list[JsonValue]:
-    return [{"source": s.source, "label": label_json(s.label), "reason": s.reason} for s in path]
+def flow_json(path: Sequence[FlowStep], redactor: Redactor) -> list[JsonValue]:
+    """Flow steps as JSON, their source and reason text redacted: a P-F reason
+    names the recipients, and a recipient can hold a secret value."""
+    return [
+        {
+            "source": redactor.redact_text(s.source),
+            "label": label_json(s.label),
+            "reason": redactor.redact_text(s.reason),
+        }
+        for s in path
+    ]
 
 
 class Recorder:
@@ -81,7 +92,7 @@ class Recorder:
             "code": None if decision.code is None else decision.code.value,
             "control_label": label_json(record.control_label),
             "arg_labels": {a.path: label_json(a.label) for a in record.arg_labels},
-            "path": flow_json(decision.path),
+            "path": flow_json(decision.path, self._redactor),
         }
         self._audit.append(AuditKind.DECISION.value, {**fields, "call_hash": record.call_hash})
         self._bus.publish("decision", fields)
@@ -156,7 +167,7 @@ class Recorder:
         event: JsonObject = kept | {
             "expires_at": request.expires_at,
             "arguments": self._redactor.redact_json(request.arguments),
-            "path": flow_json(request.decision.path),
+            "path": flow_json(request.decision.path, self._redactor),
         }
         self._bus.publish("approval_requested", event)
 

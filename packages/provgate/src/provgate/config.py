@@ -95,7 +95,8 @@ class ResultReaders(_Frozen):
     ``items`` is a singular JSONPath into the result (``$['structuredContent']...``)
     naming one item (an object) or a list of items. Each item's readers are the
     ``principals`` plus every reader its ``fields`` name; its integrity and
-    confidentiality stay those of the spec. The whole result (``$``) gets the
+    confidentiality stay those of the spec, and an item labelled ``secret``
+    keeps its readers (ADR 0064, Amended). The whole result (``$``) gets the
     join of every element at ``items``, other elements of a list with their spec
     label: use this only when every part of the result is an item or a
     rendering of the items.

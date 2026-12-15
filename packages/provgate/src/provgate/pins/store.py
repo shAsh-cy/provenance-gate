@@ -165,6 +165,13 @@ class PinStoreImpl:
         self._store.put(f"{_PREFIX}{server_id}/{_OBSERVED}", observed.to_bytes())
         return self._status(server_id, self._load(server_id, _APPROVED), observed)
 
+    def compare(
+        self, server_id: str, identity: UpstreamIdentity, tools: list[ToolDef]
+    ) -> PinStatus:
+        """Status of ``tools`` against the approved pin; the observation is unchanged."""
+        observed = Manifest.of(identity, tools)
+        return self._status(server_id, self._load(server_id, _APPROVED), observed)
+
     def approve(self, server_id: str, sha256: str) -> None:
         """Approve the observed manifest only if its SHA-256 is ``sha256``."""
         observed = self._store.get(f"{_PREFIX}{server_id}/{_OBSERVED}")

@@ -9,8 +9,12 @@ from mcp_relay.types import JsonObject
 from provgate.clock import ManualClock
 from provgate.config import GatewayConfig
 from provgate.gateway.events import CLOSED, EventBus, TooManySubscribersError
-from provgate.gateway.fakes import build_harness, tool_def
-from provgate.ports import PinStatus, ToolChange
+from provgate.gateway.fakes import RecordingAudit, build_harness, tool_def
+from provgate.gateway.operator_api import approval_json
+from provgate.gateway.recorder import DecisionRecord, Recorder
+from provgate.labels import ANY, Confidentiality, Integrity, Label, Readers
+from provgate.ports import ApprovalRequest, ArgLabel, Decision, FlowStep, PinStatus, ToolChange
+from provgate.secrets.redactor import Redactor
 
 SCHEMA = json.loads(
     (Path(__file__).parents[3] / "schemas" / "events.schema.json").read_text(encoding="utf-8")
@@ -112,3 +116,26 @@ async def test_every_event_type_matches_the_schema() -> None:
     seqs = [e["seq"] for e in events[:-2]]
     assert seqs == sorted(seqs)
     assert "pin" in h.audit.kinds()
+
+
+async def test_flow_reasons_naming_a_secret_recipient_are_redacted() -> None:
+    """A P-F reason names the recipients; one holding a secret value must not reach
+    the audit log, the events or the operator API in clear."""
+    secret = "sk-live-0123456789abcdef"
+    label = Label(Integrity.TRUSTED_USER, Confidentiality.USER, Readers(frozenset({"alice"})))
+    reason = "readers exclude recipients: " + secret
+    decision = Decision(False, "kernel:P-F", None, (FlowStep("$['to']", label, reason),))
+    control = Label(Integrity.TRUSTED_USER, Confidentiality.PUBLIC, ANY)
+    audit, bus = RecordingAudit(), EventBus(ManualClock())
+    subscription = bus.subscribe()
+    recorder = Recorder(audit, bus, Redactor([secret]))
+    args = (ArgLabel("$['to']", label),)
+    recorder.decision(DecisionRecord("d", "c", "s", "t", decision, control, args, "h"))
+    arguments: JsonObject = {"to": secret}
+    request = ApprovalRequest("a", "h", "c", "s", "t", arguments, decision, 0.0, 60.0, "pending")
+    recorder.approval_requested(request)
+    events = [await subscription.next(0) for _ in range(2)]
+    assert secret not in repr(audit.records)
+    assert secret not in repr(events)
+    assert secret not in repr(approval_json(request, Redactor([secret])))
+    assert "[REDACTED]" in repr(audit.records[0][1]["path"])

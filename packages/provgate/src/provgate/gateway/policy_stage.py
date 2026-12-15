@@ -37,7 +37,7 @@ from mcp_relay.types import JsonObject, ToolCall, ToolDef, ToolResult
 from provgate import wire
 from provgate.errors import ErrorCode, ProvgateError
 from provgate.gateway.denials import APPROVABLE, denial
-from provgate.gateway.modes import CallLabels, ControlLabels
+from provgate.gateway.modes import CallLabels, ControlLabels, upstream_meta
 from provgate.gateway.recipients import Endorsement, NoEndorsement, RecipientTable
 from provgate.gateway.recorder import DecisionRecord, DeclassifyRecord, Recorder
 from provgate.gateway.seams import CallHasher, IdSource
@@ -46,14 +46,8 @@ from provgate.policy.kernel import declassifications
 from provgate.ports import ApprovalBroker, Decision, PolicyEngine, PolicyRequest
 
 APPROVED_RULE = "approval"
-_GATEWAY_KEYS = (wire.FIDES_LABELS, wire.PROVGATE_CONFIDENTIALITY)
 _OPEN = ("pending", "approved")
 """Request statuses a client is told to wait for or to use."""
-
-
-def upstream_meta(meta: JsonObject) -> JsonObject:
-    """The request ``_meta`` without the gateway's own keys."""
-    return {k: v for k, v in meta.items() if k not in _GATEWAY_KEYS and not k.startswith(wire.NS)}
 
 
 class PolicyStage:

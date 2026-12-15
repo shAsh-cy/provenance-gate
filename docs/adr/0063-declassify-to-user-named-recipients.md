@@ -68,6 +68,16 @@ Tests: `packages/provgate/tests/test_gateway_declassify.py::test_an_entry_inside
 
 The same review found that the decision record and the call hash carried `CallLabels.args` (root joined) while the decision read `decided_on()`, so an auditor replaying P-F on a record could reach another verdict, and two calls with the same root-joined labels but different per-argument labels shared one approval. Both now carry `decided_on()`. The record's `arg_labels` keeps its shape (argument path to label). A retry sends the same label block, so it hashes as before and still matches its approval; in mode B and for mode A calls without a label block `decided_on()` equals `args`, so those hashes do not change. Approvals pending across an upgrade for a mode A call with a label block no longer match and are asked again. Test: `test_gateway_declassify.py::test_the_decision_record_and_call_hash_carry_the_labels_decided_on`.
 
+## Amended (2026-12-14): flow reasons pass through the redactor
+
+A review found that a P-F denial's reason names the recipients ("readers exclude recipients: ..."), and that the decision record, the `decision` event, the `approval_requested` event and `GET /approvals` carried that text in clear while the approval's arguments were redacted. A recipient holding a known secret value then reached the audit log and the operator in clear. Every flow step's source and reason now pass through the secret redactor (`recorder.flow_json`), as the `declassify` record's recipient already did. Decisions are unchanged. Test: `packages/provgate/tests/test_events.py::test_flow_reasons_naming_a_secret_recipient_are_redacted`.
+
+## Amended (2026-12-14): forwarded `_meta` is an input of P-T and P-F
+
+A review found that a mode A request part outside `$['arguments']` was in no input of P-F once every argument had its own entry. The policy stage forwards the request `_meta` without the gateway's keys (`upstream_meta`), so a label block with `$['_meta']['trace']` `(trusted_tool, secret, {alice})` and public arguments was allowed to recipient mallory and `trace` reached the server.
+
+Decision: when the forwarded `_meta` is not empty, `CallLabels.checked` carries one more entry, under the source `_meta` (not an argument path, which starts with `$`, so no argument shares it). Its label is read as an argument's is: `label_at($['_meta'])`, the nearest entry on or above it joined with every entry inside it, or the root joined with `pc` when no entry lies on or inside it; its integrity is bounded by the root. P-T and P-F read it with the arguments, and since the call hash and the decision record carry `decided_on()`, both include it. Endorsement reads only arguments and is unchanged. A request whose `_meta` holds only gateway keys (the reference runtime's) is decided as before. Test: `packages/provgate/tests/test_gateway_declassify.py::test_labelled_meta_forwarded_upstream_is_an_input_of_p_f`.
+
 ## Overrides the build prompt?
 
 Partly. Claim 1 says no value whose reader set excludes a sink's recipients reaches a consequential call without approval. In mode A this now excludes recipients the user named, for `public` and `user` data. This ADR records the exception; the guarantee property in `test_properties.py` checks the claim with it.

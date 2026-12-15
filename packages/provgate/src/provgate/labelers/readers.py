@@ -5,7 +5,8 @@ each result give every item (an object at ``items``, or each object of a list
 there) a label whose readers are the configured principals plus the strings
 the item names at its reader fields (a string, the strings of a list, or the
 keys of an object). Integrity and confidentiality of an item are those the
-label map already gives it; only readers are set. They replace readers the
+label map already gives it; only readers are set, and not on an item the
+label map gives ``secret``, which keeps its readers. They replace readers the
 spec left open (no reader named): the config refuses a spec that names
 readers anywhere in a result it reads items from, so per-item readers never
 replace a reader set the operator wrote. The parts of the result outside the
@@ -30,7 +31,7 @@ from provgate.config import ReaderField, ResultReaders
 from provgate.jsonpath import Path, get, is_prefix, parse
 from provgate.labelers.base import label_map
 from provgate.labelmap import LabelMap
-from provgate.labels import UNPARSED_RECIPIENT, Label, Readers
+from provgate.labels import UNPARSED_RECIPIENT, Confidentiality, Label, Readers
 
 type _Field = tuple[Path, bool]
 """A reader field: its path relative to the item, and whether it reads object keys."""
@@ -60,7 +61,7 @@ class ItemReaders:
         entries = dict(labels.entries)
         for path, item in items:
             own = labels.own_at(path)
-            entries[path] = Label(own.integrity, own.confidentiality, self._readers(item))
+            entries[path] = own if _secret(own) else self._labelled(own, item)
         outside = [*others, *_outside(document, self._items)]
         for path in outside:
             if not any(p and is_prefix(p, path) for p, _ in labels.entries):
@@ -90,11 +91,20 @@ class ItemReaders:
         others = [(*self._items, i) for i, x in enumerate(node) if not isinstance(x, dict)]
         return items, others
 
+    def _labelled(self, own: Label, item: JsonObject) -> Label:
+        return Label(own.integrity, own.confidentiality, self._readers(item))
+
     def _readers(self, item: JsonObject) -> Readers:
         found = set(self._principals)
         for path, keys in self._fields:
             found.update(_named(item, path, keys))
         return Readers(frozenset(found))
+
+
+def _secret(label: Label) -> bool:
+    """Secret data is never declassified (ADR 0063): an item labelled secret keeps
+    its readers, whatever it names."""
+    return label.confidentiality == Confidentiality.SECRET
 
 
 def _document(result: ToolResult) -> JsonObject:
