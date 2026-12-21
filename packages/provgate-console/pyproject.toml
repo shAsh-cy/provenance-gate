@@ -1,0 +1,17 @@
+[project]
+name = "provgate-console"
+version = "0.1.0"
+description = "The local web console of Provenance Gate: serves the web app, holds the operator token, relays live events and approvals."
+requires-python = ">=3.13,<3.14"
+license = "Apache-2.0"
+dependencies = ["httpx>=0.28,<1", "starlette>=1.10", "uvicorn>=0.55"]
+
+[build-system]
+requires = ["hatchling==1.33.0"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/provgate_console"]
+
+[project.scripts]
+provgate-console = "provgate_console.cli:main"

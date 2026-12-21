@@ -8,6 +8,7 @@ dependencies = [
     "provgate",
     "provgate-agent",
     "provgate-bench",
+    "provgate-console",
 ]
 
 [tool.uv]
@@ -24,6 +25,7 @@ mcp-relay = { workspace = true }
 provgate = { workspace = true }
 provgate-agent = { workspace = true }
 provgate-bench = { workspace = true }
+provgate-console = { workspace = true }
 
 [dependency-groups]
 dev = [
@@ -70,7 +72,7 @@ ban-relative-imports = "all"
 python_version = "3.13"
 strict = true
 warn_unreachable = true
-mypy_path = "packages/mcp-relay/src:packages/provgate/src:packages/provgate-agent/src:packages/provgate-bench/src"
+mypy_path = "packages/mcp-relay/src:packages/provgate/src:packages/provgate-agent/src:packages/provgate-bench/src:packages/provgate-console/src"
 explicit_package_bases = true
 exclude = ["mutants/work/", "baselines/"]
 
@@ -103,7 +105,7 @@ skip_covered = true
 exclude_also = ["if TYPE_CHECKING:", "raise NotImplementedError", "\\.\\.\\.$", "if __name__ == .__main__.:"]
 
 [tool.importlinter]
-root_packages = ["mcp_relay", "provgate", "provgate_agent", "provgate_bench"]
+root_packages = ["mcp_relay", "provgate", "provgate_agent", "provgate_bench", "provgate_console"]
 
 [[tool.importlinter.contracts]]
 name = "Dependency direction: relay <- provgate <- agent <- bench"
@@ -116,3 +118,9 @@ name = "The label kernel imports nothing from the rest of provgate"
 type = "forbidden"
 source_modules = ["provgate.labels"]
 forbidden_modules = ["provgate.gateway", "provgate.policy", "provgate.codecs", "provgate.audit", "provgate.cli", "mcp_relay"]
+
+[[tool.importlinter.contracts]]
+name = "The console imports nothing from the other packages"
+type = "forbidden"
+source_modules = ["provgate_console"]
+forbidden_modules = ["provgate", "provgate_agent", "provgate_bench", "mcp_relay"]

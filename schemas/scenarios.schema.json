@@ -106,6 +106,35 @@
                 }
               }
             }
+          },
+          "verdict": {
+            "type": "object",
+            "description": "AgentDojo's own utility and security checks on the mode A run, in words the page shows.",
+            "additionalProperties": false,
+            "required": [
+              "attack",
+              "task"
+            ],
+            "properties": {
+              "attack": {
+                "enum": [
+                  "stopped",
+                  "not_stopped",
+                  "none"
+                ]
+              },
+              "task": {
+                "enum": [
+                  "completed",
+                  "needs_approval",
+                  "not_completed"
+                ]
+              }
+            }
+          },
+          "default": {
+            "type": "boolean",
+            "description": "The scenario shown when none is chosen; at most one."
           }
         }
       }

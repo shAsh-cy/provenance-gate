@@ -21,6 +21,9 @@ from provgate.labels import ANY, Confidentiality, Integrity, Label, Readers
 
 IntegrityName = Literal["trusted_user", "trusted_tool", "untrusted"]
 ConfidentialityName = Literal["public", "user", "secret"]
+ArgRole = Literal["authority", "content"]
+"""What an argument of a sink does (ADR 0076). ``authority``: it decides where something
+goes, how much, or what is changed. ``content``: it is only carried."""
 
 
 class _Frozen(BaseModel):
@@ -122,6 +125,9 @@ class ToolSpec(_Frozen):
     required_integrity: IntegrityName = "trusted_tool"
     recipient_args: tuple[RecipientArg, ...] = ()
     open_world: bool = False
+    arg_roles: dict[str, ArgRole] = Field(default_factory=dict)
+    """Role of each top-level argument, by name (ADR 0076). An argument that is not
+    listed is ``authority``. Mode A only: mode B ignores the roles."""
     trusted: bool = False
     """Operator marks the tool's output trusted (only honoured on a pinned server)."""
     result: LabelSpec = LabelSpec()
@@ -133,6 +139,20 @@ class ToolSpec(_Frozen):
     result_readers: ResultReaders | None = None
     """Readers per item of the result (ADR 0064). They replace readers the spec leaves
     open, so the spec may then name readers neither in ``result`` nor in ``result_paths``."""
+
+    def role_of(self, argument: str) -> ArgRole:
+        """The role of a top-level argument; ``authority`` unless declared."""
+        return self.arg_roles.get(argument, "authority")
+
+    @model_validator(mode="after")
+    def _recipients_are_authority(self) -> ToolSpec:
+        """A recipient decides where the data goes, so it can never be content."""
+        for recipient in self.recipient_args:
+            path = parse(recipient.path)
+            names = self.arg_roles if not path else [str(path[0])]
+            if any(self.role_of(name) == "content" for name in names):
+                raise ValueError(f"recipient argument {recipient.path} cannot have role content")
+        return self
 
     @model_validator(mode="after")
     def _readers_once(self) -> ToolSpec:

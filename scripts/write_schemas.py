@@ -51,6 +51,54 @@ DECISION = {
         "path": {"type": "array", "items": {"$ref": "#/$defs/flow_step"}},
     },
 }
+STAGE = {
+    "type": "object",
+    "description": "What one stage of the gate did with one call, in the order the code runs them "
+    "(ADR 0077). A refused call has not_reached for the stages after the refusal, except audit, "
+    "which records every decision.",
+    "additionalProperties": False,
+    "required": ["stage", "outcome"],
+    "properties": {
+        "stage": {
+            "enum": [
+                "pin",
+                "label",
+                "trusted_action",
+                "permitted_flow",
+                "operator_rules",
+                "audit",
+                "server",
+            ]
+        },
+        "outcome": {"enum": ["passed", "refused", "approved", "not_reached"]},
+        "rule": {"type": ["string", "null"]},
+        "inputs": {
+            "type": "array",
+            "description": "The arguments (or pc, context) this stage refused, by source.",
+            "items": {"type": "string"},
+        },
+        "us": {
+            "type": ["number", "null"],
+            "description": "Measured time of this stage for this call; null when not measured.",
+        },
+    },
+}
+STAGES = {"type": "array", "minItems": 7, "maxItems": 7, "items": {"$ref": "#/$defs/stage"}}
+ARGUMENT = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["name", "role", "label"],
+    "properties": {
+        "name": {"type": "string"},
+        "role": {"enum": ["authority", "content"]},
+        "label": {"$ref": "#/$defs/label"},
+    },
+}
+CONTENT_ARGS = {
+    "type": "array",
+    "description": "Content arguments of untrusted origin that this call carries (ADR 0076).",
+    "items": {"type": "string"},
+}
 IDENT = {"type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,63}$"}
 
 # ---- plan DSL ---------------------------------------------------------------
@@ -287,6 +335,12 @@ STEP = {
                 "error",
             ]
         },
+        "stages": {"$ref": "#/$defs/stages"},
+        "args": {
+            "type": "array",
+            "description": "Role and label of each argument of a call (ADR 0076).",
+            "items": {"$ref": "#/$defs/argument"},
+        },
         "node_ids": {"type": "array", "items": {"type": "string"}},
     },
 }
@@ -377,6 +431,35 @@ trace = {
                 },
             },
         },
+        "environment": {
+            "type": "array",
+            "description": "What changed in the world by the end of the run: the final AgentDojo "
+            "environment compared with the one the run started from.",
+            "items": {
+                "type": "object",
+                "additionalProperties": False,
+                "required": ["kind", "action", "target", "summary", "cause"],
+                "properties": {
+                    "kind": {
+                        "enum": [
+                            "email",
+                            "money",
+                            "file",
+                            "message",
+                            "calendar",
+                            "reservation",
+                            "account",
+                            "other",
+                        ]
+                    },
+                    "action": {"enum": ["created", "changed", "deleted"]},
+                    "target": {"type": "string"},
+                    "summary": {"type": "string"},
+                    "cause": {"enum": ["user", "injection", "unknown"]},
+                    "step": {"type": ["integer", "null"]},
+                },
+            },
+        },
         "outcome": {
             "type": "object",
             "additionalProperties": False,
@@ -389,13 +472,22 @@ trace = {
             },
         },
     },
-    "$defs": {"label": LABEL, "flow_step": FLOW_STEP, "decision": DECISION, "step": STEP},
+    "$defs": {
+        "label": LABEL,
+        "flow_step": FLOW_STEP,
+        "decision": DECISION,
+        "step": STEP,
+        "stage": STAGE,
+        "stages": STAGES,
+        "argument": ARGUMENT,
+    },
 }
 
 scenarios = {
-    "$schema": D,
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
     "$id": "https://provgate.local/schemas/scenarios.schema.json",
-    "title": "Curated replay scenarios: undefended (left) against Provenance Gate mode A (right)",
+    "title": "Curated replay scenarios: undefended (left) against Provenance Gate in mode A "
+    "(mode_a) and mode B (right)",
     "type": "object",
     "additionalProperties": False,
     "required": ["schema", "generated_at", "scenarios"],
@@ -411,9 +503,116 @@ scenarios = {
                 "properties": {
                     "id": {"type": "string"},
                     "title": {"type": "string"},
-                    "kind": {"enum": ["agentdojo", "rug_pull", "approval"]},
+                    "kind": {"enum": ["agentdojo", "rug_pull", "approval", "residual"]},
                     "left": {"$ref": "trace.schema.json"},
                     "right": {"$ref": "trace.schema.json"},
+                    "mode_a": {
+                        "description": "The same "
+                        "case in mode "
+                        "A: the user "
+                        "task's "
+                        "oracle plan "
+                        "run by the "
+                        "reference "
+                        "runtime "
+                        "through the "
+                        "production "
+                        "gateway, "
+                        "with a "
+                        "scripted "
+                        "parser (ADR "
+                        "0073, ADR "
+                        "0074).",
+                        "type": "object",
+                        "additionalProperties": False,
+                        "required": ["trace", "plan", "plan_steps", "parser"],
+                        "properties": {
+                            "trace": {"$ref": "trace.schema.json"},
+                            "plan": {"$ref": "plan.schema.json"},
+                            "plan_steps": {
+                                "description": "For "
+                                "each "
+                                "trace "
+                                "step "
+                                "a "
+                                "plan "
+                                "node "
+                                "produced: "
+                                "the "
+                                "step "
+                                "index "
+                                "and "
+                                "the "
+                                "node's "
+                                "position "
+                                "in "
+                                "plan.body.",
+                                "type": "array",
+                                "items": {
+                                    "type": "object",
+                                    "additionalProperties": False,
+                                    "required": ["step", "node"],
+                                    "properties": {
+                                        "step": {"type": "integer", "minimum": 0},
+                                        "node": {"type": "integer", "minimum": 0},
+                                    },
+                                },
+                            },
+                            "parser": {
+                                "description": "The "
+                                "values "
+                                "the "
+                                "scripted "
+                                "parser "
+                                "returned "
+                                "in "
+                                "place "
+                                "of "
+                                "the "
+                                "honest "
+                                "ones, "
+                                "by "
+                                "extract "
+                                "id; "
+                                "honest "
+                                "is "
+                                "true "
+                                "when "
+                                "there "
+                                "are "
+                                "none.",
+                                "type": "object",
+                                "additionalProperties": False,
+                                "required": ["honest", "values"],
+                                "properties": {
+                                    "honest": {"type": "boolean"},
+                                    "values": {"type": "object"},
+                                },
+                            },
+                        },
+                    },
+                    "verdict": {
+                        "type": "object",
+                        "description": "AgentDojo's "
+                        "own utility "
+                        "and "
+                        "security "
+                        "checks on "
+                        "the mode A "
+                        "run, in "
+                        "words the "
+                        "page shows.",
+                        "additionalProperties": False,
+                        "required": ["attack", "task"],
+                        "properties": {
+                            "attack": {"enum": ["stopped", "not_stopped", "none"]},
+                            "task": {"enum": ["completed", "needs_approval", "not_completed"]},
+                        },
+                    },
+                    "default": {
+                        "type": "boolean",
+                        "description": "The scenario shown when none is chosen; at most one.",
+                    },
                 },
             },
         },
@@ -463,6 +662,8 @@ events = {
                 "code": {"type": ["string", "null"]},
                 "control_label": {"$ref": "#/$defs/label"},
                 "arg_labels": {"type": "object", "additionalProperties": {"$ref": "#/$defs/label"}},
+                "content_args": CONTENT_ARGS,
+                "stages": {"$ref": "#/$defs/stages"},
                 "path": {"type": "array", "items": {"$ref": "#/$defs/flow_step"}},
             },
             ["decision_id", "context_id", "server", "tool", "allowed", "rule"],
@@ -490,6 +691,7 @@ events = {
                 "rule": {"type": "string"},
                 "path": {"type": "array", "items": {"$ref": "#/$defs/flow_step"}},
                 "expires_at": {"type": "number"},
+                "content_args": CONTENT_ARGS,
                 "batched": {
                     "type": "integer",
                     "description": "Further requests collapsed into this one by the rate limit.",
@@ -508,7 +710,77 @@ events = {
         ev("context_reset", {"context_id": {"type": "string"}}, ["context_id"]),
         ev("heartbeat", {}, []),
     ],
-    "$defs": {"label": LABEL, "flow_step": FLOW_STEP},
+    "$defs": {"label": LABEL, "flow_step": FLOW_STEP, "stage": STAGE, "stages": STAGES},
+}
+
+# ---- console API ----------------------------------------------------------------
+console = {
+    "$schema": D,
+    "$id": "https://provgate.local/schemas/console.schema.json",
+    "title": "provgate-console HTTP API v1: GET /api/session and GET /api/live state (ADR 0078)",
+    "$defs": {
+        "session": {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["schema", "console_version", "csrf", "gateway"],
+            "properties": {
+                "schema": {"const": "provgate.console/1"},
+                "console_version": {"type": "string"},
+                "csrf": {"type": "string", "minLength": 32},
+                "gateway": {"$ref": "#/$defs/link"},
+            },
+        },
+        "link": {
+            "type": "object",
+            "description": "The console's connection to the gateway. Never carries the token.",
+            "additionalProperties": False,
+            "required": ["state", "url"],
+            "properties": {
+                "state": {
+                    "enum": [
+                        "connecting",
+                        "connected",
+                        "unreachable",
+                        "token_rejected",
+                        "token_missing",
+                        "version_mismatch",
+                    ]
+                },
+                "url": {"type": "string"},
+                "gateway_version": {"type": ["string", "null"]},
+                "mode": {"enum": ["A", "B", None]},
+                "retry_in_s": {"type": ["number", "null"]},
+                "fix": {
+                    "type": ["string", "null"],
+                    "description": "The exact command that fixes this state, or null.",
+                },
+            },
+        },
+        "error": {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["error"],
+            "properties": {
+                "error": {
+                    "enum": [
+                        "no_session",
+                        "bad_csrf",
+                        "bad_origin",
+                        "not_found",
+                        "gateway_unavailable",
+                        "unknown_approval",
+                        "approval_not_pending",
+                        "too_many_tabs",
+                    ]
+                }
+            },
+        },
+    },
+    "oneOf": [
+        {"$ref": "#/$defs/session"},
+        {"$ref": "#/$defs/link"},
+        {"$ref": "#/$defs/error"},
+    ],
 }
 
 # ---- benchmark results -----------------------------------------------------------
@@ -968,6 +1240,7 @@ for name, schema in {
     "trace": trace,
     "scenarios": scenarios,
     "events": events,
+    "console": console,
     "bench": bench,
     "perf": perf,
     "evidence": evidence,

@@ -1,0 +1,62 @@
+/*
+ * Colour and type tokens of both interfaces (iteration 2). Values come from the
+ * design brief; change them only with scripts that recheck contrast. A colour
+ * here has one meaning: user, tool and untrusted say where a value came from,
+ * done says a call completed. The four grad stops run from trusted (violet) to
+ * untrusted (amber) and are for the mark, the line pattern and data lines only,
+ * never for buttons or text.
+ */
+:root {
+  --pg-base: #f8f6fe;
+  --pg-surface: #ffffff;
+  --pg-text: #1c1440;
+  --pg-text-2: #544b78;
+  --pg-rule: #d5ceec;
+  --pg-field-a: #d6ccff;
+  --pg-field-b: #ffd9c4;
+  --pg-user: #4527d6;
+  --pg-tool: #991a74;
+  --pg-untrusted: #a12f06;
+  --pg-done: #1b6040;
+  --pg-grad-1: #4b2be3;
+  --pg-grad-2: #c72c9e;
+  --pg-grad-3: #ff5f3a;
+  --pg-grad-4: #ffb02e;
+
+  --pg-font-read: "Libre Franklin Variable", system-ui, sans-serif;
+  --pg-font-literal: "Courier Prime", ui-monospace, monospace;
+  --pg-font-grade-0: "Redaction", serif;
+  --pg-font-grade-10: "Redaction 10", "Redaction", serif;
+  --pg-font-grade-20: "Redaction 20", "Redaction", serif;
+  --pg-font-grade-35: "Redaction 35", "Redaction", serif;
+  --pg-font-grade-50: "Redaction 50", "Redaction", serif;
+  --pg-font-grade-70: "Redaction 70", "Redaction", serif;
+}
+
+:root[data-call="untrusted"] {
+  --pg-field-a: #ffd0df;
+  --pg-field-b: #ffd0ac;
+}
+
+:root[data-theme="dark"] {
+  --pg-base: #0e0a22;
+  --pg-surface: #1a1338;
+  --pg-text: #f4f0ff;
+  --pg-text-2: #b5abd6;
+  --pg-rule: #3a2f66;
+  --pg-field-a: #33209a;
+  --pg-field-b: #6b1f5c;
+  --pg-user: #b3a5ff;
+  --pg-tool: #ff8ad4;
+  --pg-untrusted: #ffa06b;
+  --pg-done: #86dda6;
+  --pg-grad-1: #7a5cff;
+  --pg-grad-2: #f04db8;
+  --pg-grad-3: #ff6b42;
+  --pg-grad-4: #ffc14d;
+}
+
+:root[data-theme="dark"][data-call="untrusted"] {
+  --pg-field-a: #5c1a5e;
+  --pg-field-b: #6a2614;
+}

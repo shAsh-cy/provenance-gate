@@ -101,6 +101,16 @@
             "$ref": "#/$defs/label"
           }
         },
+        "content_args": {
+          "type": "array",
+          "description": "Content arguments of untrusted origin that this call carries (ADR 0076).",
+          "items": {
+            "type": "string"
+          }
+        },
+        "stages": {
+          "$ref": "#/$defs/stages"
+        },
         "path": {
           "type": "array",
           "items": {
@@ -202,6 +212,13 @@
         },
         "expires_at": {
           "type": "number"
+        },
+        "content_args": {
+          "type": "array",
+          "description": "Content arguments of untrusted origin that this call carries (ADR 0076).",
+          "items": {
+            "type": "string"
+          }
         },
         "batched": {
           "type": "integer",
@@ -345,6 +362,64 @@
         "reason": {
           "type": "string"
         }
+      }
+    },
+    "stage": {
+      "type": "object",
+      "description": "What one stage of the gate did with one call, in the order the code runs them (ADR 0077). A refused call has not_reached for the stages after the refusal, except audit, which records every decision.",
+      "additionalProperties": false,
+      "required": [
+        "stage",
+        "outcome"
+      ],
+      "properties": {
+        "stage": {
+          "enum": [
+            "pin",
+            "label",
+            "trusted_action",
+            "permitted_flow",
+            "operator_rules",
+            "audit",
+            "server"
+          ]
+        },
+        "outcome": {
+          "enum": [
+            "passed",
+            "refused",
+            "approved",
+            "not_reached"
+          ]
+        },
+        "rule": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "inputs": {
+          "type": "array",
+          "description": "The arguments (or pc, context) this stage refused, by source.",
+          "items": {
+            "type": "string"
+          }
+        },
+        "us": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Measured time of this stage for this call; null when not measured."
+        }
+      }
+    },
+    "stages": {
+      "type": "array",
+      "minItems": 7,
+      "maxItems": 7,
+      "items": {
+        "$ref": "#/$defs/stage"
       }
     }
   }

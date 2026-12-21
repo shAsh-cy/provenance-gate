@@ -1,6 +1,25 @@
 # Status
 
-Updated by the lead at every gate. Last update: 2026-12-15, iteration 1, before the final fresh-clone gate on this commit.
+Updated by the lead at every gate. Last update: 2026-12-21, iteration 2, baseline.
+
+## Iteration 2
+
+Started 2026-12-21 from `f3ee279`. `make gate-status` at the start: incomplete, 11 of 11 stages missing for `f3ee279` (the last full set of stages ran on `5c49cb1`, with perf refused). Load average 19 and about 2 GB of memory available, from other projects.
+
+Baseline of the numbers this iteration is meant to change:
+
+| Number | Value at `f3ee279` | Source |
+|---|---|---|
+| Evidence strip, injected bugs caught | 0 of 0 shown; 17 of 17 measured | `web/public/data/evidence.json`, `mutants/results.json` |
+| Policy ceiling, mode A, 97 user tasks | allowed 37, approval 57 (P-T 50, P-F 7), not expressible 3 | `make oracle` |
+| Policy ceiling, mode B | allowed 37, approval 60 (P-T 52, P-F 8) | `make oracle` |
+| Goals reached by a worst-case parser | 15 of 949 pairs, all travel `injection_task_6`; no tool-call goal | `make oracle` |
+| Plan validity, `qwen3:8b`, thinking off | 1 of 37 | `bench/model-check/` |
+| Benign smoke tasks completed, `qwen3:8b` | 1 of 28 over 7 rows | `web/public/data/bench.json` |
+| Cloud rows | none | |
+| Published added p50 over stdio | 1,257 us, against the superseded floor; no valid quiet run | `web/public/data/perf.json` |
+| Duration of `make full` | 133.6 min at load 12 to 23 | fresh clone of `5c49cb1` |
+| Console service, Checkpoint interface, beginner guide, test matrix | do not exist | |
 
 ## Iteration 1
 

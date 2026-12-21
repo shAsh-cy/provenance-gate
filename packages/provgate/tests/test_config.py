@@ -84,3 +84,21 @@ def test_http_host_refuses_anything_off_loopback(host: str) -> None:
         HttpConfig(host=host)
     with pytest.raises(ValidationError):
         GatewayConfig.model_validate({"servers": [], "http": {"host": host}})
+
+
+def test_an_argument_with_no_declared_role_is_authority() -> None:
+    spec = ToolSpec(arg_roles={"body": "content"})
+    assert spec.role_of("body") == "content"
+    assert spec.role_of("anything_else") == "authority"
+    assert ToolSpec().role_of("body") == "authority"
+
+
+@pytest.mark.parametrize("path", ["$.to", "$.to[0]", "$"])
+def test_a_recipient_argument_cannot_be_content(path: str) -> None:
+    with pytest.raises(ValidationError, match="cannot have role content"):
+        ToolSpec(recipient_args=(RecipientArg(path=path),), arg_roles={"to": "content"})
+
+
+def test_an_unknown_role_is_refused() -> None:
+    with pytest.raises(ValidationError):
+        ToolSpec.model_validate({"arg_roles": {"body": "contents"}})

@@ -9,6 +9,7 @@ members = [
     "provgate",
     "provgate-agent",
     "provgate-bench",
+    "provgate-console",
 ]
 constraints = [
     { name = "opentelemetry-api", specifier = "<1.46" },
@@ -1574,6 +1575,7 @@ dependencies = [
     { name = "provgate" },
     { name = "provgate-agent" },
     { name = "provgate-bench" },
+    { name = "provgate-console" },
 ]
 
 [package.dev-dependencies]
@@ -1600,6 +1602,7 @@ requires-dist = [
     { name = "provgate", editable = "packages/provgate" },
     { name = "provgate-agent", editable = "packages/provgate-agent" },
     { name = "provgate-bench", editable = "packages/provgate-bench" },
+    { name = "provgate-console", editable = "packages/provgate-console" },
 ]
 
 [package.metadata.requires-dev]
@@ -1675,6 +1678,23 @@ requires-dist = [
     { name = "agent-framework-core", specifier = "==1.26.0" },
     { name = "agentdojo", specifier = "==0.1.35" },
     { name = "provgate-agent", editable = "packages/provgate-agent" },
+]
+
+[[package]]
+name = "provgate-console"
+version = "0.1.0"
+source = { editable = "packages/provgate-console" }
+dependencies = [
+    { name = "httpx" },
+    { name = "starlette" },
+    { name = "uvicorn" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "httpx", specifier = ">=0.28,<1" },
+    { name = "starlette", specifier = ">=1.10" },
+    { name = "uvicorn", specifier = ">=0.55" },
 ]
 
 [[package]]

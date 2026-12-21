@@ -1,0 +1,114 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://provgate.local/schemas/console.schema.json",
+  "title": "provgate-console HTTP API v1: GET /api/session and GET /api/live state (ADR 0078)",
+  "$defs": {
+    "session": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "console_version",
+        "csrf",
+        "gateway"
+      ],
+      "properties": {
+        "schema": {
+          "const": "provgate.console/1"
+        },
+        "console_version": {
+          "type": "string"
+        },
+        "csrf": {
+          "type": "string",
+          "minLength": 32
+        },
+        "gateway": {
+          "$ref": "#/$defs/link"
+        }
+      }
+    },
+    "link": {
+      "type": "object",
+      "description": "The console's connection to the gateway. Never carries the token.",
+      "additionalProperties": false,
+      "required": [
+        "state",
+        "url"
+      ],
+      "properties": {
+        "state": {
+          "enum": [
+            "connecting",
+            "connected",
+            "unreachable",
+            "token_rejected",
+            "token_missing",
+            "version_mismatch"
+          ]
+        },
+        "url": {
+          "type": "string"
+        },
+        "gateway_version": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "mode": {
+          "enum": [
+            "A",
+            "B",
+            null
+          ]
+        },
+        "retry_in_s": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The exact command that fixes this state, or null."
+        }
+      }
+    },
+    "error": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "error"
+      ],
+      "properties": {
+        "error": {
+          "enum": [
+            "no_session",
+            "bad_csrf",
+            "bad_origin",
+            "not_found",
+            "gateway_unavailable",
+            "unknown_approval",
+            "approval_not_pending",
+            "too_many_tabs"
+          ]
+        }
+      }
+    }
+  },
+  "oneOf": [
+    {
+      "$ref": "#/$defs/session"
+    },
+    {
+      "$ref": "#/$defs/link"
+    },
+    {
+      "$ref": "#/$defs/error"
+    }
+  ]
+}

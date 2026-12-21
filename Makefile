@@ -8,7 +8,8 @@ UV      ?= uv
 NPM     ?= npm
 RUN     := $(UV) run --frozen
 PYTEST  := $(RUN) pytest
-PKGS    := mcp-relay:mcp_relay provgate:provgate provgate-agent:provgate_agent provgate-bench:provgate_bench
+PKGS    := mcp-relay:mcp_relay provgate:provgate provgate-agent:provgate_agent provgate-bench:provgate_bench \
+           provgate-console:provgate_console
 COV_MIN := 80
 PW_SYSLIBS := $(wildcard $(HOME)/.cache/ms-playwright/syslibs/root/usr/lib/x86_64-linux-gnu)
 PW_ENV  := LD_LIBRARY_PATH="$(PW_SYSLIBS):$${LD_LIBRARY_PATH:-}"
@@ -57,7 +58,7 @@ fmt: ## apply ruff formatting and safe fixes
 	-$(RUN) ruff check --fix --exit-zero .
 
 typecheck: ## mypy --strict on every package
-	$(RUN) mypy packages/mcp-relay/src packages/provgate/src packages/provgate-agent/src packages/provgate-bench/src
+	$(RUN) mypy packages/mcp-relay/src packages/provgate/src packages/provgate-agent/src packages/provgate-bench/src packages/provgate-console/src
 
 imports: ## import-linter: dependency direction and kernel isolation
 	$(RUN) lint-imports
