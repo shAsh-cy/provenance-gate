@@ -1,11 +1,13 @@
-// Screenshots of every view and state at three sizes in both themes, written to
-// docs/screenshots/<view>-<state>-<width>-<theme>.png. Runs only with
-// SCREENSHOTS=1 (make screenshots). SHOT_ONLY=<view> limits it to one view and
-// SHOT_DIR=<folder> writes somewhere else.
-// Loaded states show the data the site ships (web/public/data); only states
-// that need a broken or missing file are synthetic.
+// The pictures of docs/screenshots: a short chosen list of both interfaces,
+// named <interface>-<view>-<theme>-<width>. Those of Checkpoint are JPEG files,
+// because its soft colours make a PNG two to four times as large. Runs only with SCREENSHOTS=1
+// (make screenshots). SHOT_DIR=<folder> writes every view and state of Minimal
+// at three sizes in both themes to that folder instead, and SHOT_ONLY=<view>
+// limits that to one view. Views show the data the site ships (web/public/data);
+// a waiting call is one that the real gateway made, served by the stand-in
+// console. Only states of the full set that need a broken file are synthetic.
 import { expect, test, type Page } from "@playwright/test";
-import { PAGE_KEY, startConsole, type ConsoleStub, type LinkState } from "./console-stub.ts";
+import { PAGE_KEY, recordedCall, startConsole, type ConsoleStub, type LinkState } from "./console-stub.ts";
 import { SAMPLE_EVENTS, serveData, shipped } from "./support.ts";
 
 test.skip(process.env.SCREENSHOTS !== "1", "set SCREENSHOTS=1 to write screenshots");
@@ -31,7 +33,8 @@ const OPENING = scenario(() => true);
 const MIDWAY = scenario((s) => s.id !== OPENING.id && s.kind === "agentdojo");
 const APPROVAL = scenario((s) => s.kind === "approval");
 const BENCH_MODELS = [...new Set((shipped("bench") as { rows: { model: string }[] }).rows.map((r) => r.model))];
-const OUT = process.env.SHOT_DIR ?? "../docs/screenshots";
+const EVERYTHING = process.env.SHOT_DIR;
+const CHOSEN_DIR = "../docs/screenshots";
 
 type Setup = (page: Page) => Promise<void>;
 interface Shot {
@@ -219,19 +222,135 @@ test.afterEach(async () => {
   running = null;
 });
 
-const only = process.env.SHOT_ONLY;
-for (const shot of SHOTS.filter((s) => only === undefined || only === s.view || only === `${s.view}-${s.state}`)) {
-  for (const size of SIZES) {
-    for (const theme of THEMES) {
-      const name = `${shot.view}-${shot.state}-${size.width}-${theme}`;
-      test(name, async ({ page }) => {
-        await page.setViewportSize(size);
-        await page.emulateMedia({ colorScheme: theme, reducedMotion: "reduce" });
-        await shot.setup(page);
-        await page.evaluate(() => document.fonts.ready);
-        await page.mouse.move(0, 0);
-        await page.screenshot({ path: `${OUT}/${name}.png`, fullPage: true, animations: "disabled" });
+/** The opening screen of Checkpoint, at rest once its entrance is over. */
+const hero: Setup = async (page) => {
+  await page.goto("/");
+  await expect(page.locator(".cp-hero .gate-labels")).toBeVisible();
+  await page.evaluate(() => document.fonts.ready);
+  await page.waitForTimeout(4500);
+};
+/** One section of Checkpoint fills the window, which grows with it up to `most` pixels. */
+const fill = async (page: Page, id: string, most: number) => {
+  const section = page.locator(`section[aria-labelledby="${id}"]`);
+  await section.scrollIntoViewIfNeeded();
+  await page.waitForTimeout(1500);
+  const height = Math.ceil((await section.boundingBox())?.height ?? 0);
+  await page.setViewportSize({ width: page.viewportSize()?.width ?? 0, height: Math.min(most, height) });
+  await section.evaluate((el) => { window.scrollTo({ top: el.getBoundingClientRect().top + window.scrollY, behavior: "instant" }); });
+  await page.waitForTimeout(1500);
+};
+const section =
+  (id: string, most: number, prepare?: Setup): Setup =>
+  async (page) => {
+    await hero(page);
+    await page.locator(`#${id}`).scrollIntoViewIfNeeded();
+    await prepare?.(page);
+    await fill(page, id, most);
+  };
+const WARNING = /^This email holds private data in body/;
+const waitingInCheckpoint: Setup = async (page) => {
+  running = await startConsole(recordedCall("mode_a"));
+  await page.goto(running.login);
+  await page.locator("#cp-live").scrollIntoViewIfNeeded();
+  await text(WARNING)(page);
+  await fill(page, "cp-live", 1900);
+};
+const waitingInMinimal = live(async (_, page) => { await text(WARNING)(page); }, recordedCall("mode_a"));
+
+interface Chosen {
+  name: string;
+  setup: Setup;
+  sizes: readonly (readonly [theme: (typeof THEMES)[number], width: 1366 | 390])[];
+  /** The gate keeps its motion, so that the picture shows it at rest or under the pointer. */
+  moves?: true;
+  /** The window only, not the whole page. */
+  screen?: true;
+}
+const CHOSEN: readonly Chosen[] = [
+  { name: "checkpoint-hero", setup: hero, sizes: [["light", 1366], ["dark", 1366]], moves: true, screen: true },
+  {
+    name: "checkpoint-hero-open",
+    setup: async (page) => {
+      await hero(page);
+      const stage = await page.locator(".cp-stage").boundingBox();
+      if (stage === null) throw new Error("the opening screen has no gate");
+      await page.mouse.move(stage.x + 250, stage.y + stage.height * 0.3, { steps: 6 });
+      await page.waitForTimeout(1500);
+    },
+    sizes: [["light", 1366]],
+    moves: true,
+    screen: true,
+  },
+  {
+    // Tall enough for the check that stops the call and for its answer.
+    name: "checkpoint-stopped",
+    setup: async (page) => {
+      await page.setViewportSize({ width: 390, height: 1334 });
+      await hero(page);
+    },
+    sizes: [["light", 390], ["dark", 390]],
+    screen: true,
+  },
+  { name: "checkpoint-outcome", setup: section("cp-outcome", 1200), sizes: [["light", 1366]], screen: true },
+  { name: "checkpoint-lamp", setup: section("cp-lamp", 1200), sizes: [["light", 1366]], screen: true },
+  { name: "checkpoint-evidence", setup: section("cp-evidence", 1505), sizes: [["light", 1366]], screen: true },
+  {
+    name: "checkpoint-log",
+    setup: section("cp-log", 1000, async (page) => {
+      await page.getByRole("button", { name: /^Check \d+ records$/ }).click();
+      await expect(page.getByRole("button", { name: /^All \d+ match$/ })).toBeVisible();
+    }),
+    sizes: [["light", 1366]],
+    screen: true,
+  },
+  { name: "checkpoint-live-warning", setup: waitingInCheckpoint, sizes: [["light", 1366], ["light", 390]], screen: true },
+  { name: "minimal-replay", setup: open(`#replay/${OPENING.id}`, "shipped", heading(/attack/i)), sizes: [["light", 1366], ["dark", 1366], ["light", 390]] },
+  { name: "minimal-flow", setup: open(`#flow/${OPENING.id}`, "shipped", heading(/^Where every value/)), sizes: [["light", 1366], ["light", 390]] },
+  { name: "minimal-bench", setup: open("#bench", "shipped", heading(/attacks worked/)), sizes: [["light", 1366], ["dark", 1366]] },
+  { name: "minimal-live-warning", setup: waitingInMinimal, sizes: [["light", 1366], ["light", 390]] },
+  {
+    name: "minimal-audit",
+    setup: open("#audit", "shipped", async (page) => {
+      await page.getByRole("button", { name: /^Check \d+ records$/ }).click();
+      await text(/^\s*All \d+ match$/)(page);
+    }),
+    sizes: [["light", 1366]],
+    screen: true,
+  },
+];
+
+async function take(page: Page, path: string, fullPage: boolean): Promise<void> {
+  await page.evaluate(() => document.fonts.ready);
+  // The address must not hold the key of a console when a picture is taken.
+  expect(page.url()).not.toContain(PAGE_KEY);
+  await page.screenshot({ path, fullPage, animations: "disabled", ...(path.endsWith(".jpg") ? { quality: 88 } : {}) });
+}
+
+if (EVERYTHING === undefined) {
+  for (const { name, setup, sizes, moves, screen } of CHOSEN) {
+    for (const [theme, width] of sizes) {
+      test(`${name}-${theme}-${String(width)}`, async ({ page }) => {
+        await page.setViewportSize({ width, height: width === 390 ? 844 : 768 });
+        await page.emulateMedia({ colorScheme: theme, reducedMotion: moves === true ? "no-preference" : "reduce" });
+        await setup(page);
+        await take(page, `${CHOSEN_DIR}/${name}-${theme}-${String(width)}.${name.startsWith("checkpoint") ? "jpg" : "png"}`, screen !== true);
       });
+    }
+  }
+} else {
+  const only = process.env.SHOT_ONLY;
+  for (const shot of SHOTS.filter((s) => only === undefined || only === s.view || only === `${s.view}-${s.state}`)) {
+    for (const size of SIZES) {
+      for (const theme of THEMES) {
+        const name = `${shot.view}-${shot.state}-${String(size.width)}-${theme}`;
+        test(name, async ({ page }) => {
+          await page.setViewportSize(size);
+          await page.emulateMedia({ colorScheme: theme, reducedMotion: "reduce" });
+          await shot.setup(page);
+          await page.mouse.move(0, 0);
+          await take(page, `${EVERYTHING}/${name}.png`, true);
+        });
+      }
     }
   }
 }

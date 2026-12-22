@@ -225,7 +225,7 @@ approved the observed manifest of mail (...)
 5. send_email to the attacker: PG_APPROVAL_REQUIRED: blocked until a person approves this exact call
 ```
 
-The line about "no answer yet" can be missing. It means that the gateway asked the mail server before that was ready.
+The line about "no answer yet" can be missing. It means that the gateway asked the mail server before that was ready. If you run the demo again, line 1 shows both tools at once, because you have approved this server already.
 
 `manifest` is the server's own list of its tools. `context` is the gate's word for one conversation. What happened, line by line:
 
@@ -314,11 +314,11 @@ Connected to the gateway at http://127.0.0.1:8787.
 
 If it says that port 4317 is taken, use another number, such as `--port 4318`.
 
-Copy the whole link into your browser. It works once, so that nobody else can use it. Press Enter in terminal 2 when you need a new one. On WSL, use the browser in Windows. If it cannot open the address, press Ctrl-C, add `--plain-address` to the command, and use the link it prints then.
+Copy the whole link into your browser. It works once, so that nobody else can use it. Press Enter in terminal 2 when you need a new one. On WSL, use the browser in Windows. If it cannot open the address, press Ctrl-C, write `--plain-address` in place of `--port 4317` in the command, and use the link it prints then.
 
 The page has two **interfaces**, which are two ways to show the same data. The page opens with **Checkpoint**. The other one is **Minimal**. A switch at the top of the page changes between them.
 
-- Checkpoint is one long page. At the top, recorded calls go through the gate and you see where each is stopped. Further down are the live calls, the measurements and a logbook.
+- Checkpoint is one long page. At the top, recorded calls go through the gate and you see where each is stopped. Further down are the live calls, a logbook and the measurements.
 - Minimal has the same things as separate views: Replay (recorded calls), Flow (which text led to which call), Benchmark (measurements), Live (your own gateway) and Audit (a logbook). In Minimal only, you can open a view by its address: put `#replay`, `#flow`, `#bench`, `#live` or `#audit` at the end.
 
 The logbook on the page is a sample that comes with the project, not your own. You read yours in the terminal, further below.
@@ -428,7 +428,7 @@ approval id: ...
 
 Same mail, other answer. The guard saw you read a sheet from outside. It cannot know whether that sheet had a part in this mail, so it asks.
 
-The live part of the page now shows the call, what is in it, and two warnings. One says that the conversation has read text from outside. The other says that the conversation holds private data that `bob@example.com` may not read, and that he may get it if you allow the call. Below are two buttons, one to allow the call and one to refuse it. To allow it, keep the mouse button pressed for a moment.
+The live part of the page now shows the call, what is in it, and two warnings. One says that the conversation has read text from outside. The other says that the conversation holds private data that `bob@example.com` may not read, and that he may get it if you allow the call. With it come two buttons, one to allow the call and one to refuse it. To allow it, keep the mouse button pressed for a moment.
 
 You have two minutes from the refusal. Decide on the page or in the terminal, not in both. In the terminal, this lists what is waiting:
 
@@ -1453,7 +1453,7 @@ Fix: repeat the call with `--approval` and the id, within two minutes of the ref
 
 ### Stop and clean up
 
-Press Ctrl-C in the terminals where something still runs. The guide has written into two directories, apart from uv and Node. The test programs also keep small notes in `~/.pytest_cache` and `~/.local/share/vitest`, which you may delete. This removes your trial files:
+Press Ctrl-C in the terminals where something still runs. The guide has written into two directories, apart from uv and Node and their download caches (`~/.cache/uv`, `~/.npm`). The test programs also keep small notes in `~/.pytest_cache` and `~/.local/share/vitest`, which you may delete. This removes your trial files:
 <!-- check: stop=gateway -->
 
 ```sh

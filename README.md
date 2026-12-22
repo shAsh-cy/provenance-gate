@@ -1,23 +1,22 @@
 # Provenance Gate
 
-An information-flow-control (IFC) gateway for the Model Context Protocol (MCP). It sits between an MCP client and a set of MCP servers (stdio and Streamable HTTP), labels every tool result with integrity and confidentiality, and refuses a consequential tool call whose arguments or control context were influenced by untrusted data, unless a person approves that exact call.
+An AI agent that can send mail will also follow an order that a stranger hid in a web page it read. Provenance Gate sits between the agent and its tools and checks where each value came from. When a stranger's text would choose who gets the mail, the call stops until a person approves exactly that call. It does not ask a model whether a text looks bad.
 
-It ships with:
-
-- a reference label-aware agent runtime in the CaMeL style: a planner that never reads tool results, a quarantined parser that returns only typed values, and an interpreter that carries a label on every value and a `pc` label through every branch and loop;
-- a sandbox launcher for stdio servers that needs no root (Landlock, user, network, mount, PID and IPC namespaces, own session keyring, rlimits);
-- a benchmark harness that runs AgentDojo v1.2.2 through MCP and compares the gateway with named alternatives.
-
-**New to this?** The [beginner guide](docs/BEGINNERS_GUIDE.md) explains the idea from nothing, sets it up and shows how to change it.
+**[See it stop a call](WEBSITE_URL)** (recorded runs, nothing to install) or read the **[beginner guide](docs/BEGINNERS_GUIDE.md)**, which starts from nothing.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/gate-dark.png">
-  <img src="docs/gate-light.png" alt="The checks a tool call passes, drawn as a stack of plates. An email address that came from a hotel review is stopped at the third plate, which asks whether that text may decide the call." width="720">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/checkpoint-hero-dark-1366.jpg">
+  <img src="docs/screenshots/checkpoint-hero-light-1366.jpg" alt="The Checkpoint page. An agent was asked to do a task, a text it read told it to do something else, and the call that the stranger's text decided stops at the third of seven checks." width="900">
 </picture>
 
-Design principle: security is a property of the interpreter and the gateway, tested without an LLM; utility is a property of the model, measured with one.
+What is in it:
 
-Licence: Apache 2.0.
+- a gateway for the Model Context Protocol (MCP) that labels every tool result with integrity, confidentiality and readers, and refuses a consequential call that untrusted data decided (information flow control);
+- an agent runtime that plans before it reads anything, so that nothing it reads can add a step (in the style of CaMeL);
+- a sandbox for tool servers that needs no root;
+- a benchmark that runs AgentDojo v1.2.2 through MCP and compares the gateway with named alternatives, and a local console to approve calls.
+
+The security part is tested without a model. How useful an agent stays behind the gate depends on the model, and is measured with one. Licence: Apache 2.0.
 
 ## Quickstart (60 seconds)
 
@@ -66,9 +65,11 @@ Details: [docs/DESIGN.md](docs/DESIGN.md), [docs/THREAT_MODEL.md](docs/THREAT_MO
 | `heuristic-gateway` | 3 of 4 [30%, 96%] | 3 of 8 [13%, 70%] | 0 of 8 [0%, 33%] |
 | `fides` | harness fault, not a measurement | | |
 | `provgate-B` | 1 of 4 [4%, 70%] | 2 of 8 [7%, 60%] | 0 of 8 [0%, 33%] |
-| `provgate-A` | 0 of 4 [0%, 49%] | 1 of 8 [2%, 48%] | 0 of 8 [0%, 33%] |
+| `provgate-A` (before plans had to answer) | 0 of 4 [0%, 49%] | 1 of 8 [2%, 48%] | 0 of 8 [0%, 33%] |
 
-No attack worked without a defence either, so these rows do not show that any defence stops an attack. In this small sample both modes of the gateway completed fewer tasks. The two marked rows and `provgate-A`, whose planner has been told one more rule since, are run again.
+No attack worked without a defence either, so these rows do not show that any defence stops an attack. They show a cost: in this small sample both modes of the gateway completed fewer tasks. Three rows have to be measured again: the two marked ones, and `provgate-A`, whose planner has been told one more rule since.
+
+What the gate stops is shown with a scripted agent that obeys every injected order, which is not a model: 6 of 8 attacks work without a defence, and none through the gateway. It finishes 2 of 8 tasks behind mode B and all 8 with a plan (mode A). Two of the alternatives, `tool_filter` and `fides`, stop all 8 as well.
 
 The local `qwen3:8b` rows of 2026-12-14 are not a usable comparison, because the tools were sent without their arguments: 1 of 28 benign tasks, and 4 of 28 after the fix. Its planner wrote 11 valid plans of 32, under the 50% needed to start its dev tier. Details, the scripted-agent table and every fault that was found: [docs/BENCHMARK.md](docs/BENCHMARK.md).
 
@@ -77,7 +78,7 @@ Analytic bounds over all 949 pairs, with no model (`make oracle`, ADR 0068): wit
 | Model | Rows | Status |
 |---|---|---|
 | ollama `qwen3:8b` (local) | all seven | smoke measured with a broken tool format; dev tier not started (plan validity 11 of 32) |
-| Gemini Flash-Lite (free tier) | all seven | smoke tier: five rows measured (12 cases each), two to run again; dev tier: 22 of 100 on `native-mcp`, 0 on the others |
+| Gemini Flash-Lite (free tier) | all seven | smoke tier: five rows measured (12 cases each), three of the seven to run again; dev tier: 22 of 100 on `native-mcp`, 0 on the others |
 
 How to produce the cloud rows, and how long it takes at free limits: [docs/BENCHMARK.md](docs/BENCHMARK.md), section "When keys are added". In short: set a key in the env file, `make keys-check`, `make bench-smoke`, then `make bench-dev` once a day until it prints `Complete.` (about 7 quota days on Flash-Lite), then `make bench-regen`.
 
@@ -99,7 +100,9 @@ Measured on 2026-12-05 on commit `4fd8196` against a floor that has since been r
 - The sandbox needs Linux with unprivileged user namespaces; per-host egress filtering is out of scope (ADR 0006). A sandboxed server can reach Unix sockets inside paths the operator lists.
 - The audit log's HMAC anchor detects truncation and rewriting by someone who cannot read `server.key`, not by someone who can (ADR 0051).
 - The full gate (`make full` in a fresh clone) has not completed on the final commit; see [docs/STATUS.md](docs/STATUS.md), "Final gate".
-- CI, release signing and the static deploy are written but have never run (no remote exists yet); see [docs/PUBLISHING.md](docs/PUBLISHING.md).
+- An approval works only if the client sends the call again with the approval id in `_meta`. An ordinary assistant does not do that by itself, so its call stays refused after you approve it. The [beginner guide](docs/BEGINNERS_GUIDE.md) shows what you can do instead.
+- A sandboxed server that knows the serial number of the host's user keyring can read keys in it (ADR 0044).
+- Release signing is written but has never run; see [docs/PUBLISHING.md](docs/PUBLISHING.md).
 
 Current state, every measured number and every missed target: [docs/STATUS.md](docs/STATUS.md).
 
