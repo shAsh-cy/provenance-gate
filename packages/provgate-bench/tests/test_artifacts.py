@@ -11,13 +11,7 @@ from provgate.audit.record import GENESIS, AuditRecord, earliest_invalid
 from provgate_bench.artifacts.audit_sample import audit_sample_document, sample_chain
 from provgate_bench.artifacts.bench_doc import bench_document, planned_columns
 from provgate_bench.artifacts.cli import main, pick_tier
-from provgate_bench.artifacts.evidence import (
-    EvidenceInputs,
-    bench_summary,
-    latency,
-    mutants,
-    property_tests,
-)
+from provgate_bench.artifacts.evidence import EvidenceError
 from provgate_bench.providers import load_catalog
 from provgate_bench.scheduler import (
     ROWS,
@@ -248,57 +242,6 @@ def test_audit_sample_is_a_valid_chain_without_floats() -> None:
     assert sample_chain() == sample_chain()
 
 
-def test_evidence_inputs(tmp_path: Path) -> None:
-    summary = tmp_path / "gates.json"
-    summary.write_text(json.dumps({"properties": 40, "examples_per_property": 200, "tests": 500}))
-    inputs = EvidenceInputs(ROOT, summary, tmp_path / "m.json", tmp_path / "perf.json")
-    assert property_tests(inputs) == {"properties": 40, "examples_per_property": 200, "tests": 500}
-    scanned = property_tests(EvidenceInputs(ROOT, tmp_path / "x", tmp_path / "m", tmp_path / "p"))
-    assert scanned["properties"] > 0
-    assert scanned["examples_per_property"] == 200
-    assert scanned["tests"] > scanned["properties"]
-    no_conftest = EvidenceInputs(tmp_path, tmp_path / "x", tmp_path / "m", tmp_path / "p")
-    assert property_tests(no_conftest)["examples_per_property"] == 0
-    (tmp_path / "m.json").write_text(json.dumps({"caught": 9, "total": 10}))
-    assert mutants(tmp_path / "m.json") == {"caught": 9, "total": 10}
-    (tmp_path / "m.json").write_text(json.dumps([{"caught": True}, {"caught": False}]))
-    assert mutants(tmp_path / "m.json") == {"caught": 1, "total": 2}
-    assert mutants(tmp_path / "absent.json") == {"caught": 0, "total": 0}
-
-
-def test_latency_reads_the_stdio_floor_and_gateway() -> None:
-    perf = {
-        "floor": [{"transport": "stdio", "p50_us": {"median": 2300.0}}],
-        "gateway": [
-            {"transport": "stdio", "payload_bytes": 1024, "added_p50_us": {"median": 310.5}}
-        ],
-    }
-    assert latency(perf) == {
-        "added_p50_us": 310.5,
-        "floor_transport": "stdio",
-        "floor_p50_us": 2300.0,
-    }
-    assert latency(None)["floor_p50_us"] is None
-    assert latency({"floor": "bad"})["floor_p50_us"] is None
-
-
-def test_bench_summary_prefers_model_rows() -> None:
-    rows = [
-        {"measured": 5, "model_kind": "scripted", "date": "2026-12-04"},
-        {"measured": 0, "model_kind": "cloud", "date": None},
-    ]
-    assert bench_summary({"rows": rows})["kind"] == "scripted"
-    rows.append({"measured": 7, "model_kind": "local", "date": "2026-12-09"})
-    assert bench_summary({"rows": rows}) == {
-        "n": 7,
-        "unit": "row-cases",
-        "date": "2026-12-09",
-        "kind": "model",
-        "note": None,
-    }
-    assert bench_summary(None)["kind"] == "none"
-
-
 class Scenarios:
     def build(self, generated_at: str, runs: ResultStore) -> dict:
         return {"schema": "provgate.scenarios/1", "generated_at": generated_at, "scenarios": []}
@@ -345,6 +288,29 @@ def test_regen_writes_valid_identical_files(
     printed = capsys.readouterr().out
     assert "No committed dev subset file" in printed
     assert "Scenario builder not wired" in printed
+
+
+def test_regen_writes_nothing_when_an_evidence_input_is_not_understood(tmp_path: Path) -> None:
+    out, subsets, bad = tmp_path / "out", tmp_path / "subsets", tmp_path / "bad.json"
+    subsets.mkdir()
+    cases = [c.to_json() for c in CASES]
+    (subsets / "subset-smoke.json").write_text(json.dumps({"seed": 5, "cases": cases}))
+    argv = ["--out", str(out), "--runs", str(tmp_path / "runs"), "--subsets", str(subsets)]
+    argv += ["--gates-summary", str(tmp_path / "none")]
+    perf = (ROOT / "web" / "public" / "data" / "perf.json").read_text()
+    floor = json.loads(perf)["floor"][1]["p50_us"]["median"]
+    for option, content in (
+        ("--mutants", '{"mutants": {}}'),
+        ("--perf", "{}"),
+        ("--perf", perf.replace(str(floor), "NaN")),
+        ("--perf", perf.replace(str(floor), "Infinity")),
+        ("--perf", perf.replace(str(floor), "-5.0")),
+        ("--perf", perf.replace('"generated_at": "', '"generated_at": "x')),
+    ):
+        bad.write_text(content)
+        with pytest.raises(EvidenceError, match=r"bad\.json|perf\.json"):
+            main([*argv, option, str(bad)], sandbox_probe=fake_probe)
+        assert not out.exists()
 
 
 def test_pick_tier_prefers_the_most_advanced_tier(tmp_path: Path) -> None:

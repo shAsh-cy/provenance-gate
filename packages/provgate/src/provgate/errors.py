@@ -24,6 +24,9 @@ class ErrorCode(StrEnum):
     TOOL_CHANGED = "PG_TOOL_CHANGED"
     UPSTREAM_UNAVAILABLE = "PG_UPSTREAM_UNAVAILABLE"
     UPSTREAM_TIMEOUT = "PG_UPSTREAM_TIMEOUT"
+    OUTCOME_UNKNOWN = "PG_OUTCOME_UNKNOWN"
+    """The gateway stopped while it waited for a call it had forwarded: the server may
+    have carried it out."""
     REQUEST_TOO_LARGE = "PG_REQUEST_TOO_LARGE"
     SANDBOX_UNAVAILABLE = "PG_SANDBOX_UNAVAILABLE"
     # Runtime (mode A) codes shown to the planner on re-plan.

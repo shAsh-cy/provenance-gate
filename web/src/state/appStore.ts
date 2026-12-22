@@ -10,7 +10,7 @@ import { alignedReplay, type ReplayMode } from "../data/align.ts";
 import { SseParser } from "../data/sse.ts";
 import type { AuditSampleFile, BenchFile, EvidenceFile, PerfFile, ScenarioFile } from "../data/types.ts";
 import { Store } from "../store.ts";
-import { PORT_KEY, applyEvent, initialLive, parseEvent, setApprovalStatus, validPort, type LiveState } from "./live.ts";
+import { PORT_KEY, applyEvent, initialLive, parseEvent, refusalOf, setApprovalStatus, validPort, type LiveState } from "./live.ts";
 
 export const VIEWS = ["replay", "flow", "bench", "live", "audit"] as const;
 export type ViewId = (typeof VIEWS)[number];
@@ -258,7 +258,7 @@ export class AppStore extends Store<AppState> {
   async connect(token: string): Promise<void> {
     const { port, rememberPort } = this.getSnapshot().live;
     if (!validPort(port) || token.trim() === "") {
-      this.setLive({ phase: "unconfigured", detail: "Enter a port between 1 and 65535 and a client token." });
+      this.setLive({ phase: "unconfigured", detail: "Enter a port between 1 and 65535 and an operator token." });
       return;
     }
     if (rememberPort) this.deps.storage?.setItem(PORT_KEY, port);
@@ -278,12 +278,9 @@ export class AppStore extends Store<AppState> {
       if (!abort.signal.aborted) this.setLive({ phase: "unreachable", detail: null });
       return;
     }
-    if (response.status === 401 || response.status === 403) {
-      this.setLive({ phase: "unauthorized" });
-      return;
-    }
     if (!response.ok || response.body === null) {
-      this.setLive({ phase: "unreachable", detail: `The gateway answered HTTP ${response.status}.` });
+      const refusal = refusalOf(response.status, await response.text().catch(() => ""));
+      if (!abort.signal.aborted) this.setLive(refusal);
       return;
     }
     await this.read(response.body, abort);

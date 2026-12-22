@@ -4,7 +4,9 @@ Responsibility: parse arguments and dispatch to gateway, pin, client, context,
 approval and audit operations on a ``Services`` object built from the config
 (``--config`` or ``PROVGATE_CONFIG``). Commands print results for an
 operator; they must never print secret values or token hashes. A new client
-token is printed exactly once, by ``client add``.
+token is printed exactly once, by ``client add``. A command that cannot be
+carried out prints one sentence and the next step (``provgate.cli.failures``)
+and exits non-zero.
 """
 
 from __future__ import annotations
@@ -13,23 +15,41 @@ import argparse
 import ipaddress
 import json
 import os
+import re
+import shlex
 import sys
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from mcp_relay.sandbox.probe import probe
-from pydantic import ValidationError
+from mcp_relay.sandbox.probe import launch_capabilities, probe
 
+from provgate.audit.anchor import AnchorError, Head
 from provgate.cli.doctor import (
+    DAMAGE,
     STANDARD_LABELERS,
     Finding,
     capability_lines,
     check_labelers,
     check_pins,
+    check_policies,
+    check_sandboxes,
     check_secrets,
+    check_servers,
     check_state_dir,
     finding_lines,
+)
+from provgate.cli.failures import (
+    CONFIG_ENV,
+    CONFIG_FAILURES,
+    FAILURES,
+    CliError,
+    UsageError,
+    audit_damaged,
+    config_failure,
+    explain,
+    load_config,
+    no_config,
 )
 from provgate.cli.services import (
     Services,
@@ -37,18 +57,13 @@ from provgate.cli.services import (
     ServicesUnavailableError,
     default_factory,
 )
+from provgate.cli.state import check_state
 from provgate.config import GatewayConfig
-from provgate.errors import ProvgateError
 from provgate.gateway.tokens import TokenError, TokenScope
+from provgate.pins.store import PinError
 from provgate.ports import ApprovalRequest, PinStatus
-from provgate.secrets.store import SecretError
 
-CONFIG_ENV = "PROVGATE_CONFIG"
 EXIT_OK, EXIT_FAIL, EXIT_USAGE = 0, 1, 2
-
-
-class UsageError(Exception):
-    """The command line is valid but cannot be carried out as given."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -58,8 +73,17 @@ class Runtime:
 
     def services(self) -> Services:
         if self.config is None:
-            raise UsageError(f"no config: pass --config or set {CONFIG_ENV}")
-        return self.factory(self.config)
+            raise no_config()
+        try:
+            return self.factory(self.config)
+        except CONFIG_FAILURES as exc:
+            raise config_failure(self.config, exc, self.command) from exc
+
+    def command(self, *words: str) -> str:
+        """A ``provgate`` command line for the same config, ready to paste."""
+        named = self.config is None or os.environ.get(CONFIG_ENV) == str(self.config)
+        config = [] if named else ["--config", str(self.config)]
+        return shlex.join(["provgate", *config, *words])
 
 
 type Handler = Callable[[argparse.Namespace, Runtime], int]
@@ -79,15 +103,20 @@ def _doctor(_: argparse.Namespace, runtime: Runtime) -> int:
         _say("", f"No config given (--config or {CONFIG_ENV}); config checks skipped.")
         return EXIT_OK
     try:
-        config = GatewayConfig.load(runtime.config)
-    except (OSError, ValidationError, ValueError) as exc:
-        _say("", f"fail  config                   {type(exc).__name__} in {runtime.config}")
-        return EXIT_FAIL
+        config = load_config(runtime.config, runtime.command)
+    except CliError as exc:
+        _say("", f"fail  config   {type(exc.__cause__).__name__} in {runtime.config}")
+        raise
+    root = runtime.config.expanduser().resolve().parent
     findings = [
-        *check_secrets(config),
-        *check_state_dir(config),
+        *check_secrets(config, root),
+        *check_state_dir(config, root),
+        *check_policies(config, root),
+        *check_servers(config, root),
+        *check_sandboxes(config, launch_capabilities()),
         *check_labelers(config, STANDARD_LABELERS),
         *_pin_findings(config, runtime),
+        *check_state(config, root, runtime.command("audit", "verify")),
     ]
     _say("", f"Config checks for {runtime.config}", *finding_lines(findings))
     return EXIT_FAIL if any(f.level == "fail" for f in findings) else EXIT_OK
@@ -96,10 +125,12 @@ def _doctor(_: argparse.Namespace, runtime: Runtime) -> int:
 def _pin_findings(config: GatewayConfig, runtime: Runtime) -> list[Finding]:
     try:
         services = runtime.services()
-    except ServicesUnavailableError:
-        return [Finding("warn", "pins", "services are not wired; pin checks skipped")]
-    states = {s.server_id: _state(s) for s in services.pins.statuses()}
-    return check_pins(config, states, services.pins.approved_tool_names)
+        states = {s.server_id: _state(s) for s in services.pins.statuses()}
+        return check_pins(config, states, services.pins.approved_tool_names)
+    except ServicesUnavailableError as exc:
+        return [Finding("warn", "pins", f"{exc}; pin checks skipped")]
+    except (OSError, *DAMAGE) as exc:
+        return [Finding("fail", "pins", f"the pin files cannot be read ({type(exc).__name__})")]
 
 
 def _state(status: PinStatus) -> str:
@@ -109,24 +140,30 @@ def _state(status: PinStatus) -> str:
 # ---- serve --------------------------------------------------------------------
 
 
-def _parse_listen(value: str) -> tuple[str, int]:
+MAX_PORT = 65535
+
+
+def _parse_listen(value: str, runtime: Runtime) -> tuple[str, int]:
+    step = f"use `{runtime.command('serve', '--http', '127.0.0.1:8787')}`"
     host, sep, port = value.rpartition(":")
-    if not sep or not port.isdigit():
-        raise UsageError("--http takes HOST:PORT")
+    if not sep or not (port.isascii() and port.isdigit()):
+        raise UsageError("--http takes HOST:PORT.", step)
+    if not 1 <= int(port[:6]) <= MAX_PORT:
+        raise UsageError(f"--http takes a port from 1 to {MAX_PORT}.", step)
     host = host.strip("[]")
     try:
         loopback = ipaddress.ip_address(host).is_loopback
     except ValueError:
         loopback = host == "localhost"
     if not loopback:
-        raise UsageError("the gateway binds loopback addresses only")
+        raise UsageError("the gateway binds loopback addresses only.", step)
     return host, int(port)
 
 
 def _serve(args: argparse.Namespace, runtime: Runtime) -> int:
     if args.http is None:
         return runtime.services().serve_stdio()
-    host, port = _parse_listen(args.http)
+    host, port = _parse_listen(args.http, runtime)
     return runtime.services().serve_http(host, port)
 
 
@@ -139,8 +176,9 @@ def _printable(text: str) -> str:
 
 
 def _pin_list(_: argparse.Namespace, runtime: Runtime) -> int:
+    statuses = runtime.services().pins.statuses()
     _say(f"{'server':<24} {'state':<10} {'identity':<10} {'changes':<8} observed sha256")
-    for status in runtime.services().pins.statuses():
+    for status in statuses:
         identity = "changed" if status.identity_changed else "same"
         digest = status.manifest_sha256 or "-"
         _say(
@@ -150,8 +188,36 @@ def _pin_list(_: argparse.Namespace, runtime: Runtime) -> int:
     return EXIT_OK
 
 
+def _check_server(server_id: str, runtime: Runtime) -> None:
+    """Refuse a server that has no observed manifest and that the config does not name."""
+    if runtime.config is None:
+        raise no_config()
+    known = [s.id for s in load_config(runtime.config, runtime.command).servers]
+    if server_id not in known:
+        names = ", ".join(known) or "none"
+        raise CliError(
+            f"the config names no server {server_id}.",
+            f"use the id of a server in {runtime.config}; it names {names}",
+        )
+
+
 def _pin_approve(args: argparse.Namespace, runtime: Runtime) -> int:
-    runtime.services().pins.approve(args.server, args.sha256)
+    pins = runtime.services().pins
+    try:
+        pins.approve(args.server, args.sha256)
+    except PinError as exc:
+        review = f"`{runtime.command('pin', 'diff', args.server)}`"
+        if pins.diff(args.server).manifest_sha256 is None:
+            _check_server(args.server, runtime)
+            raise CliError(
+                f"the gateway has not seen a server {args.server} yet.",
+                "start the gateway and connect a client, so that it"
+                f" lists the server's tools, then review them with {review}",
+            ) from exc
+        raise CliError(
+            f"the observed manifest of {args.server} is not the one given.",
+            f"review what the server offers now with {review}, which prints its sha256",
+        ) from exc
     _say(f"approved the observed manifest of {args.server} ({args.sha256})")
     return EXIT_OK
 
@@ -159,6 +225,8 @@ def _pin_approve(args: argparse.Namespace, runtime: Runtime) -> int:
 def _pin_diff(args: argparse.Namespace, runtime: Runtime) -> int:
     pins = runtime.services().pins
     status = pins.diff(args.server)
+    if status.manifest_sha256 is None:
+        _check_server(args.server, runtime)
     _say(f"{status.server_id}: {status.state}")
     if status.identity_changed:
         _say("  identity changed (executable, arguments, environment names, URL or TLS)")
@@ -167,7 +235,7 @@ def _pin_diff(args: argparse.Namespace, runtime: Runtime) -> int:
     _say(_printable(pins.diff_text(args.server)))
     if status.manifest_sha256 is not None:
         _say(f"observed manifest sha256: {status.manifest_sha256}")
-        command = f"provgate pin approve {args.server} --sha256 {status.manifest_sha256}"
+        command = runtime.command("pin", "approve", args.server, "--sha256", status.manifest_sha256)
         _say(f"approve it with: {command}")
     return EXIT_OK
 
@@ -177,7 +245,11 @@ def _pin_diff(args: argparse.Namespace, runtime: Runtime) -> int:
 
 def _client_add(args: argparse.Namespace, runtime: Runtime) -> int:
     scope: TokenScope = "operator" if args.operator else "mcp"
-    token = runtime.services().clients.add(args.name, scope)
+    clients = runtime.services().clients
+    try:
+        token = clients.add(args.name, scope)
+    except TokenError as exc:
+        raise _client_name_failure(exc, args, runtime) from exc
     _say(
         f"client {args.name} ({scope} scope)",
         f"token: {token}",
@@ -186,14 +258,55 @@ def _client_add(args: argparse.Namespace, runtime: Runtime) -> int:
     return EXIT_OK
 
 
+def _flags(operator: bool) -> list[str]:
+    return ["--operator"] if operator else []
+
+
+def _client_name_failure(exc: TokenError, args: argparse.Namespace, runtime: Runtime) -> CliError:
+    held = runtime.services().clients.scope(args.name)
+    if held is not None:
+        remove = runtime.command("client", "remove", args.name)
+        again = runtime.command("client", "add", args.name, *_flags(held == "operator"))
+        return CliError(
+            f"{exc}.",
+            f"choose another name, or, to replace its token, run `{remove}` and then `{again}`",
+        )
+    example = runtime.command("client", "add", "my-client", *_flags(args.operator))
+    return CliError(
+        "a client name has 1 to 64 lowercase letters, digits, `-` and `_`, and starts with a"
+        " letter or a digit.",
+        f"choose such a name, as in `{example}`",
+    )
+
+
 def _client_remove(args: argparse.Namespace, runtime: Runtime) -> int:
-    removed = runtime.services().clients.remove(args.name)
-    _say(f"removed {args.name}" if removed else f"no client named {args.name}")
-    return EXIT_OK if removed else EXIT_FAIL
+    if not runtime.services().clients.remove(args.name):
+        raise CliError(
+            f"there is no client named {args.name}.",
+            "check the spelling: the name is the one given to `client add`, and a client that is"
+            " not there has no valid token",
+        )
+    _say(f"removed {args.name}")
+    return EXIT_OK
+
+
+_ID = re.compile(r"(?!\.+$)[!-~]+")
+_ID_RESERVED = re.compile(r"[/?#%\\]")
+
+
+def _checked_id(value: str, runtime: Runtime) -> str:
+    """An approval or context id as it can appear in the gateway's operator routes."""
+    if not _ID.fullmatch(value) or _ID_RESERVED.search(value):
+        raise UsageError(
+            "the id holds a character that no id has.",
+            f"copy the id from `{runtime.command('approvals', 'list')}`, which prints approval"
+            " and context ids",
+        )
+    return value
 
 
 def _context_reset(args: argparse.Namespace, runtime: Runtime) -> int:
-    existed = runtime.services().contexts.reset(args.context)
+    existed = runtime.services().contexts.reset(_checked_id(args.context, runtime))
     _say(f"reset {args.context}" if existed else f"{args.context} had no label; nothing to clear")
     return EXIT_OK
 
@@ -237,19 +350,34 @@ def _approvals_list(_: argparse.Namespace, runtime: Runtime) -> int:
 
 
 def _approvals_approve(args: argparse.Namespace, runtime: Runtime) -> int:
-    _say(_approval_line(runtime.services().approvals.approve(args.id)))
+    approval = _checked_id(args.id, runtime)
+    _say(_approval_line(runtime.services().approvals.approve(approval)))
     return EXIT_OK
 
 
 def _approvals_deny(args: argparse.Namespace, runtime: Runtime) -> int:
-    _say(_approval_line(runtime.services().approvals.deny(args.id)))
+    approval = _checked_id(args.id, runtime)
+    _say(_approval_line(runtime.services().approvals.deny(approval)))
     return EXIT_OK
 
 
 # ---- audit --------------------------------------------------------------------
 
 
+def _check_head(value: str, runtime: Runtime) -> None:
+    try:
+        Head.parse(value)
+    except AnchorError as exc:
+        raise UsageError(
+            "--expected-head takes SEQ:HASH, a number and 64 hex digits.",
+            f"pass a head that `{runtime.command('audit', 'verify')}` printed earlier after"
+            " `head:`",
+        ) from exc
+
+
 def _audit_verify(args: argparse.Namespace, runtime: Runtime) -> int:
+    if args.expected_head is not None:
+        _check_head(args.expected_head, runtime)
     result = runtime.services().audit.verify(args.expected_head)
     if result.ok:
         _say(f"ok: {result.records} records verify")
@@ -264,7 +392,15 @@ def _audit_verify(args: argparse.Namespace, runtime: Runtime) -> int:
 
 
 def _audit_tail(args: argparse.Namespace, runtime: Runtime) -> int:
-    for record in runtime.services().audit.tail(args.n):
+    if args.n < 1:
+        raise UsageError("-n takes a number of records, 1 or more.", "use `-n 20`, or leave it out")
+    audit = runtime.services().audit
+    try:
+        records = audit.tail(args.n)
+    except DAMAGE as exc:
+        damaged = audit_damaged(runtime.command)
+        raise CliError(damaged.problem, damaged.step) from exc
+    for record in records:
         _say(record.to_line())
     return EXIT_OK
 
@@ -343,36 +479,15 @@ def _config_path(args: argparse.Namespace) -> Path | None:
     return Path(env) if env else None
 
 
-_FAILURES = (
-    UsageError,
-    ServicesUnavailableError,
-    ProvgateError,
-    LookupError,
-    TokenError,
-    SecretError,
-    ValueError,
-)
-
-
 def main(argv: Sequence[str] | None = None, services: ServicesFactory | None = None) -> int:
     args = build_parser().parse_args(argv)
     runtime = Runtime(services or default_factory, _config_path(args))
     handler: Handler = args.handler
     try:
         return handler(args, runtime)
-    except _FAILURES as exc:
-        print(f"error: {_describe(exc)}", file=sys.stderr)
+    except FAILURES as exc:
+        print(explain(exc, runtime.command).line(), file=sys.stderr)
         return EXIT_USAGE if isinstance(exc, UsageError) else EXIT_FAIL
-
-
-def _describe(exc: Exception) -> str:
-    if isinstance(exc, ProvgateError):
-        return exc.code.value
-    if isinstance(exc, ServicesUnavailableError):
-        return "services are not wired (provgate.gateway.wiring is missing)"
-    if isinstance(exc, (UsageError, TokenError, SecretError)):
-        return str(exc)
-    return type(exc).__name__
 
 
 if __name__ == "__main__":

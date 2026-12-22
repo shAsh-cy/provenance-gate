@@ -81,6 +81,15 @@ It imports nothing from the other packages (import-linter). `schemas/console.sch
 | Connections | 503 `busy` above 128, closed above 256 |
 | Wait for a stalled tab at shutdown | 2 s |
 
+## Stopping the gateway
+
+The audit log is closed before the process ends, on stdio and on HTTP, after SIGTERM, Ctrl-C (SIGINT) or the client leaving. Closing writes every queued record, and a closed log refuses the decision of a later call, so that call is not forwarded. Every call a server received therefore has its decision in the log. `tests/acceptance/test_stopping.py` compares the log with the server's own journal.
+
+- On HTTP, a signal ends the event streams and stops new connections. Calls in progress have 5 seconds to finish. A call still waiting then gets an error result with the code `PG_OUTCOME_UNKNOWN` and its decision id: it was forwarded, and the server may have carried it out, so check before repeating it.
+- A second Ctrl-C ends the process at once, without answering the calls in progress; the exit status is 130.
+- On stdio, a signal ends the process without waiting for calls in progress. The client sees the end of the stream, which says as little about those calls as `PG_OUTCOME_UNKNOWN` does.
+- SIGKILL, a crash and the out-of-memory killer leave no time to close the log. The records queued since the last write are lost: those of the last `audit.fsync_interval_ms` (50 ms by default) and of the write in progress (ADR 0016, 0062). The server may have received the calls they describe, and `provgate audit verify` cannot tell, since what is left is a whole chain.
+
 ## Bounded memory
 
 | Map | Bound | Eviction |

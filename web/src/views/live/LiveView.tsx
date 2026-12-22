@@ -1,15 +1,15 @@
 // Live: decisions streamed from a local gateway's GET /events. The token is
 // read from the form on submit and kept only in the store's memory; the port
-// may be remembered. Every connection state has its own screen.
+// may be remembered. Every connection state has its own screen. The commands
+// it suggests come from commands.json, which an end-to-end test runs as
+// written (packages/provgate/tests/test_e2e_live_commands.py).
 import type { ReactNode } from "react";
 import { Badge, Button, EmptyState, ErrorState, LabelChip } from "../../components/index.ts";
 import type { AppStore } from "../../state/appStore.ts";
 import { eventCountText, type ApprovalItem, type DecisionEvent, type LiveState } from "../../state/live.ts";
 import { useStore } from "../../store.ts";
+import COMMANDS from "./commands.json";
 import "./live.css";
-
-const SERVE = "provgate serve --http 127.0.0.1:8787";
-const TOKEN = "provgate client add live-view";
 
 export function formatTime(ts: number): string {
   return new Date(ts < 1e12 ? ts * 1000 : ts).toISOString().slice(11, 19);
@@ -36,11 +36,11 @@ function ConnectForm({ store, live }: { store: AppStore; live: LiveState }) {
       <ol className="live-setup__steps">
         <li>
           <h2>Start a gateway</h2>
-          <Command text={SERVE} />
+          <Command text={COMMANDS.serve} />
         </li>
         <li>
-          <h2>Create a client token</h2>
-          <Command text={TOKEN} />
+          <h2>Create an operator token</h2>
+          <Command text={COMMANDS.addToken} />
         </li>
         <li>
           <h2>Connect</h2>
@@ -68,7 +68,7 @@ function ConnectForm({ store, live }: { store: AppStore; live: LiveState }) {
               />
             </label>
             <label className="field field--grow">
-              <span className="field__label">Client token</span>
+              <span className="field__label">Operator token</span>
               <input className="field__input" name="token" type="password" autoComplete="off" spellCheck={false} />
             </label>
             <Button type="submit" variant="primary">
@@ -301,14 +301,16 @@ export default function LiveView({ store }: { store: AppStore }) {
     case "connected":
       return <Connected store={store} live={live} />;
     case "unauthorized":
+    case "wrong_scope":
       return (
         <Problem
           store={store}
           retry={false}
-          title="The gateway rejected the token (HTTP 401)"
+          title={live.phase === "unauthorized" ? "The gateway rejected the token (HTTP 401)" : "This is a client token (HTTP 403)"}
           body={
             <>
-              Create a new token with <code>{TOKEN}</code> and connect again.
+              This page needs an operator token. Revoke the old one with <code>{COMMANDS.removeToken}</code>, create a new one with{" "}
+              <code>{COMMANDS.addToken}</code> and connect again.
             </>
           }
         />
@@ -321,7 +323,7 @@ export default function LiveView({ store }: { store: AppStore }) {
           title={`No gateway answered on 127.0.0.1:${live.port}`}
           body={
             <>
-              {live.detail ?? "The connection failed."} Check that <code>{SERVE.replace("8787", live.port)}</code> is running and allows requests from
+              {live.detail ?? "The connection failed."} Check that <code>{COMMANDS.serve.replace("8787", live.port)}</code> is running and allows requests from
               this page.
             </>
           }

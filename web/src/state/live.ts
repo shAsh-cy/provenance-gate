@@ -3,7 +3,7 @@
 // only decides what each event does to the visible state.
 import { EVENTS_SCHEMA_VERSION, type GatewayEvent } from "../data/types.ts";
 
-export type LivePhase = "unconfigured" | "connecting" | "connected" | "unauthorized" | "unreachable" | "version_mismatch";
+export type LivePhase = "unconfigured" | "connecting" | "connected" | "unauthorized" | "wrong_scope" | "unreachable" | "version_mismatch";
 
 export type DecisionEvent = Extract<GatewayEvent, { type: "decision" }>;
 export type HelloEvent = Extract<GatewayEvent, { type: "hello" }>;
@@ -99,4 +99,11 @@ export function eventCountText(state: Pick<LiveState, "events" | "decisionsSeen"
 
 export function validPort(port: string): boolean {
   return /^\d{1,5}$/.test(port) && Number(port) >= 1 && Number(port) <= 65535;
+}
+
+/** The screen for a refused connection: 401 is an unknown token, 403 wrong_token_scope a client token. */
+export function refusalOf(status: number, body: string): Pick<LiveState, "phase" | "detail"> {
+  if (status === 401) return { phase: "unauthorized", detail: null };
+  if (status === 403 && body.includes('"wrong_token_scope"')) return { phase: "wrong_scope", detail: null };
+  return { phase: "unreachable", detail: `The gateway answered HTTP ${status}.` };
 }

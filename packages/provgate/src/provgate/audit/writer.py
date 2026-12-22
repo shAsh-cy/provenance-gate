@@ -589,6 +589,21 @@ class AuditLog:
 # ---- reading and verification ----------------------------------------------------------
 
 
+def check_recovery(directory: Path, key: bytes | None) -> None:
+    """Raise what :class:`AuditLog` would raise on opening ``directory``, without writing.
+
+    Raises AuditCorruptError when the last line of a segment is not a record,
+    AnchorError for a bad anchor of an empty log, and OSError.
+    """
+    paths = list_segments(directory)
+    if paths:
+        with paths[-1].open("r+b"):
+            pass  # opening truncates a torn line, so the file must be writable
+    segments = [_Segment.load(p) for p in paths]
+    if key is not None and all(s.last_hash is None for s in segments):
+        read_anchor(directory, key)
+
+
 @dataclass(frozen=True, slots=True)
 class VerifyResult:
     """Outcome of :func:`verify_dir`. ``bad_*`` locate the earliest bad record."""

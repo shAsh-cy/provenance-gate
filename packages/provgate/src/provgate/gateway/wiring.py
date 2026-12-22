@@ -19,14 +19,19 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import sys
+import threading
 import urllib.error
 import urllib.request
-from collections.abc import Mapping
-from contextlib import suppress
-from dataclasses import dataclass
+from collections.abc import Callable, Iterator, Mapping
+from concurrent.futures import Future
+from contextlib import contextmanager, suppress
+from dataclasses import dataclass, field
 from functools import partial
+from http.client import HTTPException
 from pathlib import Path
+from typing import cast
 
 import uvicorn
 from mcp_relay.registry import UpstreamRegistry
@@ -42,13 +47,27 @@ from provgate.approvals.broker import ApprovalBrokerImpl, canonical_call_hash
 from provgate.audit.anchor import Head, anchor_key
 from provgate.audit.record import AuditRecord
 from provgate.audit.writer import AuditLog, read_tail, verify_dir
-from provgate.cli.services import AuditVerifyResult, ServicesUnavailableError
+from provgate.cli.services import (
+    OPERATOR_TOKEN_ENV,
+    AnswerTooLargeError,
+    AuditVerifyResult,
+    GatewayTimeoutError,
+    GatewayUnreachableError,
+    NotAGatewayError,
+    RequestRefusedError,
+    ServicesUnavailableError,
+    TokenMissingError,
+    TokenUnusableError,
+    netloc,
+)
 from provgate.clock import SystemClock
 from provgate.config import GatewayConfig, HttpTransport, ServerConfig, StdioTransport
 from provgate.gateway.app import Gateway
 from provgate.gateway.events import EventBus
 from provgate.gateway.labeljson import parse_label
+from provgate.gateway.labelling import LabellingStage
 from provgate.gateway.seams import RandomIds
+from provgate.gateway.serving import CallCutoff, GatewayServer, StopSignals, listen
 from provgate.gateway.tokens import TokenScope, TokenStore, load_or_create_key
 from provgate.labelers.registry import standard_labelers
 from provgate.labels import Label
@@ -57,10 +76,9 @@ from provgate.policy.engine import PolicyEngineImpl
 from provgate.ports import ApprovalRequest, ArgLabel, Decision, FlowStep, PinStatus
 from provgate.secrets.redactor import Redactor
 from provgate.secrets.store import SecretStore, is_handle
-from provgate.storage import FileStore
+from provgate.storage import FileStore, MemoryStore
 
 VERSION = "0.1.0"
-OPERATOR_TOKEN_ENV = "PROVGATE_TOKEN"  # noqa: S105 - the variable name, not a value
 
 
 # ---- paths and secrets ----------------------------------------------------------
@@ -78,8 +96,13 @@ class Loaded:
         return candidate if candidate.is_absolute() else self.root / candidate
 
     @property
+    def state_path(self) -> Path:
+        """``state_dir`` without creating it, for commands that only read."""
+        return self.path(self.config.state_dir)
+
+    @property
     def state_dir(self) -> Path:
-        directory = self.path(self.config.state_dir)
+        directory = self.state_path
         directory.mkdir(mode=0o700, parents=True, exist_ok=True)
         return directory
 
@@ -201,6 +224,7 @@ class Stack:
     gateway: Gateway
     relay: RelayServer
     audit: AuditLog
+    cutoff: CallCutoff = field(default_factory=CallCutoff)
 
     def close(self) -> None:
         self.gateway.close()
@@ -238,8 +262,22 @@ def build_stack(loaded: Loaded) -> Stack:
         events=EventBus(clock),
         version=VERSION,
     )
-    relay = RelayServer(registry, gateway.interceptors(), GatewayContexts(gateway), version=VERSION)
-    return Stack(loaded, gateway, relay, audit)
+    cutoff, stages = CallCutoff(), gateway.interceptors()
+    labelling = next(i for i, stage in enumerate(stages) if isinstance(stage, LabellingStage))
+    stages.insert(labelling, cutoff)
+    relay = RelayServer(registry, stages, GatewayContexts(gateway), version=VERSION)
+    return Stack(loaded, gateway, relay, audit, cutoff)
+
+
+@contextmanager
+def _running(loaded: Loaded) -> Iterator[tuple[Stack, StopSignals]]:
+    """A stack that is closed, with its audit log, before a signal ends the process."""
+    stack = build_stack(loaded)
+    with StopSignals(stack.audit.close) as stop:
+        try:
+            yield stack, stop
+        finally:
+            stack.close()
 
 
 def _on_port(loaded: Loaded, host: str, port: int) -> Loaded:
@@ -251,36 +289,59 @@ def _operator_app(gateway: Gateway) -> Starlette:
     return Starlette(routes=gateway.routes(), middleware=gateway.middleware())
 
 
-async def _operator_server(gateway: Gateway, host: str, port: int) -> None:
-    config = uvicorn.Config(
-        _operator_app(gateway), host=host, port=port, log_level="warning", lifespan="off"
-    )
-    server = uvicorn.Server(config)
+async def _operator_server(gateway: Gateway, stop: StopSignals, host: str, port: int) -> None:
+    config = partial(uvicorn.Config, host=host, port=port, log_level="warning", lifespan="off")
+    server = GatewayServer(gateway, _operator_app(gateway), config, stop)
     try:
         await server.serve()
     except (OSError, SystemExit):
         print(f"provgate: operator API not available on {host}:{port}", file=sys.stderr)
 
 
-async def _serve_stdio(stack: Stack) -> None:
+async def _serve_stdio(stack: Stack, stop: StopSignals) -> None:
+    """Serve until the client leaves. The thread that reads stdin cannot be
+    cancelled, so a signal ends the process here, once the operator server has
+    closed its streams and the audit log is written."""
     http = stack.loaded.config.http
-    operator = asyncio.create_task(_operator_server(stack.gateway, http.host, http.port))
+    operator = asyncio.create_task(_operator_server(stack.gateway, stop, http.host, http.port))
+    client = asyncio.create_task(stack.gateway.serve_stdio(stack.relay))
+    stopped = asyncio.create_task(stop.wait())
     try:
-        await stack.gateway.serve_stdio(stack.relay)
+        await asyncio.wait({client, stopped}, return_when=asyncio.FIRST_COMPLETED)
+        if stopped.done():
+            await asyncio.wait({operator})
+            stack.close()
+            stop.end_process()
+        await client
     finally:
-        operator.cancel()
-        with suppress(asyncio.CancelledError):
-            await operator
+        for task in (stopped, operator):
+            task.cancel()
+            with suppress(asyncio.CancelledError):
+                await task
 
 
 # ---- services for the CLI -------------------------------------------------------------
 
 
 class PinAdminImpl:
-    __slots__ = ("_pins",)
+    """The pins on disk now. Without a pins directory there are none, and reading
+    does not create it, so ``doctor`` and ``pin list`` write nothing."""
 
-    def __init__(self, pins: PinStoreImpl) -> None:
-        self._pins = pins
+    __slots__ = ("_state",)
+
+    def __init__(self, state: Path) -> None:
+        self._state = state
+
+    @property
+    def _pins(self) -> PinStoreImpl:
+        directory = self._state / "pins"
+        try:
+            self._state.lstat()
+            self._state.mkdir(exist_ok=True)  # an error when it is not a directory
+            directory.lstat()
+        except FileNotFoundError:
+            return PinStoreImpl(MemoryStore())
+        return PinStoreImpl(FileStore(directory))
 
     def statuses(self) -> list[PinStatus]:
         return self._pins.servers()
@@ -319,47 +380,147 @@ class AuditAdminImpl:
         return read_tail(self._dir, count)
 
 
-class OperatorClient:
-    """Approvals and context resets on a running gateway, over its operator routes."""
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """A gateway never redirects, and following one would send the token elsewhere."""
 
-    __slots__ = ("_base", "_token")
+    def redirect_request(self, *_: object) -> None:
+        return None
+
+
+_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect)
+"""Straight to loopback: no proxy from the environment, no redirects."""
+_TOKEN = re.compile(r"[!-~]+")
+_ERROR_CODE = re.compile(r"\w{1,64}", re.ASCII)
+ANSWER_SECONDS = 10.0
+"""For the whole answer, however slowly its bytes arrive."""
+MAX_ANSWER_BYTES = 64 * 1024 * 1024
+
+
+def _in_time(work: Callable[[], bytes], seconds: float) -> bytes:
+    """``work()`` on its own thread, since a socket timeout only bounds one read.
+    Raises TimeoutError after ``seconds``; the thread then ends with the process."""
+    done: Future[bytes] = Future()
+
+    def run() -> None:
+        try:
+            done.set_result(work())
+        except Exception as exc:
+            done.set_exception(exc)
+
+    threading.Thread(target=run, name="provgate-operator", daemon=True).start()
+    return done.result(seconds)
+
+
+class OperatorClient:
+    """Approvals and context resets on a running gateway, over its operator routes.
+
+    An answer that is not in the shape those routes send is a NotAGatewayError."""
+
+    __slots__ = ("_address", "_token")
 
     def __init__(self, host: str, port: int, token: str | None) -> None:
-        self._base = f"http://{host}:{port}"
+        self._address = netloc(host, port)
         self._token = token
 
     def _send(self, method: str, path: str) -> JsonObject:
         if not self._token:
-            raise ServicesUnavailableError(f"set {OPERATOR_TOKEN_ENV} to an operator token")
-        request = urllib.request.Request(  # noqa: S310 - loopback URL built from config
-            self._base + path,
+            raise TokenMissingError(self._address)
+        if not _TOKEN.fullmatch(self._token):
+            raise TokenUnusableError(self._address)
+        request = urllib.request.Request(
+            f"http://{self._address}{path}",
             method=method,
             headers={"Authorization": f"Bearer {self._token}"},
         )
+
+        def exchange() -> bytes:
+            try:
+                with _OPENER.open(request, timeout=ANSWER_SECONDS) as response:
+                    return cast(bytes, response.read(MAX_ANSWER_BYTES + 1))
+            except urllib.error.HTTPError as exc:
+                raise self._refused(exc) from exc
+
         try:
-            with urllib.request.urlopen(request, timeout=5) as response:  # noqa: S310
-                body: JsonObject = json.loads(response.read())
-        except (urllib.error.URLError, OSError) as exc:
-            raise ServicesUnavailableError(f"gateway operator API at {self._base}") from exc
+            answer = _in_time(exchange, ANSWER_SECONDS)
+            if len(answer) > MAX_ANSWER_BYTES:
+                raise AnswerTooLargeError(self._address)
+            body = json.loads(answer)
+        except TimeoutError as exc:
+            raise GatewayTimeoutError(self._address) from exc
+        except (urllib.error.URLError, OverflowError) as exc:
+            if isinstance(getattr(exc, "reason", None), TimeoutError):
+                raise GatewayTimeoutError(self._address) from exc
+            raise GatewayUnreachableError(self._address) from exc
+        except (OSError, HTTPException, ValueError, RecursionError) as exc:
+            raise NotAGatewayError(self._address) from exc
+        if not isinstance(body, dict):
+            raise NotAGatewayError(self._address)
         return body
+
+    def _refused(self, response: urllib.error.HTTPError) -> ServicesUnavailableError:
+        try:
+            body = json.loads(response.read(4096))
+        except (OSError, HTTPException, ValueError, RecursionError):
+            return NotAGatewayError(self._address)
+        code = body.get("error") if isinstance(body, dict) else None
+        if not isinstance(code, str) or not _ERROR_CODE.fullmatch(code):
+            return NotAGatewayError(self._address)
+        return RequestRefusedError(self._address, response.code, code)
+
+    def _resolve(self, approval_id: str, verb: str, status: str) -> ApprovalRequest:
+        item = self._send("POST", f"/approvals/{approval_id}/{verb}")
+        if (item.get("approval_id"), item.get("status")) != (approval_id, status):
+            raise NotAGatewayError(self._address)
+        return self._checked(item)
+
+    def _checked(self, item: JsonValue) -> ApprovalRequest:
+        if not isinstance(item, dict) or not _is_approval(item):
+            raise NotAGatewayError(self._address)
+        approval = _approval(item)
+        if len(approval.decision.path) != len(_steps(item)):
+            raise NotAGatewayError(self._address)
+        return approval
 
     def pending(self) -> list[ApprovalRequest]:
         items = self._send("GET", "/approvals").get("approvals")
         if not isinstance(items, list):
-            return []
-        return [_approval(item) for item in items if isinstance(item, dict)]
+            raise NotAGatewayError(self._address)
+        found = [self._checked(item) for item in items]
+        return [approval for approval in found if approval.status == "pending"]
 
     def approve(self, approval_id: str) -> ApprovalRequest:
-        return _approval(self._send("POST", f"/approvals/{approval_id}/approve"))
+        return self._resolve(approval_id, "approve", "approved")
 
     def deny(self, approval_id: str) -> ApprovalRequest:
-        return _approval(self._send("POST", f"/approvals/{approval_id}/deny"))
+        return self._resolve(approval_id, "deny", "denied")
 
     def reset(self, context_id: str) -> bool:
-        return self._send("POST", f"/contexts/{context_id}/reset").get("existed") is True
+        body = self._send("POST", f"/contexts/{context_id}/reset")
+        existed = body.get("existed")
+        if body.get("context_id") != context_id or not isinstance(existed, bool):
+            raise NotAGatewayError(self._address)
+        return existed
 
 
 _STATUSES: frozenset[str] = frozenset({"pending", "approved", "denied", "expired", "used"})
+
+
+def _is_approval(item: JsonObject) -> bool:
+    """Whether ``item`` has every field ``operator_api.approval_json`` sends."""
+    texts = ("approval_id", "call_hash", "context_id", "server", "tool", "rule")
+    numbers = ("created_at", "expires_at", "batched")
+    return (
+        all(isinstance(item.get(k), str) and item[k] for k in texts)
+        and all(type(item.get(k)) in (int, float) for k in numbers)
+        and isinstance(item.get("arguments"), dict)
+        and isinstance(item.get("path"), list)
+        and item.get("status") in tuple(_STATUSES)
+    )
+
+
+def _steps(item: JsonObject) -> list[JsonValue]:
+    path = item.get("path")
+    return path if isinstance(path, list) else []
 
 
 def _text(item: JsonObject, key: str) -> str:
@@ -417,6 +578,10 @@ class ClientAdminImpl:
     def remove(self, client_id: str) -> bool:
         return self._tokens.remove(client_id)
 
+    def scope(self, client_id: str) -> TokenScope | None:
+        found = (c.scope for c in self._tokens.clients() if c.client_id == client_id)
+        return next(found, None)
+
 
 class ConfiguredServices:
     """``Services`` for one config file. Builds the running stack only to serve."""
@@ -428,7 +593,7 @@ class ConfiguredServices:
 
     @property
     def pins(self) -> PinAdminImpl:
-        return PinAdminImpl(PinStoreImpl(FileStore(self._loaded.state_dir / "pins")))
+        return PinAdminImpl(self._loaded.state_path)
 
     @property
     def clients(self) -> ClientAdminImpl:
@@ -447,19 +612,17 @@ class ConfiguredServices:
         return self._operator
 
     def serve_stdio(self) -> int:
-        stack = build_stack(self._loaded)
-        try:
-            asyncio.run(_serve_stdio(stack))
-        finally:
-            stack.close()
+        with _running(self._loaded) as (stack, stop):
+            asyncio.run(_serve_stdio(stack, stop))
         return 0
 
     def serve_http(self, host: str, port: int) -> int:
-        stack = build_stack(_on_port(self._loaded, host, port))
-        try:
-            uvicorn.run(stack.gateway.http_app(stack.relay), host=host, port=port)
-        finally:
-            stack.close()
+        loaded = _on_port(self._loaded, host, port)
+        with listen(host, port) as sock, _running(loaded) as (stack, stop):
+            app = stack.gateway.http_app(stack.relay)
+            config = partial(uvicorn.Config, host=host, port=port)
+            server = GatewayServer(stack.gateway, app, config, stop, stack.cutoff)
+            server.run(sockets=[sock])
         return 0
 
 

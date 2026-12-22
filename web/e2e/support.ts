@@ -159,6 +159,6 @@ export async function closedPort(): Promise<number> {
 
 export async function connectLive(page: Page, port: number, token: string): Promise<void> {
   await page.getByRole("textbox", { name: "Port" }).fill(String(port));
-  await page.getByLabel("Client token").fill(token);
+  await page.getByLabel("Operator token").fill(token);
   await page.getByRole("button", { name: "Connect" }).click();
 }

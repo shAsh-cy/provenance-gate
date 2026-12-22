@@ -6,13 +6,13 @@ JSON; date them from their inputs (or ``--generated-at``) so that the same
 inputs give byte-identical files. scenarios.json comes from the scenario
 builder that integration injects, given the same result store so it can
 use recorded runs; without one the existing file is kept. It
-must not write bench.json without a committed subset for the tier.
+must not write bench.json without a committed subset for the tier, nor any
+file when an evidence input exists but is not in a known format.
 """
 
 from __future__ import annotations
 
 import argparse
-import json
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Protocol
@@ -22,7 +22,14 @@ from provgate.canonical import JsonObject
 
 from provgate_bench.artifacts.audit_sample import audit_sample_document
 from provgate_bench.artifacts.bench_doc import bench_document, latest_date, measured_lanes
-from provgate_bench.artifacts.evidence import EvidenceInputs, SandboxProbe, evidence_document
+from provgate_bench.artifacts.evidence import (
+    EvidenceError,
+    EvidenceInputs,
+    SandboxProbe,
+    evidence_document,
+    iso_date,
+    read_input,
+)
 from provgate_bench.ledger import atomic_write_text, stable_json
 from provgate_bench.providers import ROOT, load_catalog
 from provgate_bench.scheduler import (
@@ -58,6 +65,7 @@ def parse(argv: Sequence[str] | None) -> argparse.Namespace:
         "--gates-summary", type=Path, default=ROOT / "bench" / "state" / "gates.json"
     )
     parser.add_argument("--mutants", type=Path, default=ROOT / "mutants" / "results.json")
+    parser.add_argument("--patches", type=Path, default=ROOT / "mutants" / "patches")
     parser.add_argument("--perf", type=Path, default=None, help="default: <out>/perf.json")
     parser.add_argument("--generated-at", default=None)
     return parser.parse_args(argv)
@@ -72,12 +80,13 @@ def pick_tier(store: ResultStore) -> Tier:
 
 
 def _perf_date(path: Path) -> str | None:
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+    data = read_input(path)
+    if data is None:
         return None
     stamp = data.get("generated_at") if isinstance(data, dict) else None
-    return stamp[:10] if isinstance(stamp, str) else None
+    if not isinstance(stamp, str):
+        raise EvidenceError(f"{path}: no generated_at date")
+    return iso_date(stamp[:10], str(path))
 
 
 def main(
@@ -92,11 +101,12 @@ def main(
     perf_path = args.perf or args.out / "perf.json"
     dates = [d for d in (latest_date(measured_lanes(store, tier)), _perf_date(perf_path)) if d]
     generated_at = args.generated_at or (max(dates) if dates else "undated")
-    bench = _write_bench(args, store, tier, generated_at)
-    inputs = EvidenceInputs(ROOT, args.gates_summary, args.mutants, perf_path)
-    _write(
-        args.out / "evidence.json", evidence_document(inputs, bench, sandbox_probe, generated_at)
-    )
+    bench = _bench(args, store, tier, generated_at)
+    inputs = EvidenceInputs(ROOT, args.gates_summary, args.mutants, args.patches, perf_path)
+    evidence = evidence_document(inputs, bench, sandbox_probe, generated_at)
+    if bench is not None:
+        _write(args.out / "bench.json", bench)
+    _write(args.out / "evidence.json", evidence)
     _write(args.out / "audit-sample.json", audit_sample_document())
     if scenarios is None:
         print("Scenario builder not wired; scenarios.json left as it is.")
@@ -105,7 +115,7 @@ def main(
     return 0
 
 
-def _write_bench(
+def _bench(
     args: argparse.Namespace, store: ResultStore, tier: Tier, generated_at: str
 ) -> JsonObject | None:
     try:
@@ -113,9 +123,7 @@ def _write_bench(
     except SubsetError:
         print(f"No committed {tier} subset file; bench.json not written.")
         return None
-    bench = bench_document(store, subset, load_catalog(), generated_at, plan=_dev_plan(args))
-    _write(args.out / "bench.json", bench)
-    return bench
+    return bench_document(store, subset, load_catalog(), generated_at, plan=_dev_plan(args))
 
 
 def _dev_plan(args: argparse.Namespace) -> Subset | None:

@@ -19,10 +19,87 @@ from provgate.gateway.tokens import TokenScope
 from provgate.ports import ApprovalRequest, PinStatus
 
 WIRING_MODULE = "provgate.gateway.wiring"
+OPERATOR_TOKEN_ENV = "PROVGATE_TOKEN"  # noqa: S105 - the variable name, not a value
+"""The variable the operator client in the wiring module reads its token from."""
 
 
 class ServicesUnavailableError(Exception):
+    """A service a command needs cannot be built or reached. The message says which."""
+
+
+class WiringMissingError(ServicesUnavailableError):
     """No wiring module is installed to build services from a config."""
+
+    def __init__(self, module: str) -> None:
+        super().__init__(f"this installation has no module {module}")
+
+
+class PortUnavailableError(ServicesUnavailableError):
+    """The gateway cannot listen on its address. ``errno`` is None for a port out of range."""
+
+    def __init__(self, host: str, port: int, errno: int | None) -> None:
+        super().__init__(f"cannot listen on {netloc(host, port)}")
+        self.host = host
+        self.port = port
+        self.errno = errno
+
+
+class GatewayError(ServicesUnavailableError):
+    """A request to the operator routes of the gateway at ``address`` did not succeed.
+    No message holds the token."""
+
+    def __init__(self, address: str, message: str) -> None:
+        super().__init__(f"{message} ({address})")
+        self.address = address
+
+
+class TokenMissingError(GatewayError):
+    def __init__(self, address: str) -> None:
+        super().__init__(address, f"{OPERATOR_TOKEN_ENV} is not set")
+
+
+class TokenUnusableError(GatewayError):
+    """The token holds a character that no token has and no header may carry."""
+
+    def __init__(self, address: str) -> None:
+        super().__init__(address, f"{OPERATOR_TOKEN_ENV} is not a token")
+
+
+class RequestRefusedError(GatewayError):
+    """The gateway answered with an HTTP error status and one of its fixed codes."""
+
+    def __init__(self, address: str, status: int, code: str) -> None:
+        super().__init__(address, f"HTTP {status} {code}")
+        self.status = status
+        self.code = code
+
+
+class GatewayUnreachableError(GatewayError):
+    def __init__(self, address: str) -> None:
+        super().__init__(address, "nothing accepts the connection")
+
+
+class GatewayTimeoutError(GatewayError):
+    def __init__(self, address: str) -> None:
+        super().__init__(address, "no answer in time")
+
+
+class AnswerTooLargeError(GatewayError):
+    def __init__(self, address: str) -> None:
+        super().__init__(address, "answer too large")
+
+
+class NotAGatewayError(GatewayError):
+    """What answered did not answer as the gateway's operator routes do."""
+
+    def __init__(self, address: str) -> None:
+        super().__init__(address, "not a gateway's answer")
+
+
+def netloc(host: str, port: int) -> str:
+    """``host:port`` as a URL and ``--http`` write it, with brackets around an IPv6 address."""
+    bare = host.strip("[]")
+    return f"[{bare}]:{port}" if ":" in bare else f"{bare}:{port}"
 
 
 @dataclass(frozen=True, slots=True)
@@ -62,6 +139,10 @@ class ClientAdmin(Protocol):
         ...
 
     def remove(self, client_id: str) -> bool: ...
+
+    def scope(self, client_id: str) -> TokenScope | None:
+        """What the client's token is for; None when there is no such client."""
+        ...
 
 
 class ApprovalAdmin(Protocol):
@@ -109,12 +190,12 @@ type ServicesFactory = Callable[[Path], Services]
 
 
 def default_factory(config_path: Path) -> Services:
-    """Services from the wiring module. Raises ServicesUnavailableError when it is absent."""
+    """Services from the wiring module. Raises WiringMissingError when it is absent."""
     try:
         module = importlib.import_module(WIRING_MODULE)
     except ModuleNotFoundError as exc:
         if exc.name != WIRING_MODULE:
             raise
-        raise ServicesUnavailableError(WIRING_MODULE) from exc
+        raise WiringMissingError(WIRING_MODULE) from exc
     build = cast(ServicesFactory, module.build_services)
     return build(config_path)

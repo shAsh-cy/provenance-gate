@@ -192,6 +192,12 @@ describe("live connection", () => {
     let store = liveStore(status(401));
     await store.connect("t");
     expect(store.getSnapshot().live.phase).toBe("unauthorized");
+    store = liveStore(() => Promise.resolve(new Response('{"error": "wrong_token_scope"}', { status: 403 })));
+    await store.connect("t");
+    expect(store.getSnapshot().live.phase).toBe("wrong_scope");
+    store = liveStore(() => Promise.resolve(new Response('{"error": "not_local"}', { status: 403 })));
+    await store.connect("t");
+    expect(store.getSnapshot().live).toMatchObject({ phase: "unreachable", detail: "The gateway answered HTTP 403." });
     store = liveStore(status(503));
     await store.connect("t");
     expect(store.getSnapshot().live.detail).toMatch(/503/);

@@ -1,3 +1,4 @@
+import sys
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
@@ -33,6 +34,7 @@ def test_requires_command() -> None:
 
 
 SECRET = "sv-271828182845"
+POLICIES = Path(__file__).resolve().parents[3] / "policies"
 
 
 class Pins:
@@ -77,6 +79,9 @@ class Clients:
 
     def remove(self, client_id: str) -> bool:
         return self.tokens.remove(client_id)
+
+    def scope(self, client_id: str) -> TokenScope | None:
+        return next((c.scope for c in self.tokens.clients() if c.client_id == client_id), None)
 
 
 class Audit:
@@ -182,7 +187,7 @@ def test_pin_diff_shows_content_and_hash_and_approve_needs_it(
     assert '+"Send mail.\\x1b[2J"' in out
     assert "\x1b" not in out
     assert "observed manifest sha256: " + "a" * 64 in out
-    assert "provgate pin approve mail --sha256 " + "a" * 64 in out
+    assert "provgate --config gw.yaml pin approve mail --sha256 " + "a" * 64 in out
     with pytest.raises(SystemExit):
         _run(services, "pin", "approve", "mail")
     assert services.pins.approved == []
@@ -278,7 +283,7 @@ def test_audit_verify_prints_the_head_and_takes_an_expected_head(
     assert f"head: {head}" in capsys.readouterr().out
 
 
-def test_provgate_error_prints_code_only(capsys: pytest.CaptureFixture[str]) -> None:
+def test_provgate_error_prints_the_code_and_no_detail(capsys: pytest.CaptureFixture[str]) -> None:
     services = FakeServices()
 
     def boom() -> int:
@@ -287,7 +292,9 @@ def test_provgate_error_prints_code_only(capsys: pytest.CaptureFixture[str]) -> 
     services.serve_stdio = boom  # type: ignore[method-assign]
     assert _run(services, "serve") == 1
     err = capsys.readouterr().err
-    assert err.strip() == "error: PG_SANDBOX_UNAVAILABLE"
+    assert err.startswith("error: PG_SANDBOX_UNAVAILABLE")
+    assert " Next: " in err
+    assert SECRET not in err
 
 
 def test_default_factory_without_wiring(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -301,7 +308,7 @@ def test_default_factory_builds_services_from_a_config(tmp_path: Path) -> None:
     config.write_text("state_dir: state\n", encoding="utf-8")
     services = default_factory(config)
     assert services.pins.statuses() == []
-    assert (tmp_path / "state").is_dir()
+    assert not (tmp_path / "state").exists(), "reading creates nothing"
 
 
 # ---- doctor config checks -----------------------------------------------------
@@ -318,19 +325,21 @@ def _config(
     state.chmod(state_mode)
     labeler = extra.get("labeler", "fetch")
     handle = extra.get("handle", "secret://MAIL_TOKEN")
+    program = f"{sys.executable}, sandbox: {{mode: 'off'}}"
     path = tmp_path / "gw.yaml"
     path.write_text(
         f"""
 state_dir: {state}
 secrets_file: {secrets}
+policy: {{cedar_dir: "{POLICIES}"}}
 servers:
   - id: fs
-    transport: {{kind: stdio, command: fs-server, env: {{TOKEN: "{handle}"}}}}
+    transport: {{kind: stdio, command: {program}, env: {{TOKEN: "{handle}"}}}}
     tools:
       read: {{labeler: {labeler}}}
       write: {{}}
   - id: mail
-    transport: {{kind: http, url: "https://m.example/mcp", headers: {{Authorization: "{handle}"}}}}
+    transport: {{kind: http, url: "http://127.0.0.1:9/mcp", headers: {{Authorization: "{handle}"}}}}
 """
     )
     return path
@@ -378,7 +387,7 @@ def test_doctor_missing_state_dir_and_secrets(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     path = tmp_path / "gw.yaml"
-    path.write_text(f"state_dir: {tmp_path / 'absent'}\n")
+    path.write_text(f"state_dir: {tmp_path / 'absent'}\npolicy: {{cedar_dir: '{POLICIES}'}}\n")
     assert _doctor(path, None) == 0
     out = capsys.readouterr().out
     assert "does not exist yet" in out

@@ -23,6 +23,8 @@ MESSAGES: dict[ErrorCode, str] = {
     ErrorCode.TOOL_CHANGED: "tool changed since approval; the operator must approve it again",
     ErrorCode.UPSTREAM_UNAVAILABLE: "upstream server unavailable",
     ErrorCode.UPSTREAM_TIMEOUT: "upstream server timed out",
+    ErrorCode.OUTCOME_UNKNOWN: "the gateway stopped before the server answered; the call may"
+    " have taken effect",
     ErrorCode.REQUEST_TOO_LARGE: "request too large",
 }
 DEFAULT_MESSAGE = "blocked"

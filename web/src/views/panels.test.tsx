@@ -7,6 +7,7 @@ import { APPROVAL, AUDIT, BENCH, DECISION, HELLO, PERF, eventStream, fixtureFetc
 import AuditView from "./audit/AuditView.tsx";
 import BenchView, { missingText, subtitle } from "./bench/BenchView.tsx";
 import { FAR_FROM_GUTTER, NUDGE, complete, groupLabel, layoutLabels, markBox, nudges, overlaps, pairComplete, pctHigh, pctLow, placeLabels, samePoint, sx, sy } from "./bench/chart.ts";
+import COMMANDS from "./live/commands.json";
 import LiveView, { formatTime } from "./live/LiveView.tsx";
 
 type ViewName = "bench" | "audit" | "live";
@@ -374,7 +375,7 @@ function liveStore(gateway: Fetch) {
 describe("LiveView", () => {
   function connectWith(token: string, port = "8787") {
     fireEvent.change(screen.getByRole("textbox", { name: "Port" }), { target: { value: port } });
-    fireEvent.change(screen.getByLabelText("Client token"), { target: { value: token } });
+    fireEvent.change(screen.getByLabelText("Operator token"), { target: { value: token } });
     fireEvent.click(screen.getByRole("button", { name: "Connect" }));
   }
 
@@ -389,8 +390,8 @@ describe("LiveView", () => {
       return Promise.resolve(stream.response);
     });
     await mount("live", {}, store);
-    expect(screen.getByText("provgate serve --http 127.0.0.1:8787")).toBeDefined();
-    expect(screen.getByText("provgate client add live-view")).toBeDefined();
+    expect(screen.getByText(COMMANDS.serve)).toBeDefined();
+    expect(screen.getByText(COMMANDS.addToken)).toBeDefined();
     fireEvent.click(screen.getByRole("checkbox", { name: /Remember the port/ }));
     expect(store.getSnapshot().live.rememberPort).toBe(true);
     connectWith("tok");
@@ -422,14 +423,25 @@ describe("LiveView", () => {
     connectWith("tok");
     await act(() => settle());
     expect(screen.getByText("The gateway rejected the token (HTTP 401)")).toBeDefined();
+    expect(screen.getByText(COMMANDS.removeToken)).toBeDefined();
+    expect(screen.getByText(COMMANDS.addToken)).toBeDefined();
     fireEvent.click(screen.getByRole("button", { name: "Change connection" }));
     connectWith("tok", "99999");
-    expect(screen.getByRole("alert").textContent).toMatch(/port between/);
+    expect(screen.getByRole("alert").textContent).toMatch(/port between.*operator token/);
+
+    const refused = liveStore(() => Promise.resolve(new Response('{"error": "wrong_token_scope"}', { status: 403 })));
+    await mount("live", {}, refused);
+    connectWith("tok");
+    await act(() => settle());
+    expect(screen.getByText("This is a client token (HTTP 403)")).toBeDefined();
+    expect(screen.queryByText(/401/)).toBeNull();
+    expect(screen.getByText(COMMANDS.addToken)).toBeDefined();
 
     await mount("live", {}, liveStore(() => Promise.reject(new TypeError("refused"))));
     connectWith("tok", "9");
     await act(() => settle());
     expect(screen.getByText("No gateway answered on 127.0.0.1:9")).toBeDefined();
+    expect(screen.getByText(COMMANDS.serve.replace("8787", "9"))).toBeDefined();
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     await act(() => settle());
     expect(screen.getByText(/The connection failed/)).toBeDefined();
