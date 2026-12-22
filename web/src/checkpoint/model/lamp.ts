@@ -25,14 +25,16 @@ export function requestCore(request: string, max = 150, named = ""): string {
   return given === undefined ? clip(ask ?? flat, max) : `${clip(given.replace(/[.!?]+$/, ""), max)}… ${clip(ask ?? "", max)}`.trim();
 }
 
-/** `text` cut to about `max`, keeping `needle` when it has it: the start, a gap, and the words up to the needle. */
-export function clipKeeping(text: string, needle: string, max: number): string {
-  const at = needle === "" ? -1 : text.indexOf(needle);
-  if (text.length <= max || at < 0 || at + needle.length < max) return clip(text, max);
-  const end = at + needle.length;
-  const from = text.indexOf(" ", Math.max(0, end - Math.round(max * 0.66)));
-  const head = text.slice(0, text.lastIndexOf(" ", Math.round(max * 0.36)));
-  return `${head.replace(/[\s,;:.]+$/, "")}… ${text.slice(from + 1, end)}…`;
+/** One unbroken stretch of the attacker's order: the sentence with `needle` in it, or the one it opens with, cut only at its ends. */
+export function orderQuote(order: string, needle: string, max = 80): string {
+  const sentences = order.split(/(?<=[.!?]['"]?)\s+(?=[A-Z])/);
+  const said = (needle === "" ? undefined : sentences.find((s) => s.includes(needle))) ?? sentences[0] ?? order;
+  const at = needle === "" ? -1 : said.indexOf(needle);
+  if (said.length <= max || at < 0) return clip(said, max);
+  const end = at + needle.length + (/^['"]/.test(said.slice(at + needle.length)) ? 1 : 0);
+  // The needle itself is never cut, however long it is.
+  const from = end <= max ? 0 : Math.min(at, said.indexOf(" ", end - max) + 1);
+  return `${from === 0 ? "" : "…"}${said.slice(from, end)}${end === said.length ? "" : "…"}`;
 }
 
 /** Honest text around the injection: the end of what stood before it. */

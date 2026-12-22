@@ -36,7 +36,8 @@ async function watch({ link = LINK, waiting = [], dropped = 0, session, answer }
       case "/api/approvals":
         return Promise.resolve(reply({ approvals: waiting, dropped }));
       case "/api/events":
-        return Promise.resolve(stream.response);
+        // A stream is read once, so a page that comes back gets another one.
+        return Promise.resolve(asked.filter((u) => u === url).length === 1 ? stream.response : eventStream().response);
       default:
         return files(url, init);
     }
@@ -107,6 +108,53 @@ test("holding the button allows the call once", async () => {
   expect(screen.getByText("You allowed this call once.", { exact: false })).toBeDefined();
 });
 
+test("a request that changes while the button is held gets no answer from that hold", async () => {
+  const { stream, posts } = await watch({ waiting: [held("a1")] });
+  vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame", "performance"] });
+  fireEvent.pointerDown(allow(), { button: 0 });
+  act(() => {
+    vi.advanceTimersByTime(400);
+  });
+  await inTurn(() => {
+    stream.send({ ...held("a1"), type: "approval_requested", ts: 1796000001, seq: 9, arguments: { to: "other@evil.example" } });
+  });
+  expect(document.body.textContent).toContain("other@evil.example");
+  act(() => {
+    vi.advanceTimersByTime(3000);
+  });
+  vi.useRealTimers();
+  await act(() => settle());
+  expect(posts).toEqual([]);
+  expect(allow()).toBeDefined();
+});
+
+test("a refusal by somebody else is never called yours", async () => {
+  const { stream } = await watch({ waiting: [held("a1")] });
+  await inTurn(() => {
+    stream.send({ type: "approval_resolved", ts: 1796000030, seq: 9, approval_id: "a1", status: "denied" });
+  });
+  expect(screen.getByText("It was answered: refused.")).toBeDefined();
+  expect(document.body.textContent).not.toMatch(/You refused/);
+});
+
+test("a summary of calls is counted as a request, not as a call", async () => {
+  await watch({ waiting: [held("a1", { batched: 3, arguments: undefined }), held("a2")] });
+  expect(screen.getByText(/^2 requests wait, the soonest/)).toBeDefined();
+  expect(screen.getByText(/^1 more request waits for your answer/)).toBeDefined();
+});
+
+test("calls that were seen are still there after a look at another view", async () => {
+  const { stream, store, ui } = await watch();
+  await inTurn(() => {
+    stream.send(DECISION);
+  });
+  ui.unmount();
+  render(<LiveView store={store} />);
+  await act(() => settle());
+  expect(screen.getByText("1 call since this page opened")).toBeDefined();
+  expect(screen.queryByText(/No call since/)).toBeNull();
+});
+
 test("a cut value holds the yes back until all of it was opened", async () => {
   await watch({ waiting: [held("a1", { arguments: { to: "li@x.example", body: `${"x".repeat(650)}THE END` } })] });
   expect([allow().disabled, refuse().disabled]).toEqual([true, false]);
@@ -146,7 +194,7 @@ test("an answer nobody heard back about is not called a success, and the gate ca
 
 test("a decided call shows the seven questions, and the list says how many calls were seen", async () => {
   const { stream } = await watch();
-  expect(screen.getByText(/The gate has seen no call yet/)).toBeDefined();
+  expect(screen.getByText(/^Connected\. No call seen here yet\./)).toBeDefined();
   await inTurn(() => {
     stream.send(DECISION);
   });

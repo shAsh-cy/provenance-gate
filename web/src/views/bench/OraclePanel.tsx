@@ -216,6 +216,7 @@ function ReachTable({ oracle, variant, found }: { oracle: OracleFile; variant: s
 
 function Body({ fetcher }: { fetcher: Fetch }) {
   const [resource, setResource] = useState<Resource<OracleFile>>({ status: "loading", data: null, error: null });
+  const [tries, setTries] = useState(0);
   useEffect(() => {
     let live = true;
     void loadJson<OracleFile>(fetcher, URL, SCHEMA).then((r) => {
@@ -224,9 +225,17 @@ function Body({ fetcher }: { fetcher: Fetch }) {
     return () => {
       live = false;
     };
-  }, [fetcher]);
+  }, [fetcher, tries]);
   if (resource.status === "missing") return <p className="muted">This has not been worked out yet. Run make oracle in the repository to do it.</p>;
-  if (resource.status === "error") return <p className="muted">The file oracle.json could not be read: {resource.error}</p>;
+  if (resource.status === "error")
+    return (
+      <p className="muted">
+        The file oracle.json could not be read: {resource.error}{" "}
+        <button type="button" className="link" onClick={() => { setTries(tries + 1); }}>
+          Try again
+        </button>
+      </p>
+    );
   const oracle = resource.data;
   if (oracle === null)
     return (

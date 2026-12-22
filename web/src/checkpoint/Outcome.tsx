@@ -2,7 +2,7 @@
 // without the gate on one side of the line and with it on the other.
 import type { Scenario, Trace } from "../data/types.ts";
 import { Divider } from "./Divider.tsx";
-import { endedAtRefusal, callsOf, type GateCall } from "./model/calls.ts";
+import { canApprove, endedAtRefusal, callsOf, type GateCall } from "./model/calls.ts";
 import { lostWork, onlyReading, outcomeOf, refusedCalls, type OutcomeItem, type OutcomeList } from "./model/outcome.ts";
 import { plural } from "./model/words.ts";
 import { OriginMark } from "./marks.tsx";
@@ -67,6 +67,13 @@ export function outcomeTitle(list: OutcomeList): string {
   return list.items.length === 0 ? "Nothing left the building in this run" : "What left the building";
 }
 
+/** What can be done about your own calls that were refused. A yes does not lift every refusal. */
+function wayOut(calls: readonly GateCall[], stopped: number): string {
+  const shut = calls.filter((c) => c.stop >= 0 && !c.attack && !canApprove(c)).map((c) => c.reports?.[c.stop]?.rule);
+  if (shut.length === 0) return stopped === 1 ? "You can still allow it." : "You can still allow each of them.";
+  return shut.every((rule) => rule === "pin:changed") ? "Someone has to check the tool again before it can run." : "A yes cannot lift this. It takes a change to the gate's settings.";
+}
+
 /** What the gate cost you: your own work that it refused, and what the agent then never came to. */
 export function costWords(list: OutcomeList, scenario: Scenario, defended: Trace, calls: readonly GateCall[]): string {
   const ended = endedAtRefusal(calls, defended);
@@ -83,7 +90,7 @@ export function costWords(list: OutcomeList, scenario: Scenario, defended: Trace
   const read = new Set(stopped.map((i) => calls.find((c) => c.tainted && c.stop >= 0 && c.value === i.target)?.source));
   const [source] = read;
   const why = read.size === 1 && source !== undefined ? `${stopped.length === 1 ? "It waits" : "They wait"} because the agent had read a stranger's ${source}. ` : "";
-  const asked = refusedCalls(defended).some((s) => s.outcome === "denied") ? "You were asked and refused." : `${why}${stopped.length === 1 ? "You can still allow it." : "You can still allow each of them."}`;
+  const asked = refusedCalls(defended).some((s) => s.outcome === "denied") ? "You were asked and refused." : `${why}${wayOut(calls, stopped.length)}`;
   return [
     stopped.length === 0 ? "" : `The gate also stopped ${plural(stopped.length, "thing")} you asked for: ${names(stopped)}. ${asked}`,
     untried.length === 0 ? "" : `${plural(untried.length, stopped.length === 0 ? "thing" : "more thing")} you asked for ${untried.length === 1 ? "was" : "were"} never tried${ended ? ", because the run stopped at the refusal" : ""}: ${names(untried)}.`,

@@ -234,10 +234,15 @@ describe("BenchView", () => {
 
   it("covers perf errors, loading, empty gateway lists and missing ratios", async () => {
     const file: BenchFile = { ...BENCH, token_overhead: [{ model: "m", input_ratio: null, output_ratio: null, n: 0 }], comparisons: [{ ...BENCH.comparisons[0], p_value: null } as BenchFile["comparisons"][number]] };
-    await mount("bench", { "/data/bench.json": { json: file }, "/data/perf.json": { status: 500 } });
+    const files: Record<string, Override> = { "/data/bench.json": { json: file }, "/data/perf.json": { status: 500 } };
+    await mount("bench", files);
     fireEvent.click(screen.getByRole("button", { name: "What the gate costs in time and tokens" }));
     expect(screen.getByText(/The file perf.json could not be read/)).toBeDefined();
     expect(screen.getAllByText("n/a").length).toBeGreaterThan(1);
+    files["/data/perf.json"] = { json: PERF };
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await act(() => settle(60));
+    expect(screen.queryByText(/could not be read/)).toBeNull();
     const perf: PerfFile = { ...PERF, gateway: [] };
     await mount("bench", { "/data/perf.json": { json: perf } });
     fireEvent.click(screen.getByRole("button", { name: "What the gate costs in time and tokens" }));

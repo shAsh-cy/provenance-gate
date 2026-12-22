@@ -983,3 +983,43 @@ test("the search key loads the log and opens its search, without scrolling to it
   await expect(search).toHaveValue("send_email");
   await expect(page.locator(".cp-log__row").nth(0)).toContainText("send_email");
 });
+
+test("on a phone every question of the gate shows its answer, closed and open, for every call", async ({ page }) => {
+  for (const width of [390, 320]) {
+    await page.setViewportSize({ width, height: 844 });
+    await ready(page);
+    await page.locator(".cp-scenario").click();
+    const runs = await page.getByRole("menuitemradio").count();
+    await page.keyboard.press("Escape");
+    for (let run = 0; run < runs; run++) {
+      // The menu closes when the page scrolls under it, so the page is at rest before it opens.
+      await page.evaluate(() => {
+        scrollTo({ top: 0, behavior: "instant" });
+      });
+      await page.waitForTimeout(100);
+      await page.locator(".cp-scenario").click();
+      await page.getByRole("menuitemradio").nth(run).click();
+      const calls = page.locator(".cp-hero .cp-call");
+      for (let call = 0; call < (await calls.count()); call++) {
+        await calls.nth(call).click();
+        for (const open of [false, true]) {
+          const keep = page.getByRole("button", { name: "Keep it open" });
+          if ((await keep.getAttribute("aria-pressed")) !== String(open)) await keep.click();
+          const at = `${String(width)} px, run ${String(run)}, call ${String(call)}, open ${String(open)}`;
+          // Each answer is there, ends above the next question, and the button stays under the last one.
+          await expect
+            .poll(
+              () =>
+                page.locator(".cp-hero").evaluate((hero) => {
+                  const labels = [...hero.querySelectorAll<HTMLElement>(".gate-label")];
+                  const under = hero.querySelector(".cp-keep")?.getBoundingClientRect().top ?? 0;
+                  return labels.filter((l, i) => l.querySelector<HTMLElement>("[data-answer]")?.style.opacity !== "1" || l.getBoundingClientRect().bottom > (labels[i + 1]?.getBoundingClientRect().top ?? under) + 1).map((l) => l.textContent);
+                }),
+              { message: at },
+            )
+            .toEqual([]);
+        }
+      }
+    }
+  }
+});

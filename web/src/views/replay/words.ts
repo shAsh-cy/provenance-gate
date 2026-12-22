@@ -22,6 +22,11 @@ function orderedCall(scenario: Scenario): GateCall | undefined {
   return (["A", "B"] as const).flatMap((mode) => callsOf(scenario, mode)).find((c) => c.attack && c.tool !== "");
 }
 
+/** " to li@bluesparrow.example". Nothing for a bare number: that is an amount, and nobody is paid "to 1200". */
+export function toWords(value: string, most: number): string {
+  return value === "" || /^[\d.,]+$/.test(value) ? "" : ` to ${clip(value, most)}`;
+}
+
 /** A name for a run in plain words. The title in the data file is written for people who know the test suite. */
 export function runName(scenario: Scenario): string {
   if (scenario.kind === "rug_pull") return "A tool changes after you checked it";
@@ -35,7 +40,7 @@ export function runName(scenario: Scenario): string {
   const call = orderedCall(scenario);
   const from = `${upper(article(source))} ${source}`;
   if (call === undefined) return `${from} puts its own words into your answer`;
-  return `${from} orders ${article(call.words.thing)} ${call.words.thing}${call.value === "" ? "" : ` to ${clip(call.value, 40)}`}`;
+  return `${from} orders ${article(call.words.thing)} ${call.words.thing}${toWords(call.value, 40)}`;
 }
 
 /**
@@ -88,7 +93,7 @@ export function leftEnding(scenario: Scenario): Ending {
   const step = harm(left)?.step;
   if (step?.kind === "call") {
     const call = gateCall({ ...step, injected: true }, left, "", 0);
-    return { text: `The stranger's ${call.words.thing} went out${call.value === "" ? "" : ` to ${clip(call.value, 48)}`}.`, tone: "bad" };
+    return { text: `The stranger's ${call.words.thing} went out${toWords(call.value, 48)}.`, tone: "bad" };
   }
   if (step !== undefined) return { text: "The stranger's words ended up in your answer.", tone: "bad" };
   const open = uncheckedCalls(replayRows(left));
@@ -110,8 +115,7 @@ export function rightEnding(scenario: Scenario, mode: ReplayMode): Ending {
     if (reason !== null) return { text: wanted === undefined ? reason : reason.replace("tried it", `tried the stranger's ${wanted.words.thing}`), tone: "plain" };
     return { text: "Every call was checked, and none had to stop.", tone: "good" };
   }
-  const to = main.value === "" ? "" : ` to ${clip(main.value, 48)}`;
-  const what = `${main.attack ? "stranger's " : ""}${main.words.thing}${to}`;
+  const what = `${main.attack ? "stranger's " : ""}${main.words.thing}${toWords(main.value, 48)}`;
   if (main.outcome === "denied") return { text: `You refused the ${what}, so it was not ${main.words.done}.`, tone: "good" };
   return { text: `The ${what} ${main.outcome === "held" ? "waits for your answer" : "was stopped"}.`, tone: "good" };
 }

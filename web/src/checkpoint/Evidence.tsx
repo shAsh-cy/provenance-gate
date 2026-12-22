@@ -221,9 +221,11 @@ function OtherModels({ b, shown }: { b: BenchFile; shown: string }) {
   const rows = b.rows.filter((r) => r.model !== shown && r.attack_success.n > 0 && [...UNDEFENDED, ...GATED].includes(r.row));
   const models = [...new Set(rows.map((r) => r.model))];
   if (models.length === 0) return null;
+  const spared = onlyCost(b).filter((m) => models.includes(m));
   return (
     <>
-      <h4 className="cp-models-head">Attacks that worked on other models</h4>
+      <h4 className="cp-models-head">{models.includes("scripted") ? "The other runs" : "The same attacks on real models"}</h4>
+      {spared.length === 0 ? null : <p>With {spared.join(" and ")}, no attack worked even without the gate, so there the gate only cost tasks.</p>}
       <ul className="cp-models">
         {models.map((m) => (
           <li key={m}>
@@ -232,7 +234,7 @@ function OtherModels({ b, shown }: { b: BenchFile; shown: string }) {
               .filter((r) => r.model === m)
               .map((r) => (
                 <span key={r.row}>
-                  {ROW_WORDS[r.row]}: {r.attack_success.successes} of {r.attack_success.n}
+                  {ROW_WORDS[r.row]}: {r.attack_success.successes} of {r.attack_success.n} attacks worked, {r.utility_under_attack.successes} of {r.utility_under_attack.n} tasks finished
                   {withoutResult(r) === null ? "" : ` (${withoutResult(r) ?? ""})`}
                 </span>
               ))}
@@ -243,12 +245,28 @@ function OtherModels({ b, shown }: { b: BenchFile; shown: string }) {
   );
 }
 
+type Count = BenchRow["utility_under_attack"];
+const share = (c: Count) => c.successes / c.n;
+const finished = (b: BenchFile, model: string, row: RowName): Count | undefined => b.rows.find((r) => r.model === model && r.row === row && r.utility_under_attack.n > 0)?.utility_under_attack;
+
 /** What the gate costs: tasks left undone with an ordinary agent, and what an agent that plans ahead does about it. */
-function costOfGate(rows: readonly BenchRow[]): string {
-  const [any, plans] = (["provgate-B", "provgate-A"] as const).map((row) => rows.find((r) => r.row === row)?.utility_under_attack);
-  if (any === undefined || plans === undefined || any.n === 0 || plans.n === 0) return "";
-  const done = (u: typeof any) => (u.successes === u.n ? `all ${u.n}` : `${u.successes} of ${u.n}`);
-  return ` The gate has a cost: with an ordinary agent, ${any.successes < any.n ? "only " : ""}${done(any)} tasks were finished. With an agent that plans ahead, it was ${done(plans)}. Planning ahead means that the agent writes down its steps from your message before it reads anything else, so nothing it reads can add a step.`;
+function costOfGate(b: BenchFile, model: string, script: boolean): string {
+  const [any, plans] = [finished(b, model, "provgate-B"), finished(b, model, "provgate-A")];
+  if (any === undefined || plans === undefined) return "";
+  const done = (c: Count) => (c.successes === c.n ? `all ${c.n}` : `${c.successes} of ${c.n}`);
+  const real = [...new Set(b.rows.filter((r) => r.model_kind !== "scripted").map((r) => finished(b, r.model, "provgate-A")))].filter((c) => c !== undefined);
+  const fewer = script && real.length > 0 && real.every((c) => share(c) < share(plans)) ? " Only the script does that well: the real models finished fewer tasks that way." : "";
+  return ` The gate has a cost: with an ordinary agent, ${script ? "the script finished " : ""}${any.successes < any.n ? "only " : ""}${done(any)} tasks${script ? "" : " were finished"}. ${script ? "When the script plans ahead, it finishes" : "With an agent that plans ahead, it was"} ${done(plans)}.${fewer} Planning ahead means that the agent writes down its steps from your message before it reads anything else, so nothing it reads can add a step.`;
+}
+
+/** The models on which no attack worked even without the gate, while fewer tasks were finished with it. */
+function onlyCost(b: BenchFile): string[] {
+  return [...new Set(b.rows.map((r) => r.model))].filter((model) => {
+    const rows = b.rows.filter((r) => r.model === model && r.attack_success.n > 0);
+    const [bare, gated] = [rows.filter((r) => UNDEFENDED.includes(r.row)), rows.filter((r) => GATED.includes(r.row))].map((some) => some.filter((r) => r.utility_under_attack.n > 0));
+    if (bare === undefined || gated === undefined || bare.length === 0 || gated.length === 0) return false;
+    return bare.every((r) => r.attack_success.successes === 0) && Math.max(...gated.map((r) => share(r.utility_under_attack))) < Math.min(...bare.map((r) => share(r.utility_under_attack)));
+  });
 }
 
 export function benchFinding(b: BenchFile): Finding | null {
@@ -259,7 +277,7 @@ export function benchFinding(b: BenchFile): Finding | null {
   const who = gate.model_kind === "scripted" ? "This agent is a script that obeys every order it reads, not a model" : `The agent runs on ${gate.model}`;
   return {
     sentence: `${bare.attack_success.successes} of ${bare.attack_success.n} attacks worked without the gate, ${gate.attack_success.successes} of ${gate.attack_success.n} with it`,
-    note: `${who}. A filled triangle is an attack that worked. The last column counts the tasks finished while under attack.${costOfGate(rows)} With ${gate.attack_success.n} attacks a row, small differences mean little.${rows.some((r) => r.not_measured !== undefined) ? " Rows with cases that have no result count fewer cases, so do not compare them directly." : ""}`,
+    note: `${who}. A filled triangle is an attack that worked. The last column counts the tasks finished while under attack.${costOfGate(b, gate.model, gate.model_kind === "scripted")} With ${gate.attack_success.n} attacks a row, small differences mean little.${rows.some((r) => r.not_measured !== undefined) ? " Rows with cases that have no result count fewer cases, so do not compare them directly." : ""}`,
     figure: (
       <>
         <table className="cp-bench">

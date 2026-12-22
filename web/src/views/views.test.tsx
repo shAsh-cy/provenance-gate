@@ -1,5 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { EvidenceFile, GraphNode, PerfFile, Scenario, ScenarioFile } from "../data/types.ts";
 import { BENCH, EVIDENCE, PERF, SCENARIOS, fixtureFetch, makeStore, must, settle, shipped, type Override } from "../testing.ts";
 import { EvidenceStrip, formatMs, latencyDetail, latencyText, runsText } from "./EvidenceStrip.tsx";
@@ -11,7 +11,7 @@ import { alignedReplay } from "../data/align.ts";
 import { NODE_H, NODE_W } from "../data/layout.ts";
 import { ReplayView, stepScrollTop } from "./ReplayView.tsx";
 import { recordedModels } from "./common.tsx";
-import { SIDES_DIFFER, gapWords, leftEnding, lineOf, modeNote, readingWords, rightEnding, runName, sideItems, storyOf, valueWords } from "./replay/words.ts";
+import { SIDES_DIFFER, gapWords, leftEnding, lineOf, modeNote, readingWords, rightEnding, runName, sideItems, storyOf, toWords, valueWords } from "./replay/words.ts";
 import { checkedText } from "./ReplayInspector.tsx";
 
 async function mount(view: "replay" | "flow", overrides: Record<string, Override> = {}, scenarioId: string | null = null) {
@@ -350,6 +350,8 @@ describe("ReplayView", () => {
     expect(leftEnding(approval).text).toMatch(/ran with no check/);
     expect(leftEnding({ ...approval, left: { ...approval.left, steps: [] } }).text).toBe("Nothing checked the calls here.");
     expect(rightEnding(approval, "B").text).not.toMatch(/stranger/);
+    // An amount is not a receiver.
+    expect([toWords("1200", 48), toWords("", 48), toWords("li@x.example", 48)]).toEqual(["", "", " to li@x.example"]);
   });
 
   it("never calls an unknown origin yours", () => {
@@ -609,7 +611,7 @@ describe("EvidenceStrip", () => {
     store.start();
     const ui = render(<EvidenceStrip store={store} />);
     await act(() => settle());
-    return ui;
+    return { ...ui, store };
   }
 
   const items = () => screen.getAllByRole("listitem").map((i) => i.textContent);
@@ -647,10 +649,16 @@ describe("EvidenceStrip", () => {
     expect(items()).toEqual(["17 of 17 planted bugs caught", "24 properties tested", "1 test run", "Adds 1.50 ms to a call"]);
     fireEvent.click(button("How?"));
     expect(screen.getByText(/a date that was not recorded/)).toBeDefined();
-    for (const broken of [{ status: 404 }, { status: 500 }]) {
-      await strip(broken);
-      expect(screen.getByText(/The evidence has not been generated yet/)).toBeDefined();
-    }
+    await strip({ status: 404 });
+    expect(screen.getByText(/The evidence has not been generated yet/)).toBeDefined();
+    expect(screen.queryByText("Try again")).toBeNull();
+    const { store } = await strip({ status: 500 });
+    expect(screen.getByText(/The file evidence\.json could not be read/)).toBeDefined();
+    expect(screen.queryByText(/not been generated/)).toBeNull();
+    const reload = vi.spyOn(store, "reload");
+    fireEvent.click(button("Try again"));
+    expect(reload).toHaveBeenCalledWith("evidence");
+    await act(() => settle());
     await strip({ pending: true });
     expect(screen.getByLabelText("Loading evidence")).toBeDefined();
   });

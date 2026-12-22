@@ -279,7 +279,7 @@ export class GateEngine {
     for (const s of this.sheets) s.room = s.title.offsetHeight + s.answer.offsetHeight + 10;
     const label = this.sheets[this.state.call?.stop ?? -1]?.label;
     const width = this.root.clientWidth || 780;
-    // Beside the text there is room for every answer; on a phone only the refusing sheet's is sure to fit.
+    // Beside the text there is room for every answer; on a phone the stack makes the room as it is drawn.
     const step = width < 560 ? this.sheets[this.state.call?.stop ?? -1]?.room : Math.max(...this.sheets.map((s) => s.room));
     this.stage = stageFor(width, this.root.clientHeight || 660, step);
     // Under the text of a waiting call the gate is as high as its answers need, so the queue follows it at once.
@@ -405,8 +405,8 @@ export class GateEngine {
     sheetCentres(stage, open.v, focus.v, centres);
     if (stage.narrow) keepRoom(centres, stop, this.sheets[stop]?.room ?? 0);
     if (this.room > 0) makeRoom(centres, stop, this.room, stage.narrow ? 0 : 0.4);
-    // A person who has to answer reads every sheet, so every answer gets its place.
-    if (this.state.waiting) giveRooms(centres, this.sheets.map((s, i) => (i === stop ? Math.max(s.room, this.room) : s.room)));
+    // A person who has to answer reads every sheet, and on a phone nothing opens the stack, so every answer gets its place.
+    if (this.state.waiting || stage.narrow) giveRooms(centres, this.sheets.map((s, i) => (i === stop ? Math.max(s.room, this.room) : s.room)));
 
     const turn = ((45 + this.yaw.v) * Math.PI) / 180;
     const c = (Math.cos(turn) * stage.side) / 100;

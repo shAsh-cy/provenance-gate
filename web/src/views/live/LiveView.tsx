@@ -9,13 +9,14 @@ import { LiveBody } from "../../checkpoint/Live.tsx";
 import type { GateCall } from "../../checkpoint/model/calls.ts";
 import { liveCalls, type LiveCall } from "../../checkpoint/model/live.ts";
 import { longAnswer } from "../../checkpoint/model/answers.ts";
-import { clip, plural } from "../../checkpoint/model/words.ts";
+import { plural } from "../../checkpoint/model/words.ts";
 import { disguiseWarning, isWaiting, requestKey } from "../../state/approvals.ts";
 import { Waiting, useOpened } from "../../checkpoint/Waiting.tsx";
 import { Decide, Gaps, Verdict, deadline, useLine } from "../../checkpoint/Watching.tsx";
 import { Button } from "../../components/index.ts";
 import type { AppStore } from "../../state/appStore.ts";
 import { useStore } from "../../store.ts";
+import { toWords } from "../replay/words.ts";
 import { Questions } from "../Questions.tsx";
 import COMMANDS from "./commands.json";
 import "./live.css";
@@ -23,9 +24,12 @@ import "./live.css";
 /** Lines in the list before "See all". */
 const LINES = 12;
 
-function waitingWords(waiting: number, seen: number): string {
+/** A summary stands for calls that it does not name, so it is a request and not a call. */
+const isCall = ({ carries }: LiveCall) => (carries?.standsFor ?? 0) === 0;
+
+function waitingWords(waiting: number, word: string, seen: number): string {
   if (waiting === 0) return `${plural(seen, "call")} since this page opened`;
-  return `${plural(waiting, "call")} ${waiting === 1 ? "waits" : "wait"}, the soonest to run out at the top`;
+  return `${plural(waiting, word)} ${waiting === 1 ? "waits" : "wait"}, the soonest to run out at the top`;
 }
 
 /** A line of the list with the worst that is known about its call, so that nobody has to open it to learn that. */
@@ -40,10 +44,10 @@ function warned({ call, approval, carries }: LiveCall): GateCall {
 
 /** The answer in one sentence that names the call. Who refused is only said when it was you. */
 function answered(line: LiveCall): LiveCall {
-  const { call, approval, answer, carries } = line;
+  const { call, approval, answer } = line;
   // A summary stands for calls that it does not name, so its shared words stay.
-  if (approval?.status !== "denied" || approval.by !== "you" || answer === null || (carries?.standsFor ?? 0) > 0) return line;
-  const to = call.value === "" ? "" : ` to ${clip(call.value, 48)}${call.receivers.length > 1 ? ` and ${String(call.receivers.length - 1)} more` : ""}`;
+  if (approval?.status !== "denied" || approval.by !== "you" || answer === null || !isCall(line)) return line;
+  const to = toWords(call.value, 48) === "" ? "" : `${toWords(call.value, 48)}${call.receivers.length > 1 ? ` and ${String(call.receivers.length - 1)} more` : ""}`;
   return { ...line, answer: { ...answer, detail: `You refused the ${call.words.thing}${call.receivers.length === 0 ? "" : to}, so it was not ${call.words.done}.` } };
 }
 
@@ -59,7 +63,7 @@ function Calls({ store }: { store: AppStore }) {
       <>
         <p role="status">
           {missing === 0 && (link?.dropped ?? 0) === 0
-            ? "Connected. The gate has seen no call yet. Ask your agent to do something."
+            ? "Connected. No call seen here yet. Ask your agent to do something."
             : "Connected. There is no call yet that this page can show, but it does not know of every one."}
         </p>
         {gaps}
@@ -71,9 +75,11 @@ function Calls({ store }: { store: AppStore }) {
   const failure = request === undefined ? undefined : failures[request.approval_id];
   const calls = lines.map(warned);
   const shown = calls[lines.indexOf(line)] ?? call;
-  const waiting = lines.filter((l) => l.approval !== null && isWaiting(l.approval.status)).length;
+  const open = lines.filter((l) => l.approval !== null && isWaiting(l.approval.status));
+  const word = open.every(isCall) ? "call" : "request";
+  const waiting = open.length;
   const others = waiting - (waits ? 1 : 0);
-  const until = request === undefined || !waits || (carries?.standsFor ?? 0) > 0 ? null : deadline(request.expires_at);
+  const until = request === undefined || !waits || !isCall(line) ? null : deadline(request.expires_at);
   const top = calls.slice(0, LINES);
   const refusal = call.reports?.[call.stop];
   return (
@@ -109,7 +115,7 @@ function Calls({ store }: { store: AppStore }) {
       <section className="live__list" aria-label="Every call">
         {others === 0 ? null : (
           <p role="status">
-            {others === 1 ? "1 more call waits" : `${plural(others, "more call")} wait`} for your answer.{" "}
+            {others === 1 ? `1 more ${word} waits` : `${plural(others, `more ${word}`)} wait`} for your answer.{" "}
             {waits ? null : (
               <button type="button" className="link" onClick={next}>
                 Go to the next one
@@ -125,7 +131,7 @@ function Calls({ store }: { store: AppStore }) {
             choose(c.id);
           }}
           label="Latest calls"
-          caption={waitingWords(waiting, Math.max(live.decisionsSeen, calls.length))}
+          caption={waitingWords(waiting, word, Math.max(live.decisionsSeen, lines.filter(isCall).length))}
         />
         {gaps}
       </section>

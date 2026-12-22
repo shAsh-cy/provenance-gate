@@ -215,7 +215,12 @@ export function PerfPanel({ store, bench }: { store: AppStore; bench: BenchFile 
           ) : perf.status === "missing" ? (
             <p className="muted">The time has not been measured yet. Run make perf in the repository to measure it.</p>
           ) : perf.status === "error" ? (
-            <p className="muted">The file perf.json could not be read: {perf.error}</p>
+            <p className="muted">
+              The file perf.json could not be read: {perf.error}{" "}
+              <button type="button" className="link" onClick={() => void store.reload("perf")}>
+                Try again
+              </button>
+            </p>
           ) : (
             <p className="muted" aria-busy="true">
               Loading the time measurements

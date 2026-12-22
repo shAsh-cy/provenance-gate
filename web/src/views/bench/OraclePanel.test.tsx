@@ -111,7 +111,13 @@ describe("OraclePanel", () => {
     await open(fixtureFetch());
     expect(screen.getByText(/This has not been worked out yet/)).toBeDefined();
     cleanup();
-    await open(fixtureFetch({ "/data/oracle.json": { json: { ...ORACLE, schema: "other" } } }));
+    expect(screen.queryByText("Try again")).toBeNull();
+    const files = { "/data/oracle.json": { json: { ...ORACLE, schema: "other" } } };
+    await open(fixtureFetch(files));
     expect(screen.getByText(/does not declare schema provgate.oracle\/1/)).toBeDefined();
+    files["/data/oracle.json"] = { json: ORACLE };
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await act(() => settle(30));
+    expect(screen.getByRole("img", { name: /What the rules allow at best/ })).toBeDefined();
   });
 });

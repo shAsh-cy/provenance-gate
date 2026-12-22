@@ -412,6 +412,46 @@ test("a lost console is reported and tried again with growing pauses", async () 
   s.client.stop();
 });
 
+test("a new start keeps the calls and answers that this page has seen", async () => {
+  let streams = 0;
+  const before = eventStream();
+  const after = eventStream();
+  const s = await waiting({ "/api/events": () => (streams++ === 0 ? before.response : after.response) });
+  before.send(DECISION);
+  before.send({ type: "approval_resolved", ts: 2, seq: 3, approval_id: "a1", status: "approved" });
+  await settle();
+  s.client.stop();
+  s.at.list = [];
+  void s.client.start();
+  await settle();
+  expect(streams).toBe(2);
+  expect(s.now()?.live).toMatchObject({ decisionsSeen: 1, decisions: [{ decision_id: DECISION.decision_id }] });
+  expect(s.seen().status).toBe("approved");
+  // It may have been used while nobody looked, so its end does not say that it was not.
+  after.send({ type: "approval_resolved", ts: 3, seq: 4, approval_id: "a1", status: "expired" });
+  await settle();
+  expect(s.now()?.live.approvals[0]).toMatchObject({ status: "expired", end: "unknown" });
+  s.client.stop();
+});
+
+test.each([
+  ["silent", () => Promise.reject(new TypeError("network"))],
+  ["replaced by another server", () => Promise.resolve(json({}, 404))],
+])("a console that was there and is %s at the next start is lost, not absent, and is tried again", async (_, gone) => {
+  let up = true;
+  const s = stub({ "/api/session": () => (up ? json(SESSION) : gone()), "/api/events": () => eventStream().response });
+  void s.client.start();
+  await settle();
+  expect(s.now()?.phase).toBe("ready");
+  s.client.stop();
+  up = false;
+  void s.client.start();
+  await settle();
+  expect(s.now()?.phase).toBe("lost");
+  expect(s.waits.slice(0, 3)).toEqual([1000, 2000, 4000]);
+  s.client.stop();
+});
+
 test("a session that ends during the stream locks the page", async () => {
   const s = stub({ "/api/session": () => json(SESSION), "/api/events": () => json({ error: "no_session" }, 401) });
   await s.client.start();

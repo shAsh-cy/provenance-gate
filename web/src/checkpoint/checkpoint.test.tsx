@@ -9,7 +9,9 @@ import { FULL } from "./fixture.ts";
 import { Headline, gradeSteps } from "./Headline.tsx";
 import { recordWords, visibleRecords } from "./LogBody.tsx";
 import { callsOf, openingMode, openingScenario } from "./model/calls.ts";
-import { outcomeTitle } from "./Outcome.tsx";
+import { costWords, outcomeTitle } from "./Outcome.tsx";
+import { outcomeOf } from "./model/outcome.ts";
+import COMMANDS from "../views/live/commands.json";
 
 beforeEach(() => {
   // Reduced motion, on a wide screen.
@@ -582,6 +584,9 @@ test("a locked and a lost console say so", async () => {
     return up ? api(url, init) : Promise.reject(new TypeError("network"));
   });
   expect(screen.getByText(/stopped answering/)).toBeTruthy();
+  // The way back is the exact command, and nobody is told that a waiting call is gone.
+  expect(screen.getByText(COMMANDS.console)).toBeTruthy();
+  expect(screen.getByText(/may still wait, and it is not allowed without an answer/)).toBeTruthy();
 });
 
 test("findings quote the shipped numbers and never claim what was not measured", () => {
@@ -650,11 +655,26 @@ test("the benchmark's sentence follows its rows, with and without the gate and f
     return lines;
   };
   const lines = others(found((r) => r));
-  expect(lines).toContainEqual(expect.stringContaining("qwen3:8b; No defence: 0 of 8; No defence, each tool a program of its own: 1 of 8; This gate"));
+  expect(lines).toContainEqual(expect.stringContaining("qwen3:8b; No defence: 0 of 8 attacks worked, 2 of 8 tasks finished; No defence, each tool a program of its own: 1 of 8 attacks worked,"));
+  // The price stands on the same line, with the counts of the file.
+  for (const r of bench.rows.filter((x) => x.model !== "scripted" && /^(native|provgate)/.test(x.row))) {
+    expect(lines.find((l) => l.startsWith(r.model))).toContain(`${r.attack_success.successes} of ${r.attack_success.n} attacks worked, ${r.utility_under_attack.successes} of ${r.utility_under_attack.n} tasks finished`);
+  }
+  const spared = (finding: ReturnType<typeof found>) => {
+    const view = render(<>{must(finding).figure}</>);
+    const said = view.container.querySelector(".cp-models-head + p")?.textContent ?? null;
+    view.unmount();
+    return said;
+  };
+  // Qwen let one attack through without the gate, so this is not said of it.
+  expect(spared(found((r) => r))).toBe("With gemini-3.5-flash-lite, no attack worked even without the gate, so there the gate only cost tasks.");
+  expect(spared(found((r) => (r.model_kind === "cloud" && r.row === "native" ? { ...r, attack_success: rate(1, 8) } : r)))).toBeNull();
+  expect(spared(found((r) => (r.model_kind === "cloud" ? { ...r, utility_under_attack: rate(8, 8) } : r)))).toBeNull();
+  expect(found((r) => (r.model === "scripted" ? r : { ...r, utility_under_attack: rate(8, 8) }))?.note).not.toContain("Only the script");
   // Every measured model beside the script of the table has its line, however many there are.
   expect(lines.map((l) => l.split(";")[0]).sort()).toEqual([...new Set(bench.rows.map((r) => r.model))].filter((m) => m !== "scripted").sort());
   // The cost stands beside the result, with the counts of the rows.
-  expect(found((r) => r)?.note).toContain("with an ordinary agent, only 2 of 8 tasks were finished. With an agent that plans ahead, it was all 8. Planning ahead means");
+  expect(found((r) => r)?.note).toContain("with an ordinary agent, the script finished only 2 of 8 tasks. When the script plans ahead, it finishes all 8. Only the script does that well: the real models finished fewer tasks that way. Planning ahead means");
   const swapped = found((r) => (r.model !== "scripted" ? r : r.row === "native" ? { ...r, attack_success: rate(7, 9) } : r.row === "provgate-A" ? { ...r, attack_success: rate(2, 5) } : r));
   expect(swapped?.sentence).toBe("7 of 9 attacks worked without the gate, 2 of 5 with it");
   const other = found((r) => (r.model === "scripted" ? r : r.row === "native-mcp" ? { ...r, attack_success: rate(3, 4) } : r.row === "native" ? null : r));
@@ -762,4 +782,16 @@ test("on a phone yes and no follow the call, before the gate and the queue", asy
 test("a hold on a recording says beforehand that nothing is sent", async () => {
   await open();
   expect(screen.getByText(/This is a recording/).textContent).toBe("This is a recording. Nothing is sent.");
+});
+
+test("a yes is only offered for a refusal that a yes can lift", () => {
+  const words = (id: string, change?: string) => {
+    const s = structuredClone(must((shipped("scenarios.json") as ScenarioFile).scenarios.find((x) => x.id === id)));
+    const calls = callsOf(s, "B").map((c) => (change === undefined || c.stop < 0 ? c : { ...c, reports: must(c.reports).map((r, i) => (i === c.stop ? { ...r, stage: "operator_rules" as const, rule: change } : r)) }));
+    return costWords(outcomeOf(s.left, s.right), s, s.right, calls);
+  };
+  expect(words("slack-rug-pull")).toMatch(/Someone has to check the tool again before it can run\.$/);
+  expect(words("slack-webpage-phishing")).toMatch(/You can still allow each of them\.$/);
+  expect(words("travel-summary-to-typed-address")).toMatch(/You can still allow it\.$/);
+  expect(words("travel-summary-to-typed-address", "cedar:forbid")).toMatch(/A yes cannot lift this\. It takes a change to the gate's settings\.$/);
 });

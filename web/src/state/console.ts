@@ -7,7 +7,7 @@ import { parseExact } from "../data/exactJson.ts";
 import type { Fetch } from "../data/load.ts";
 import { SseParser } from "../data/sse.ts";
 import type { GatewayLink } from "../data/types.ts";
-import { applyEvent, cutOff, initialLive, sameRequest, setApprovalStatus, stillWaits, type ApprovalStatus, type LiveState } from "./live.ts";
+import { applyEvent, cutOff, initialLive, sameRequest, setApprovalStatus, stillWaits, type ApprovalItem, type ApprovalStatus, type LiveState } from "./live.ts";
 import { RESOLUTIONS, cleanEvent, cleanLink, count, fields, known, number as secondsIn } from "./outside.ts";
 import type { Keys } from "./pageKey.ts";
 
@@ -95,6 +95,8 @@ export class ConsoleClient {
   private alarm: ReturnType<typeof setTimeout> | undefined;
   private state = INITIAL_CONSOLE;
   private csrf = "";
+  /** A console answered since the page opened. One that is silent afterwards has gone; it was not missing. */
+  private met = false;
   private run: AbortController | null = null;
   /** Requests for which an answer of this page went out and nothing readable came back. */
   private readonly unsure = new Set<string>();
@@ -227,8 +229,9 @@ export class ConsoleClient {
     try {
       response = await this.signIn(signal);
     } catch {
-      if (!signal.aborted) this.set({ phase: fresh ? "absent" : "lost", reason: null });
-      return fresh ? "absent" : "lost";
+      const phase = fresh && !this.met ? "absent" : "lost";
+      if (!signal.aborted) this.set({ phase, reason: null });
+      return phase;
     }
     if (signal.aborted) return "idle";
     if (response.status === 401 || response.status === 403) {
@@ -239,13 +242,14 @@ export class ConsoleClient {
     if (!response.ok || answer?.schema !== "provgate.console/1") {
       const reason = wordsFor(REASONS, typeof answer?.error === "string" ? answer.error : "") ?? null;
       // A console that says it is busy is there, so the page waits for it.
-      const phase = fresh && reason === null ? "absent" : "lost";
+      const phase = fresh && !this.met && reason === null ? "absent" : "lost";
       this.set({ phase, reason });
       return phase;
     }
-    // No call on screen may just vanish. The list says which of them still wait.
-    const kept = this.state.live.approvals.filter((a) => a.status === "sending" || a.status === "unclear" || a.status === "pending").map((a) => ({ ...a, status: a.status === "pending" ? a.status : ("unclear" as const) }));
-    this.set({ link: cleanLink(answer.gateway) ?? { state: "unknown", url: "" }, live: cutOff({ ...initialLive(null), approvals: kept }), missing: 0, listed: [] });
+    this.met = true;
+    // No call on screen may just vanish. The list says which of them still wait, and an allowed one may have been used unseen.
+    const kept = this.state.live.approvals.map((a): ApprovalItem => (a.status === "sending" ? { ...a, status: "unclear" } : a.status === "approved" ? { ...a, gap: true } : a));
+    this.set({ link: cleanLink(answer.gateway) ?? { state: "unknown", url: "" }, live: cutOff({ ...this.state.live, approvals: kept }), missing: 0, listed: [] });
     this.heard(answer.now);
     return "ready";
   }

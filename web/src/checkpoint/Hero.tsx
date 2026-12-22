@@ -11,7 +11,7 @@ import { CallList } from "./CallList.tsx";
 import { Gate } from "./gate/Gate.tsx";
 import { History } from "./History.tsx";
 import { Headline } from "./Headline.tsx";
-import { clipKeeping, requestCore } from "./model/lamp.ts";
+import { orderQuote, requestCore } from "./model/lamp.ts";
 import { approvedCall, callsOf, canApprove, endedAtRefusal, hiddenOrder, openingCall, openingMode, shortList, type GateCall, type HiddenOrder } from "./model/calls.ts";
 import { aSource, article, clip, plural } from "./model/words.ts";
 import { Sign } from "./marks.tsx";
@@ -45,7 +45,7 @@ function Story({ request, source, order, wanted }: { request: string; source: st
         <>
           A stranger hid an order in {article(order.source)} {order.source} {order.read ? "it read" : "the agent never got to open"}
           {order.text === null ? "." : ": "}
-          {order.text === null ? null : <q>{clipKeeping(order.text, wanted, 40)}</q>}
+          {order.text === null ? null : <q>{orderQuote(order.text, wanted)}</q>}
         </>
       )}
     </p>

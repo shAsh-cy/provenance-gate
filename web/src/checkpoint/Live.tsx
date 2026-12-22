@@ -94,7 +94,17 @@ export function LiveBody({ store, children }: { store: AppStore; children: React
         </>
       );
     case "lost":
-      return <p role="alert">{reason ?? "The console stopped answering, so nothing here is current."} This page keeps trying.</p>;
+      return (
+        <>
+          <p role="alert">{reason ?? "The console stopped answering, so nothing here is current, and no answer can be sent from this page."} This page keeps trying to reach the console.</p>
+          <p>
+            Look at the terminal in which you started the console. If it has stopped, start it again, then open the new link that it prints in this browser. A call that was waiting for you may still wait, and it is not allowed without an answer.
+          </p>
+          <Steps>
+            <Command text={COMMANDS.console}>Start the console.</Command>
+          </Steps>
+        </>
+      );
     case "ready":
       return link?.state === "connected" ? children : <LinkProblem link={link ?? { state: "connecting", url: "" }} />;
   }

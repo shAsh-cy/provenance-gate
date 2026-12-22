@@ -151,7 +151,14 @@ export function EvidenceStrip({ store }: { store: AppStore }) {
     <footer className="evidence" aria-label="Evidence">
       {resource.status === "ready" && resource.data !== null ? (
         <Strip evidence={resource.data} bench={bench} perf={perf} quiet={quiet} />
-      ) : resource.status === "missing" || resource.status === "error" ? (
+      ) : resource.status === "error" ? (
+        <p>
+          The file evidence.json could not be read: {resource.error}{" "}
+          <button type="button" className="link" onClick={() => void store.reload("evidence")}>
+            Try again
+          </button>
+        </p>
+      ) : resource.status === "missing" ? (
         <p>The evidence has not been generated yet. It appears here after the test, mutant and benchmark runs.</p>
       ) : (
         <div className="evidence__busy" role="status" aria-busy="true" aria-label="Loading evidence">
