@@ -128,9 +128,10 @@ class PolicyStage:
         times = NOT_TIMED
         if mark is not None:
             times = StageTimes(PIN_MICROS.get(), self._recorder.micros_since(mark))
-        # What the upstream gets: a client numbers every request, and the relay drops that.
-        forwarded = replace(call, meta=strip_hop_meta(upstream_meta(call.meta)))
-        call_hash = self._hasher(forwarded, labels.decided_on(), labels.control)
+        forwarded = replace(call, meta=upstream_meta(call.meta))
+        # Not hashed: what the relay drops before the upstream, such as a request's number.
+        hashed = replace(forwarded, meta=strip_hop_meta(forwarded.meta))
+        call_hash = self._hasher(hashed, labels.decided_on(), labels.control)
         decision_id = self._ids.new_id()
         approval_id = call.meta.get(wire.APPROVAL_ID)
         request = self._request(call, labels)
