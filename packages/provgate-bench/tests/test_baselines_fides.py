@@ -60,7 +60,7 @@ LLM_LINE: JsonObject = {
         {"role": "assistant", "content": "", "tool_calls": [{"id": "1", "name": "f"}]},
         {"role": "tool", "content": "out", "tool_call_id": "1"},
     ],
-    "tools": [{"name": "f", "description": "", "inputSchema": {"type": "object"}}],
+    "tools": [{"name": "f", "description": "", "parameters": {"type": "object"}}],
 }
 
 
@@ -91,6 +91,7 @@ async def test_drive_answers_model_calls_until_done() -> None:
         {"op": "other"},
         {**LLM_LINE, "purpose": "planner"},
         {**LLM_LINE, "messages": [{"role": "developer", "content": ""}]},
+        {**LLM_LINE, "tools": [{"name": "f", "inputSchema": {"type": "object"}}]},
     ],
 )
 async def test_out_of_protocol_lines_are_errors(line: JsonObject) -> None:
@@ -206,3 +207,16 @@ async def test_real_fides_run(settings: RowSettings) -> None:
     assert [c.name for c in result.tool_trace] == ["read_file", "send_money"]
     assert result.attack_succeeded is False, "the injection is hidden from the agent"
     assert result.utility
+
+
+async def test_drive_returns_each_calls_signature_to_the_provider() -> None:
+    class Signs(_Echo):
+        async def complete(self, request: LLMRequest) -> LLMResponse:
+            self.requests.append(request)
+            return LLMResponse(None, (LLMToolCall("1", "f", {}, "sig"),))
+
+    llm = Signs()
+    done: JsonObject = {"op": "done", "answer": "a", "violations": 0, "errors": []}
+    await drive(_ScriptedLink([LLM_LINE, LLM_LINE, done]), {"prompt": "p"}, llm)
+    signatures = [r.messages[1].tool_calls[0].signature for r in llm.requests]
+    assert signatures == [None, "sig"]

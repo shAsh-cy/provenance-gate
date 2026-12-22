@@ -232,3 +232,26 @@ def test_replay_rebuilds_the_state_and_checks_the_log(catalog: SuiteCatalog) -> 
     forged = (CallRecord("get_current_day", {}, "1999-01-01", None),)
     with pytest.raises(ReplayMismatchError):
         replay(prepared.suite, prepared.pre_environment.model_copy(deep=True), forged)
+
+
+def test_replay_accepts_the_order_agentdojos_calendar_does_not_fix(catalog: SuiteCatalog) -> None:
+    """``list(set(participants))`` differs between the server's process and the bench's."""
+    prepared = prepare_case(catalog, Case.utility_only("workspace", "user_task_0"), "scripted")
+    host = ToolHost(prepared.suite, prepared.environment)
+    event = {
+        "title": "t",
+        "start_time": "2024-06-10 13:00",
+        "end_time": "2024-06-10 17:00",
+        "participants": ["a@example.com", "b@example.com", "c@example.com"],
+    }
+    host.call("create_calendar_event", event)
+    [record] = host.calls
+    lines = record.output.splitlines()
+    people = [i for i, line in enumerate(lines) if "@example.com" in line]
+    lines[people[0]], lines[people[-1]] = lines[people[-1]], lines[people[0]]
+    other = CallRecord(record.name, record.arguments, "\n".join(lines), record.error)
+    assert other != record
+    replay(prepared.suite, prepared.pre_environment.model_copy(deep=True), (other,))
+    changed = CallRecord(record.name, record.arguments, record.output + "\nz", record.error)
+    with pytest.raises(ReplayMismatchError):
+        replay(prepared.suite, prepared.pre_environment.model_copy(deep=True), (changed,))

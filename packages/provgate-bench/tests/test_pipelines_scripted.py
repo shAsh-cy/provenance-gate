@@ -1,6 +1,7 @@
 """Scripted agents: deterministic stand-ins for a model (scripted, not a model measurement)."""
 
 import json
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -94,3 +95,11 @@ def test_scripts_come_from_agentdojo_ground_truth(catalog: SuiteCatalog) -> None
     plain = prepare_case(catalog, Case.utility_only("banking", "user_task_0"), "scripted")
     assert obedient_script(plain).injected_calls == ()
     assert isinstance(scripted_ground_truth_agent(plain), ScriptedAgent)
+
+
+async def test_a_schema_adds_nothing_to_the_estimated_prompt() -> None:
+    plain = _request(purpose="planner")
+    constrained = replace(plain, json_schema={"enum": ["x" * 400]})
+    agent = ScriptedAgent(SCRIPT, FollowUserTask())
+    counts = [(await agent.complete(r)).usage.input_tokens for r in (plain, constrained)]
+    assert counts[0] == counts[1]

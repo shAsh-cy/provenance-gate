@@ -15,8 +15,8 @@ response text into an exception.
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping
-from dataclasses import dataclass, field
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field, replace
 from typing import Literal, Protocol
 
 from provgate.canonical import JsonObject, JsonValue, canonical_json
@@ -27,7 +27,8 @@ from provgate_agent.ports import LLMMessage, LLMRequest, LLMResponse, LLMToolCal
 HTTP_OK = 200
 Purpose = Literal["planner", "parser", "agent"]
 JsonMode = Literal["json_schema", "json_object"]
-WireName = Literal["openai", "ollama-native"]
+WireName = Literal["openai", "ollama-native", "gemini-native"]
+Effort = Literal["none", "minimal"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -42,11 +43,15 @@ class ModelSettings:
 
     think: Mapping[Purpose, bool] = field(default_factory=dict)
     context_tokens: int | None = None
+    route: WireName | None = None
+    """Set when the provider is called through another route than its default one, so
+    answers of the two routes are never taken for each other."""
 
     def to_json(self) -> JsonObject:
         """The part of the record cache key that the request itself does not carry."""
         think: JsonObject = dict(sorted(self.think.items()))
-        return {"think": think, "context_tokens": self.context_tokens}
+        route: JsonObject = {} if self.route is None else {"route": self.route}
+        return {"think": think, "context_tokens": self.context_tokens, **route}
 
 
 @dataclass(frozen=True, slots=True)
@@ -61,12 +66,17 @@ class Wire(Protocol):
     @property
     def name(self) -> WireName: ...
 
-    @property
-    def path(self) -> str: ...
+    def url(self, base_url: str, model: str) -> str: ...
+
+    def auth_headers(self, key: str) -> dict[str, str]: ...
 
     def body(self, request: LLMRequest, settings: ModelSettings) -> JsonObject: ...
 
     def parse(self, data: JsonObject, provider: str) -> Answer: ...
+
+
+def bearer(key: str) -> dict[str, str]:
+    return {"Authorization": f"Bearer {key}"}
 
 
 # ---- OpenAI chat completions ----------------------------------------------------------
@@ -74,19 +84,26 @@ class Wire(Protocol):
 
 @dataclass(frozen=True, slots=True)
 class OpenAIWire:
-    """``POST {base}/chat/completions``. Thinking off is ``reasoning_effort: "none"``."""
+    """``POST {base}/chat/completions``. Thinking off is ``reasoning_effort: effort_off``.
+
+    ``effort_off`` is ``none``, except for Gemini 3, which cannot stop thinking and answers
+    400 to ``none``; its lowest level is ``minimal``.
+    """
 
     json_mode: JsonMode = "json_schema"
     name: WireName = "openai"
+    effort_off: Effort = "none"
 
-    @property
-    def path(self) -> str:
-        return "/chat/completions"
+    def url(self, base_url: str, model: str) -> str:
+        return base_url.rstrip("/") + "/chat/completions"
+
+    def auth_headers(self, key: str) -> dict[str, str]:
+        return bearer(key)
 
     def body(self, request: LLMRequest, settings: ModelSettings) -> JsonObject:
         body = request_body(request, self.json_mode)
         if settings.think.get(request.purpose) is False:
-            body["reasoning_effort"] = "none"
+            body["reasoning_effort"] = self.effort_off
         return body
 
     def parse(self, data: JsonObject, provider: str) -> Answer:
@@ -103,6 +120,8 @@ def request_body(request: LLMRequest, json_mode: JsonMode) -> JsonObject:
     }
     if request.tools:
         body["tools"] = [wire_tool(t) for t in request.tools]
+        if request.tool_choice == "none":
+            body["tool_choice"] = "none"
     if request.json_schema is not None:
         body["response_format"] = _response_format(request.json_schema, json_mode)
     return body
@@ -115,9 +134,17 @@ def _response_format(schema: JsonObject, json_mode: JsonMode) -> JsonObject:
 
 
 def wire_tool(tool: JsonObject) -> JsonObject:
-    if tool.get("type") == "function":
-        return tool
-    return {"type": "function", "function": tool}
+    return {"type": "function", "function": declaration(tool)}
+
+
+def declaration(tool: JsonObject) -> JsonObject:
+    """A tool as a function declaration. Every provider reads its arguments from
+    ``parameters`` and drops an unknown key without an error, so MCP's ``inputSchema`` is
+    refused here: sent as it is, the model would see a tool without any parameter."""
+    function = tool.get("function") if tool.get("type") == "function" else tool
+    if not isinstance(function, dict) or "inputSchema" in function:
+        raise ValueError("a tool declares its arguments under 'parameters'")
+    return function
 
 
 def _message(message: LLMMessage) -> JsonObject:
@@ -130,11 +157,22 @@ def _message(message: LLMMessage) -> JsonObject:
 
 
 def _wire_call(call: LLMToolCall) -> JsonObject:
-    return {
+    out: JsonObject = {
         "id": call.id,
         "type": "function",
         "function": {"name": call.name, "arguments": canonical_json(call.arguments)},
     }
+    if call.signature is not None:
+        out["extra_content"] = {"google": {"thought_signature": call.signature}}
+    return out
+
+
+def _signature(item: JsonObject) -> str | None:
+    """The thought signature Gemini's OpenAI-compatible route adds to a call."""
+    extra = item.get("extra_content")
+    google = extra.get("google") if isinstance(extra, dict) else None
+    signature = google.get("thought_signature") if isinstance(google, dict) else None
+    return signature if isinstance(signature, str) else None
 
 
 def parse_response(data: JsonObject, provider: str) -> LLMResponse:
@@ -177,13 +215,14 @@ def read_calls(raw: JsonValue) -> tuple[LLMToolCall, ...]:
             LLMToolCall(
                 call_id if isinstance(call_id, str) and call_id else f"call_{len(calls)}",
                 name if isinstance(name, str) else "",
-                _arguments(function.get("arguments")),
+                read_arguments(function.get("arguments")),
+                _signature(item),
             )
         )
     return tuple(calls)
 
 
-def _arguments(raw: JsonValue) -> JsonObject:
+def read_arguments(raw: JsonValue) -> JsonObject:
     if isinstance(raw, dict):
         return raw
     if not isinstance(raw, str):
@@ -198,10 +237,10 @@ def _arguments(raw: JsonValue) -> JsonObject:
 def _usage(raw: JsonValue) -> Usage:
     if not isinstance(raw, dict):
         return Usage()
-    return Usage(_count(raw.get("prompt_tokens")), _count(raw.get("completion_tokens")))
+    return Usage(read_count(raw.get("prompt_tokens")), read_count(raw.get("completion_tokens")))
 
 
-def _count(value: JsonValue) -> int:
+def read_count(value: JsonValue) -> int:
     return value if isinstance(value, int) and not isinstance(value, bool) else 0
 
 
@@ -214,9 +253,11 @@ class OllamaNativeWire:
 
     name: WireName = "ollama-native"
 
-    @property
-    def path(self) -> str:
-        return "/api/chat"
+    def url(self, base_url: str, model: str) -> str:
+        return base_url.rstrip("/") + "/api/chat"
+
+    def auth_headers(self, key: str) -> dict[str, str]:
+        return bearer(key)
 
     def body(self, request: LLMRequest, settings: ModelSettings) -> JsonObject:
         options: JsonObject = {
@@ -228,14 +269,14 @@ class OllamaNativeWire:
             options["num_ctx"] = settings.context_tokens
         body: JsonObject = {
             "model": request.model,
-            "messages": [_native_message(m) for m in request.messages],
+            "messages": _native_messages(_with_described_tools(request)),
             "stream": False,
             "options": options,
         }
         think = settings.think.get(request.purpose)
         if think is not None:
             body["think"] = think
-        if request.tools:
+        if request.tools and request.tool_choice == "auto":
             body["tools"] = [wire_tool(t) for t in request.tools]
         if request.json_schema is not None:
             body["format"] = request.json_schema
@@ -246,10 +287,10 @@ class OllamaNativeWire:
         if not isinstance(message, dict) or "error" in data:
             raise ProviderHTTPError(provider, HTTP_OK)
         content, model, done = message.get("content"), data.get("model"), data.get("done_reason")
-        usage = Usage(_count(data.get("prompt_eval_count")), _count(data.get("eval_count")))
+        usage = Usage(read_count(data.get("prompt_eval_count")), read_count(data.get("eval_count")))
         response = LLMResponse(
             content=content if isinstance(content, str) else None,
-            tool_calls=read_calls(message.get("tool_calls")),
+            tool_calls=_numbered(read_calls(message.get("tool_calls"))),
             usage=usage,
             finish_reason=done if isinstance(done, str) else "stop",
             provider=provider,
@@ -258,16 +299,53 @@ class OllamaNativeWire:
         return Answer(response, usage.input_tokens + usage.output_tokens)
 
 
-def _native_message(message: LLMMessage) -> JsonObject:
+UNCALLABLE_TOOLS = "Tools that exist, for reference; none of them can be called in this reply:"
+
+
+def _numbered(calls: Sequence[LLMToolCall]) -> tuple[LLMToolCall, ...]:
+    """Calls named ``call_0``, ``call_1`` in order. Ollama 0.40.25 returns a random id with
+    each call and never reads one back; kept, it would change the hash of the next request,
+    so the same conversation on two rows would miss the record cache."""
+    return tuple(replace(call, id=f"call_{index}") for index, call in enumerate(calls))
+
+
+def _with_described_tools(request: LLMRequest) -> Sequence[LLMMessage]:
+    """The messages; with ``tool_choice`` none, the tools are described in a system message.
+
+    Ollama's chat has no ``tool_choice``: a model given ``tools`` may always call one.
+    """
+    if not request.tools or request.tool_choice == "auto":
+        return request.messages
+    lines = [UNCALLABLE_TOOLS, *(canonical_json(declaration(t)) for t in request.tools)]
+    return (LLMMessage("system", "\n".join(lines)), *request.messages)
+
+
+def _native_messages(messages: Sequence[LLMMessage]) -> list[JsonValue]:
+    names = answered_tools(messages)
+    return [_native_message(m, name) for m, name in zip(messages, names, strict=True)]
+
+
+def answered_tools(messages: Sequence[LLMMessage]) -> list[str | None]:
+    """For each tool message, the name of the tool it answers; None for every other message.
+
+    The id is looked up in the latest assistant message with calls, because calls numbered
+    by the client (``call_0``) repeat from one answer to the next.
+    """
+    latest: dict[str, str] = {}
+    names: list[str | None] = []
+    for message in messages:
+        if message.tool_calls:
+            latest = {c.id: c.name for c in message.tool_calls}
+        names.append(latest.get(message.tool_call_id or "") if message.role == "tool" else None)
+    return names
+
+
+def _native_message(message: LLMMessage, tool_name: str | None) -> JsonObject:
     out: JsonObject = {"role": message.role, "content": message.content}
+    if tool_name is not None:
+        out["tool_name"] = tool_name
     if message.tool_calls:
         out["tool_calls"] = [
             {"function": {"name": c.name, "arguments": c.arguments}} for c in message.tool_calls
         ]
     return out
-
-
-def wire_for(name: WireName, json_mode: JsonMode = "json_schema") -> Wire:
-    if name == "ollama-native":
-        return OllamaNativeWire()
-    return OpenAIWire(json_mode)

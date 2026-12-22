@@ -13,13 +13,14 @@ import os
 import re
 import tomllib
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Literal
 from zoneinfo import ZoneInfo
 
-from provgate_agent.llm.wires import ModelSettings, WireName
+from provgate_agent.llm.routes import wire_for
+from provgate_agent.llm.wires import Effort, ModelSettings, Wire, WireName
 from pydantic import BaseModel, ConfigDict, ValidationError
 
 ROOT = Path(__file__).resolve().parents[4]
@@ -70,6 +71,8 @@ class Provider(_Frozen):
     models: tuple[str, ...]
     use: Literal["dev", "smoke", "none"]
     api: WireName = "openai"
+    effort_off: Effort = "none"
+    """What thinking off is called on the OpenAI format."""
     model_settings: dict[str, ModelConfig] = {}
     project: str = ""
     """The provider project the key belongs to; the ledger counts per provider and project."""
@@ -83,7 +86,11 @@ class Provider(_Frozen):
 
     def settings(self, model: str) -> ModelSettings:
         config = self.model_settings.get(model)
-        return config.settings() if config else ModelSettings()
+        settings = config.settings() if config else ModelSettings()
+        return replace(settings, route=self.api) if self.api == "gemini-native" else settings
+
+    def wire(self) -> Wire:
+        return wire_for(self.api, self.effort_off)
 
 
 class Limits(_Frozen):

@@ -196,14 +196,14 @@ class OpenAICompatClient:
 
     async def _post(self, key: str, body: JsonObject) -> tuple[int, JsonObject, float | None]:
         provider = self._provider
-        url = provider.base_url.rstrip("/") + self._wire.path
-        headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
+        url = self._wire.url(provider.base_url, provider.model)
+        headers = {**self._wire.auth_headers(key), "Content-Type": "application/json"}
         self.stats.requests_sent += 1
         try:
             async with self._http.stream(
                 "POST",
                 url,
-                content=canonical_json(body),
+                content=encode_body(body),
                 headers=headers,
                 timeout=provider.timeout_seconds,
             ) as reply:
@@ -235,6 +235,16 @@ class OpenAICompatClient:
         return data
 
 
+def encode_body(body: JsonObject) -> bytes:
+    """The request body with every key in the order it was built, not sorted.
+
+    A provider that constrains decoding with a JSON Schema writes an object's properties in
+    the order the schema lists them. Sorted keys would make a planner write a call's ``args``
+    before its ``tool``.
+    """
+    return json.dumps(body, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode()
+
+
 def retry_after_seconds(headers: httpx.Headers) -> float | None:
     """``Retry-After`` in seconds (a number or an HTTP date); None when absent or unreadable."""
     value = headers.get("retry-after")
@@ -258,12 +268,13 @@ def _backoff(schedule: tuple[float, ...], attempt: int) -> float:
 
 
 def _prompt_chars(request: LLMRequest) -> int:
+    """Characters of the prompt. A JSON schema is not one of them: it constrains decoding
+    outside the context (measured on Ollama 0.40.25, 2026-12-21: 29 prompt tokens for the
+    same message without a schema and with the whole plan schema)."""
     chars = sum(len(m.content) for m in request.messages)
     chars += sum(len(canonical_json(c.arguments)) for m in request.messages for c in m.tool_calls)
     if request.tools:
         chars += len(canonical_json(list(request.tools)))
-    if request.json_schema is not None:
-        chars += len(canonical_json(request.json_schema))
     return chars
 
 

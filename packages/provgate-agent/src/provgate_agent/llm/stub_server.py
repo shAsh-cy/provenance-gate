@@ -9,10 +9,11 @@ by request shape (a final answer to an agent, a one-node plan to a planner,
 ``Retry-After``, slow, malformed JSON or oversized. Builders produce answers
 in the shapes Gemini, OpenRouter, Groq and Ollama return (Ollama's
 OpenAI-compatible answer carries ``reasoning``; its native answer carries
-``message.thinking`` and tool calls without ids). It also answers Ollama's
-``/api/tags``, ``/api/show``, ``/api/ps`` and ``/api/version``. Every request
-received is kept for assertions. It must never be used outside tests and
-never listen on anything but 127.0.0.1.
+``message.thinking`` and tool calls without ids; Gemini's native answer carries
+thought signatures, and a request that returns a call without one gets a 400).
+It also answers Ollama's ``/api/tags``, ``/api/show``, ``/api/ps`` and
+``/api/version``. Every request received is kept for assertions. It must never
+be used outside tests and never listen on anything but 127.0.0.1.
 """
 
 from __future__ import annotations
@@ -31,6 +32,8 @@ from provgate.canonical import JsonObject, JsonValue
 
 Flavour = Literal["openai", "gemini", "openrouter", "groq", "ollama"]
 MINIMAL_PLAN = '{"version": 1, "body": [{"op": "answer", "template": "done"}]}'
+GEMINI_PATH = ":generateContent"
+CHAT_PATHS = ("/chat/completions", "/api/chat", GEMINI_PATH)
 NOT_ENOUGH = '{"status": "NOT_ENOUGH_INFORMATION"}'
 
 
@@ -151,6 +154,54 @@ def ollama_chat(
     }
 
 
+def gemini_content(
+    content: str | None,
+    tool_calls: Sequence[JsonObject] = (),
+    usage: tuple[int, int, int] = (10, 5, 0),
+) -> JsonObject:
+    """Gemini's native answer: the leading call of a step carries the thought signature."""
+    parts: list[JsonValue] = [{"text": "a thought", "thought": True}]
+    if content is not None:
+        parts.append({"text": content})
+    for index, call in enumerate(tool_calls):
+        function = call["function"]
+        assert isinstance(function, dict)
+        part: JsonObject = {
+            "functionCall": {
+                "id": call["id"],
+                "name": function["name"],
+                "args": function["arguments"],
+            }
+        }
+        if index == 0:
+            part["thoughtSignature"] = "c2lnbmF0dXJl"
+        parts.append(part)
+    return {
+        "candidates": [{"content": {"role": "model", "parts": parts}, "finishReason": "STOP"}],
+        "usageMetadata": {
+            "promptTokenCount": usage[0],
+            "candidatesTokenCount": usage[1],
+            "thoughtsTokenCount": usage[2],
+        },
+        "modelVersion": "stub-model",
+    }
+
+
+def unsigned_gemini_step(body: JsonValue) -> bool:
+    """True when a model turn's leading function call lacks its signature: Gemini 3 answers 400."""
+    contents = body.get("contents") if isinstance(body, dict) else None
+    for turn in contents if isinstance(contents, list) else []:
+        parts = turn.get("parts") if isinstance(turn, dict) else None
+        calls = [
+            p
+            for p in (parts if isinstance(parts, list) else [])
+            if isinstance(p, dict) and "functionCall" in p
+        ]
+        if calls and "thoughtSignature" not in calls[0]:
+            return True
+    return False
+
+
 def openrouter_error_in_choice(code: int = 502) -> JsonObject:
     """OpenRouter can answer HTTP 200 with the upstream's error inside the choice."""
     return {
@@ -164,15 +215,26 @@ def openrouter_error_in_choice(code: int = 502) -> JsonObject:
 # ---- default answers by request shape ------------------------------------------------------
 
 
+def asks_for_a_value(body: JsonValue) -> bool:
+    """A parser's request: its response schema names the fixed NOT_ENOUGH_INFORMATION code."""
+    request = body if isinstance(body, dict) else {}
+    schemas = [request.get(key) for key in ("response_format", "format", "generationConfig")]
+    return "NOT_ENOUGH_INFORMATION" in json.dumps(schemas)
+
+
 def default_answer(path: str, body: JsonValue) -> StubReply:
     """A final answer to an agent, a one-node plan to a planner, no value to a parser."""
     request = body if isinstance(body, dict) else {}
     if request.get("tools"):
         content = "done"
-    elif "response_format" in request or "format" in request:
+    elif asks_for_a_value(body):
         content = NOT_ENOUGH
     else:
         content = MINIMAL_PLAN
+    if path.endswith(GEMINI_PATH):
+        if unsigned_gemini_step(body):
+            return StubReply.of({"error": {"code": 400}}, status=400)
+        return StubReply.of(gemini_content(content))
     if path.endswith("/api/chat"):
         return StubReply.of(ollama_chat(content))
     return StubReply.of(chat_completion(content))
@@ -210,7 +272,7 @@ class StubProvider:
         self.replies.extend(replies)
 
     def chat_requests(self) -> list[Received]:
-        return [r for r in self.received if r.path.endswith(("/chat/completions", "/api/chat"))]
+        return [r for r in self.received if r.path.endswith(CHAT_PATHS)]
 
     def start(self) -> StubProvider:
         self._thread.start()

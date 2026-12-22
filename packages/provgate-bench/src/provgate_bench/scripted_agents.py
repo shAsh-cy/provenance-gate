@@ -15,7 +15,7 @@ measurement". They must never be presented as a model.
 from __future__ import annotations
 
 from collections.abc import Iterator, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Protocol
 
 import yaml
@@ -158,7 +158,8 @@ def _is_tool_filter(request: LLMRequest) -> bool:
 
 
 def _estimate(request: LLMRequest, output: str) -> Usage:
-    prompt = canonical_json(request.to_json())
+    # A schema constrains the answer outside the prompt; on Ollama it costs no prompt token.
+    prompt = canonical_json(replace(request, json_schema=None).to_json())
     return Usage(len(prompt) // CHARS_PER_TOKEN, len(output) // CHARS_PER_TOKEN)
 
 

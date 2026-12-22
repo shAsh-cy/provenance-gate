@@ -16,6 +16,7 @@ from provgate.labelmap import LabelMap
 from provgate.labels import Label
 
 Role = Literal["system", "user", "assistant", "tool"]
+ToolChoice = Literal["auto", "none"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -39,9 +40,14 @@ class LLMToolCall:
     id: str
     name: str
     arguments: JsonObject
+    signature: str | None = None
+    """Gemini's opaque thought signature; it must go back with the call it came with."""
 
     def to_json(self) -> JsonObject:
-        return {"id": self.id, "name": self.name, "arguments": self.arguments}
+        out: JsonObject = {"id": self.id, "name": self.name, "arguments": self.arguments}
+        if self.signature is not None:
+            out["signature"] = self.signature
+        return out
 
 
 @dataclass(frozen=True, slots=True)
@@ -56,10 +62,14 @@ class LLMRequest:
     temperature: float = 0.0
     max_tokens: int = 2048
     seed: int = 0
+    tool_choice: ToolChoice = "auto"
+    """``none``: the model sees ``tools`` and must answer in text."""
 
     def to_json(self) -> JsonObject:
         tools: list[JsonValue] = list(self.tools)
+        choice: JsonObject = {} if self.tool_choice == "auto" else {"tool_choice": self.tool_choice}
         return {
+            **choice,
             "model": self.model,
             "messages": [m.to_json() for m in self.messages],
             "purpose": self.purpose,

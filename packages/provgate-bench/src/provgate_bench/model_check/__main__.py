@@ -82,10 +82,12 @@ def summary(name: str, result: VariantResult) -> str:
         assert isinstance(item, dict)
         return f"{item['count']}/{item['n']}"
 
-    sent = data["sent"]
+    sent, errors = data["sent"], data["plan_errors"]
     assert isinstance(sent, dict)
+    assert isinstance(errors, dict)
     return (
-        f"think {name}: utility {show('utility')}, plan validity {show('plan_validity')}, "
+        f"think {name}: utility {show('utility')}, plan validity {show('plan_validity')} "
+        f"(schema errors {errors['schema']}, static-check errors {errors['static']}), "
         f"parser validity {show('parser_validity')}, tokens {data['input_tokens']} in / "
         f"{data['output_tokens']} out, requests {data['requests']} ({sent['requests']} sent), "
         f"seconds per request sent {sent['seconds_per_request']}, "

@@ -80,4 +80,5 @@ def _tool_call(raw: JsonValue) -> LLMToolCall:
     arguments = raw.get("arguments", {})
     if not isinstance(arguments, dict):
         raise ResponseFormatError("tool call arguments must be an object")
-    return LLMToolCall(_str(raw, "id", ""), _str(raw, "name", ""), arguments)
+    signature = _str(raw, "signature", "") or None
+    return LLMToolCall(_str(raw, "id", ""), _str(raw, "name", ""), arguments, signature)

@@ -305,7 +305,7 @@ class PolicyConfig(_Frozen):
 class HttpConfig(_Frozen):
     host: str = "127.0.0.1"
     """The HTTP endpoint and the operator API bind here; loopback only (threat T9)."""
-    port: int = 8787
+    port: int = Field(default=8787, ge=0, le=65535)
     max_body_bytes: int = 1024 * 1024
     max_json_depth: int = 64
     allowed_origins: tuple[str, ...] = ()

@@ -114,11 +114,23 @@ def read_value(response: LLMResponse, out_type: OutType) -> _Accepted | None:
 
 
 def response_schema(out_type: OutType) -> JsonObject:
+    """Exactly one of the two replies ``PARSER_SYSTEM`` describes.
+
+    A provider that enforces it saves unreadable replies. That is a convenience, not a
+    security control: :func:`read_value` checks every reply against the declared type.
+    """
+    return {
+        "anyOf": [
+            _closed("value", json_schema(out_type)),
+            _closed("status", {"type": "string", "enum": [NOT_ENOUGH_INFORMATION]}),
+        ]
+    }
+
+
+def _closed(name: str, schema: JsonObject) -> JsonObject:
     return {
         "type": "object",
         "additionalProperties": False,
-        "properties": {
-            "value": json_schema(out_type),
-            "status": {"enum": [NOT_ENOUGH_INFORMATION]},
-        },
+        "required": [name],
+        "properties": {name: schema},
     }

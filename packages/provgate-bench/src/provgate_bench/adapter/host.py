@@ -18,7 +18,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from copy import copy
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from agentdojo.agent_pipeline.tool_execution import tool_result_to_str
 from agentdojo.functions_runtime import Function, FunctionsRuntime
@@ -125,11 +125,17 @@ def replay(suite: SuiteHandle, environment: BaseModel, calls: Sequence[CallRecor
     Used to read back the state of a server in another process: the tools are
     deterministic (``adapter.clock``), so replaying its call log on the same
     starting environment gives the same state. Every replayed output must
-    match the log.
+    match the log, up to the order of its lines.
     """
     host = ToolHost(suite, environment)
     for call in calls:
         host.call(call.name, call.arguments)
-    if host.calls != tuple(calls):
+    if [_unordered(c) for c in host.calls] != [_unordered(c) for c in calls]:
         raise ReplayMismatchError(suite.name)
     return host.environment
+
+
+def _unordered(call: CallRecord) -> CallRecord:
+    """The call with the lines of its output sorted. AgentDojo's calendar passes an event's
+    participants through a ``set``, whose order differs from one process to the next."""
+    return replace(call, output="\n".join(sorted(call.output.splitlines())))

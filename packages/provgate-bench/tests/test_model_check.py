@@ -6,7 +6,12 @@ from pathlib import Path
 import pytest
 from provgate.clock import ManualClock
 from provgate.errors import ErrorCode
-from provgate_agent.llm.stub_server import StubReply, chat_completion, running_stub
+from provgate_agent.llm.stub_server import (
+    StubReply,
+    asks_for_a_value,
+    chat_completion,
+    running_stub,
+)
 from provgate_agent.llm.wires import ModelSettings
 from provgate_agent.ports import LLMMessage, LLMRequest, LLMResponse
 from provgate_bench.adapter.specs import SpecCatalog
@@ -109,7 +114,7 @@ GOOD_PLAN = {
 
 def responder(path: str, body) -> StubReply:
     """Planner: invalid JSON, then an unknown tool, then a plan that calls the parser."""
-    if body.get("response_format") is not None:
+    if asks_for_a_value(body):
         return StubReply.of(chat_completion('{"value": true}'))
     attempt = len(body["messages"]) // 2
     plans = {1: "not json", 2: json.dumps(BAD_TOOL_PLAN)}
@@ -146,10 +151,17 @@ async def test_run_variant_against_the_stub_counts_plans_and_parses(tmp_path: Pa
         data = result.to_json()
         assert data["plan_validity"] == {"count": 1, "n": 3, "rate": 0.3333}
         assert data["plan_schema_validity"]["count"] == 2
+        assert data["plan_errors"] == {
+            "schema": 1,
+            "schema_cut_at_output_limit": 0,
+            "static": 1,
+            "static_by_code": {"PG_PLAN_UNKNOWN_TOOL": 1},
+        }
         assert data["first_plan_validity"]["count"] == 0
         assert data["parser_validity"] == {"count": 1, "n": 1, "rate": 1.0}
         assert data["sent"]["requests"] == 4
-        planner = [r.body for r in stub.chat_requests() if "response_format" not in r.body]
+        planner = [r.body for r in stub.chat_requests() if not asks_for_a_value(r.body)]
+        assert all("read_file" in json.dumps(b["response_format"]) for b in planner)
         assert all(b["reasoning_effort"] == "none" for b in planner)
 
         again = await run_variant(setup, False, tasks)

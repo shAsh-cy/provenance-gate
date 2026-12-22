@@ -18,8 +18,11 @@
 # reset is the time zone whose midnight starts a new quota day.
 # use: "dev" (benchmark columns), "smoke" (smoke runs and small experiments
 # only) or "none" (never called).
-# api: "openai" (POST {base_url}/chat/completions, the default) or
-# "ollama-native" (POST {base_url}/api/chat).
+# api: "openai" (POST {base_url}/chat/completions, the default),
+# "ollama-native" (POST {base_url}/api/chat) or "gemini-native"
+# (POST {base_url without /openai}/models/<model>:generateContent).
+# effort_off: the reasoning_effort sent for a role with thinking off ("none"
+# by default; Gemini 3 answers 400 to it, its lowest is "minimal").
 # Model ids were taken from each provider's model list on 2026-12-04 and must
 # be checked against the provider's list on the day of a run.
 
@@ -30,6 +33,7 @@ key_env = "GEMINI_API_KEY"
 reset = "America/Los_Angeles"
 models = ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite"]
 use = "dev"
+effort_off = "minimal"
 note = "Model 1. Free-tier limits are per project and change without notice. Free-tier content may be used by Google (AgentDojo data is synthetic)."
 
 [providers.ollama]

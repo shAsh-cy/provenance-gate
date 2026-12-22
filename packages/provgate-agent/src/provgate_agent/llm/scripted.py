@@ -246,8 +246,10 @@ class FunctionGenerator:
 
 
 def _value_schema(request: LLMRequest) -> JsonObject:
-    schema = request.json_schema or {}
-    properties = schema.get("properties")
+    """The schema of ``value`` in the parser's response schema (its leading alternative)."""
+    alternatives = (request.json_schema or {}).get("anyOf")
+    leading = alternatives[0] if isinstance(alternatives, list) and alternatives else None
+    properties = leading.get("properties") if isinstance(leading, dict) else None
     value = properties.get("value") if isinstance(properties, dict) else None
     return value if isinstance(value, dict) else {}
 

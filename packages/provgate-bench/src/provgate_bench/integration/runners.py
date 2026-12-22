@@ -33,7 +33,7 @@ from mcp_relay.types import JsonObject
 from provgate.canonical import canonical_hash
 from provgate_agent.llm.cache import RecordReplayLLM
 from provgate_agent.llm.openai_compat import ClientStats, OpenAICompatClient, ProviderConfig
-from provgate_agent.llm.wires import ModelSettings, wire_for
+from provgate_agent.llm.wires import ModelSettings
 from provgate_agent.ports import LLMClient, QuotaGate
 
 from provgate_bench.adapter.cases import Case, prepare_case
@@ -264,7 +264,7 @@ def provider_config(
         model=model.model,
         api_key=key_reader(provider, env),
         timeout_seconds=LOCAL_TIMEOUT_SECONDS if local else 60.0,
-        wire=wire_for(provider.api),
+        wire=provider.wire(),
         settings=settings if settings is not None else provider.settings(model.model),
     )
 

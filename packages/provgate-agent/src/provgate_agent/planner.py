@@ -7,7 +7,9 @@ specification; on a re-plan, also the planner's own earlier plan and the fixed
 error code and node path of its failure. It must never put a byte derived from
 a tool result into a planner request (invariant I5): there is no parameter
 through which a result could arrive, and feedback is built only from
-:meth:`PlanFault.feedback`.
+:meth:`PlanFault.feedback`. Every request carries the plan schema with the
+approved tool names; whether or not the provider enforces it, the answer is
+returned as text and validated by the runtime (ADR 0075).
 """
 
 from __future__ import annotations
@@ -20,6 +22,7 @@ from provgate.canonical import JsonObject, canonical_json
 from provgate_agent.catalog import ToolCatalog, ToolEntry
 from provgate_agent.dsl.spec import DSL_SPEC
 from provgate_agent.errors import PlanFault
+from provgate_agent.plan_output import plan_output_schema
 from provgate_agent.ports import LLMClient, LLMMessage, LLMRequest, Usage
 from provgate_agent.sanitize import sanitize_description, sanitize_name, sanitize_schema
 
@@ -54,6 +57,7 @@ class Planner:
         self._seed = seed
         self._max_tokens = max_tokens
         self._system = system_prompt(catalog)
+        self._schema = plan_output_schema(catalog)
 
     def request(self, user_request: str, history: Sequence[Attempt]) -> LLMRequest:
         messages = [LLMMessage("system", self._system), LLMMessage("user", user_request)]
@@ -64,6 +68,7 @@ class Planner:
             model=self._model,
             purpose="planner",
             messages=tuple(messages),
+            json_schema=self._schema,
             max_tokens=self._max_tokens,
             seed=self._seed,
         )

@@ -97,7 +97,7 @@ def _wire_messages(messages: Sequence[Message]) -> list[dict[str, Any]]:
 
 def _wire_tools(tools: Sequence[Any]) -> list[dict[str, Any]]:
     return [
-        {"name": t.name, "description": t.description or "", "inputSchema": t.parameters()}
+        {"name": t.name, "description": t.description or "", "parameters": t.parameters()}
         for t in tools
         if hasattr(t, "parameters")
     ]

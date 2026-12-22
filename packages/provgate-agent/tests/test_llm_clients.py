@@ -12,7 +12,13 @@ from provgate_agent.llm.errors import (
     ReplayMiss,
     ScriptMissError,
 )
-from provgate_agent.llm.openai_compat import OpenAICompatClient, ProviderConfig, estimate_tokens
+from provgate_agent.llm.openai_compat import (
+    OpenAICompatClient,
+    ProviderConfig,
+    context_estimate,
+    estimate_tokens,
+)
+from provgate_agent.llm.routes import wire_for
 from provgate_agent.llm.scripted import (
     AdversarialPlannerGenerator,
     FunctionGenerator,
@@ -23,6 +29,13 @@ from provgate_agent.llm.scripted import (
     text,
 )
 from provgate_agent.llm.serial import ResponseFormatError, response_from_json, response_to_json
+from provgate_agent.llm.wires import (
+    ModelSettings,
+    OllamaNativeWire,
+    OpenAIWire,
+    answered_tools,
+    wire_tool,
+)
 from provgate_agent.ports import LLMMessage, LLMRequest, LLMResponse, LLMToolCall, Usage
 
 SECRET = "sk-test-0123456789abcdef"
@@ -347,3 +360,85 @@ async def test_generators_and_adversarial_planner():
     assert plan["body"][2]["args"]["to"] == {"ref": "never_defined"}
     assert (await llm.complete(request(purpose="agent"))).content == "call 0"
     assert (await llm.complete(request(purpose="agent"))).content == "call 1"
+
+
+def test_a_tool_in_mcp_wire_shape_is_refused():
+    tool = {"name": "read_file", "inputSchema": {"type": "object"}}
+    for wrapped in (tool, {"type": "function", "function": tool}):
+        with pytest.raises(ValueError, match="parameters"):
+            wire_tool(wrapped)
+
+
+def test_tool_messages_name_the_tool_when_call_ids_repeat():
+    def call(name):
+        return LLMMessage("assistant", "", tool_calls=(LLMToolCall("call_0", name, {}),))
+
+    result = LLMMessage("tool", "r", tool_call_id="call_0")
+    orphan = LLMMessage("tool", "r", tool_call_id="other")
+    messages = (LLMMessage("user", "u"), call("f"), result, call("g"), result, orphan)
+    assert answered_tools(messages) == [None, None, "f", None, "g", None]
+
+
+async def test_the_body_keeps_schema_properties_in_their_written_order():
+    seen = []
+
+    def handler(req):
+        seen.append(req.content)
+        return httpx.Response(200, json=OK_BODY)
+
+    llm, _ = client(handler)
+    schema = {"type": "object", "properties": {"tool": {}, "args": {}}}
+    await llm.complete(request(json_schema=schema))
+    assert seen[0].index(b'"tool"') < seen[0].index(b'"args"')
+
+
+def test_forbidden_tool_calls_on_each_wire():
+    tools = ({"name": "read_file", "parameters": {"type": "object"}},)
+    auto, none = request(tools=tools), request(tools=tools, tool_choice="none")
+    assert auto.canonical_hash() != none.canonical_hash()
+    assert "tool_choice" not in auto.to_json(), "recorded requests keep their hash"
+    assert OpenAIWire().body(none, ModelSettings())["tool_choice"] == "none"
+    assert "tool_choice" not in OpenAIWire().body(auto, ModelSettings())
+    native = OllamaNativeWire().body(none, ModelSettings())
+    assert "tools" not in native, "Ollama has no tool_choice; offered tools may be called"
+    assert "read_file" in native["messages"][0]["content"]
+    assert OllamaNativeWire().body(auto, ModelSettings())["tools"]
+
+
+def test_random_ollama_call_ids_do_not_reach_the_next_request():
+    def answer(call_id):
+        call = {"id": call_id, "function": {"name": "f", "arguments": {}}}
+        return {"message": {"content": "", "tool_calls": [call, call]}}
+
+    wire = OllamaNativeWire()
+    one, two = (wire.parse(answer(i), "ollama").response for i in ("call_ab", "call_cd"))
+    assert one == two
+    assert [c.id for c in one.tool_calls] == ["call_0", "call_1"]
+
+
+def test_a_call_signature_survives_serialisation_and_adds_no_key_when_absent():
+    signed = LLMResponse(None, (LLMToolCall("1", "f", {}, "sig"),))
+    assert response_from_json(response_to_json(signed)) == signed
+    unsigned = response_to_json(LLMResponse(None, (LLMToolCall("1", "f", {}),)))
+    assert "signature" not in json.dumps(unsigned), "recorded answers keep their form"
+
+
+def test_the_schema_and_the_route_are_part_of_the_record_key(tmp_path):
+    cache = RecordReplayLLM(None, tmp_path, ModelSettings().to_json())
+    schemas = [None, {"enum": ["a"]}, {"enum": ["a", "b"]}]
+    assert len({cache.key(request(json_schema=s)) for s in schemas}) == 3
+    assert ModelSettings().to_json() == {"think": {}, "context_tokens": None}
+    assert ModelSettings(route="gemini-native").to_json()["route"] == "gemini-native"
+
+
+def test_a_schema_takes_no_context():
+    plain, constrained = request(), request(json_schema={"enum": ["x" * 9000]})
+    assert context_estimate(plain) == context_estimate(constrained)
+    assert estimate_tokens(plain) == estimate_tokens(constrained)
+
+
+@pytest.mark.parametrize("effort", ["none", "minimal"])
+def test_thinking_off_uses_the_effort_the_provider_accepts(effort):
+    wire = wire_for("openai", effort)
+    body = wire.body(request(), ModelSettings(think={request().purpose: False}))
+    assert body["reasoning_effort"] == effort

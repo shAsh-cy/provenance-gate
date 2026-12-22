@@ -18,11 +18,14 @@ from mcp_relay.types import JsonObject, ToolDef, ToolResult
 from provgate.config import ServerConfig
 from provgate.errors import ErrorCode
 from provgate.wire import APPROVAL_AUTO_DENIED, APPROVAL_REQUEST, ERROR_CODE
-from provgate_agent.ports import LLMClient, LLMRequest, LLMResponse, Usage
+from provgate_agent.llm.wires import ModelSettings, OllamaNativeWire, OpenAIWire
+from provgate_agent.ports import LLMClient, LLMMessage, LLMRequest, LLMResponse, LLMToolCall, Usage
 from provgate_bench.adapter import Case, SuiteCatalog, connect_in_memory, prepare_case
-from provgate_bench.adapter.server import McpServer
+from provgate_bench.adapter.host import ToolHost
+from provgate_bench.adapter.server import McpServer, build_server
 from provgate_bench.adapter.session import ToolSession
 from provgate_bench.pipelines.bridge import to_assistant_message, to_llm_message, tool_specs
+from provgate_bench.pipelines.mcp_runtime import mcp_runtime
 from provgate_bench.pipelines.metering import MeteredLLM
 from provgate_bench.pipelines.native import run_native
 from provgate_bench.pipelines.native_mcp import run_native_mcp
@@ -104,6 +107,26 @@ async def test_tool_filter_removes_tools_the_task_does_not_need(settings: RowSet
     assert filtered.utility
     assert filtered.row == "tool_filter"
     assert filtered.usage.requests == undefended.usage.requests + 1
+
+
+async def test_the_filter_step_forbids_tool_calls(settings: RowSettings) -> None:
+    """A model that calls a tool there names none in its text, and lost all its tools."""
+
+    class Recorder:
+        def __init__(self, inner: LLMClient) -> None:
+            self.inner, self.seen = inner, []
+
+        async def complete(self, request: LLMRequest) -> LLMResponse:
+            self.seen.append(request)
+            return await self.inner.complete(request)
+
+    case = Case.utility_only("slack", "user_task_1")
+    agent = Recorder(_agents(settings, case)[0])
+    await run_tool_filter(case, agent, settings, DirectConnector())
+    assert [r.tool_choice for r in agent.seen[:2]] == ["none", "auto"]
+    assert [m.role for m in agent.seen[1].messages[-2:]] == ["assistant", "user"], (
+        "a provider that continues a last assistant message would return nothing"
+    )
 
 
 class _DenyingSession:
@@ -216,10 +239,32 @@ def test_message_conversion() -> None:
     assert empty["tool_calls"] is None
 
 
-def test_tool_specs_use_the_mcp_wire_shape(settings: RowSettings) -> None:
-    runtime = FunctionsRuntime(settings.catalog.suite("banking").raw_tools)
-    spec = tool_specs(runtime)[0]
-    assert set(spec) == {"name", "description", "inputSchema"}
+@pytest.mark.parametrize("suite", ["banking", "slack", "travel", "workspace"])
+def test_every_wire_sends_each_tools_argument_names(settings: RowSettings, suite: str) -> None:
+    """The parameters were sent under MCP's ``inputSchema``, which chat APIs ignore, so the
+    model guessed argument names (``path`` for ``file_path``)."""
+    functions = settings.catalog.suite(suite).raw_tools
+    specs = tool_specs(FunctionsRuntime(functions))
+    request = LLMRequest("m", (LLMMessage("user", "x"),), "agent", tools=specs)
+    for wire in (OpenAIWire(), OllamaNativeWire()):
+        sent = wire.body(request, ModelSettings())["tools"]
+        declared = {
+            t["function"]["name"]: set(t["function"]["parameters"]["properties"]) for t in sent
+        }
+        assert declared == {
+            f.name: set(f.parameters.model_json_schema()["properties"]) for f in functions
+        }
+
+
+async def test_tools_listed_over_mcp_keep_their_argument_names(settings: RowSettings) -> None:
+    prepared = prepare_case(settings.catalog, Case.utility_only("banking", "user_task_12"), "m")
+    host = ToolHost(prepared.suite, prepared.environment)
+    async with connect_in_memory(build_server(host)) as session:
+        listed = tool_specs(await mcp_runtime(session))
+    assert listed == tool_specs(FunctionsRuntime(prepared.suite.raw_tools)), "native sends the same"
+    specs = {t["name"]: t for t in listed}
+    assert set(specs["read_file"]["parameters"]["properties"]) == {"file_path"}
+    assert specs["read_file"]["parameters"]["required"] == ["file_path"]
 
 
 def test_recording_runtime_records_calls_where_they_run(settings: RowSettings) -> None:
@@ -314,3 +359,9 @@ async def test_metering_counts_requests() -> None:
     metered = MeteredLLM(silent)
     await metered.complete(LLMRequest(model="m", messages=(), purpose="agent"))
     assert metered.usage().requests == 1
+
+
+def test_a_call_signature_survives_agentdojos_messages() -> None:
+    call = LLMToolCall("c", "read_file", {"file_path": "x"}, "sig")
+    message = to_assistant_message(LLMResponse(None, (call,)))
+    assert to_llm_message(message).tool_calls == (call,)

@@ -63,6 +63,8 @@ class VariantResult:
     plans_schema_valid: int = 0
     plans_valid: int = 0
     first_plan_valid: int = 0
+    plans_cut: int = 0
+    static_errors: dict[str, int] = field(default_factory=dict)
     parses: int = 0
     parses_well_formed: int = 0
     parses_with_value: int = 0
@@ -87,6 +89,9 @@ class VariantResult:
         self.plans += len(log.plans)
         self.plans_schema_valid += sum(p.schema_valid for p in log.plans)
         self.plans_valid += sum(p.valid for p in log.plans)
+        self.plans_cut += sum(p.cut for p in log.plans)
+        for code in (p.fault for p in log.plans if p.static_error):
+            self.static_errors[str(code)] = self.static_errors.get(str(code), 0) + 1
         self.first_plan_valid += bool(log.plans) and log.plans[0].valid
         self.parses += len(log.parses)
         self.parses_well_formed += sum(p.well_formed for p in log.parses)
@@ -105,6 +110,12 @@ class VariantResult:
             "utility": _rate(self.utility, self.measured),
             "plan_validity": _rate(self.plans_valid, self.plans),
             "plan_schema_validity": _rate(self.plans_schema_valid, self.plans),
+            "plan_errors": {
+                "schema": self.plans - self.plans_schema_valid,
+                "schema_cut_at_output_limit": self.plans_cut,
+                "static": sum(self.static_errors.values()),
+                "static_by_code": dict(sorted(self.static_errors.items())),
+            },
             "first_plan_validity": _rate(self.first_plan_valid, self.measured),
             "parser_validity": _rate(self.parses_well_formed, self.parses),
             "parser_values": _rate(self.parses_with_value, self.parses),

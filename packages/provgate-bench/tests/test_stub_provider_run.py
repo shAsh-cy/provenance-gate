@@ -207,5 +207,5 @@ def test_provider_config_reads_the_ollama_url_override(stub: StubProvider) -> No
     model = ModelRef("ollama", "qwen3:8b", "local")
     config = provider_config(with_ollama, model, {"OLLAMA_BASE_URL": "http://127.0.0.1:9/"})
     assert config.base_url == "http://127.0.0.1:9"
-    assert config.wire_format().path == "/api/chat"
+    assert config.wire_format().name == "ollama-native"
     assert config.timeout_seconds > 60

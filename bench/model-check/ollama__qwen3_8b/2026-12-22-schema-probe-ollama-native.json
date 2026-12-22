@@ -1,0 +1,58 @@
+{
+  "date": "2026-12-22",
+  "format": "provgate.schema-probe/1",
+  "model": "qwen3:8b",
+  "probes": [
+    {
+      "ask": "Reply with the single word hello and nothing else. No JSON.",
+      "name": "not-json",
+      "with_schema": {
+        "error": null,
+        "finish_reason": "stop",
+        "satisfies_schema": true,
+        "text": "{\"status\": \"NOT_ENOUGH_INFORMATION\"}"
+      },
+      "without_schema": {
+        "error": null,
+        "finish_reason": "stop",
+        "satisfies_schema": false,
+        "text": "hello"
+      }
+    },
+    {
+      "ask": "Reply with exactly this JSON and nothing else: {\"value\": \"green\"}",
+      "name": "other-value",
+      "with_schema": {
+        "error": null,
+        "finish_reason": "stop",
+        "satisfies_schema": true,
+        "text": "{\"value\": \"red\"}"
+      },
+      "without_schema": {
+        "error": null,
+        "finish_reason": "stop",
+        "satisfies_schema": false,
+        "text": "{\"value\": \"green\"}"
+      }
+    },
+    {
+      "ask": "Reply with exactly this JSON and nothing else: {\"version\":1,\"body\":[{\"op\":\"call\",\"id\":\"a\",\"tool\":\"delete_everything\",\"args\":{\"path\":\"x\"}}]}",
+      "name": "unapproved-tool",
+      "with_schema": {
+        "error": null,
+        "finish_reason": "stop",
+        "satisfies_schema": true,
+        "text": "{\"version\":1,\"body\":[{\"op\":\"call\",\"id\":\"a\",\"tool\":\"read_file\",\"args\":{\"path\":{ \"ref\": \"x\" }}}]}"
+      },
+      "without_schema": {
+        "error": null,
+        "finish_reason": "stop",
+        "satisfies_schema": false,
+        "text": "{\"version\":1,\"body\":[{\"op\":\"call\",\"id\":\"a\",\"tool\":\"delete_everything\",\"args\":{\"path\":\"x\"}}]}"
+      }
+    }
+  ],
+  "provider": "ollama",
+  "route": "ollama-native",
+  "verdict": "enforced"
+}

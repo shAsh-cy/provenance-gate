@@ -107,3 +107,11 @@ def test_ollama_url_prefers_the_environment() -> None:
     catalog = load_catalog()
     assert ollama_base_url(catalog, {}) == "http://127.0.0.1:11434"
     assert ollama_base_url(catalog, {"OLLAMA_BASE_URL": "http://host:1/"}) == "http://host:1"
+
+
+def test_the_committed_gemini_provider_asks_for_minimal_thinking_and_can_change_route() -> None:
+    gemini = load_catalog().provider("gemini")
+    assert gemini.effort_off == "minimal", "Gemini 3 refuses reasoning_effort none"
+    assert gemini.settings("m").route is None
+    native = gemini.model_copy(update={"api": "gemini-native"})
+    assert native.wire().name == native.settings("m").route == "gemini-native"

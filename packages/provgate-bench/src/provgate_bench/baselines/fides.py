@@ -16,9 +16,9 @@ from __future__ import annotations
 
 import json
 import subprocess
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Protocol, cast
 
@@ -165,11 +165,14 @@ def to_request(message: JsonObject) -> LLMRequest:
     purpose = _PURPOSES.get(_text(message.get("purpose")))
     if purpose is None:
         raise FidesError("unknown purpose")
+    tools = tuple(_object(t) for t in _list(message.get("tools")))
+    if not all("parameters" in t for t in tools):
+        raise FidesError("the runner sent a tool without its parameters")
     return LLMRequest(
         model=_text(message.get("model")),
         messages=tuple(_message(m) for m in _list(message.get("messages"))),
         purpose=purpose,  # type: ignore[arg-type]
-        tools=tuple(_object(t) for t in _list(message.get("tools"))),
+        tools=tools,
     )
 
 
@@ -198,6 +201,7 @@ def _outcome(message: JsonObject) -> FidesOutcome:
 async def drive(link: Link, payload: JsonObject, llm: LLMClient) -> FidesOutcome:
     """Send the case, answer model calls until the runner is done."""
     await link.send(payload)
+    signatures: dict[str, str] = {}
     while True:
         message = await link.receive()
         op = message.get("op")
@@ -205,4 +209,18 @@ async def drive(link: Link, payload: JsonObject, llm: LLMClient) -> FidesOutcome
             return _outcome(message)
         if op != "llm":
             raise FidesError(f"unexpected op {op!r}")
-        await link.send(from_response(await llm.complete(to_request(message))))
+        response = await llm.complete(_signed(to_request(message), signatures))
+        signatures.update({c.id: c.signature for c in response.tool_calls if c.signature})
+        await link.send(from_response(response))
+
+
+def _signed(request: LLMRequest, signatures: Mapping[str, str]) -> LLMRequest:
+    """The request with each earlier call's provider signature, which the runner's message
+    types cannot carry. A provider that signs calls also gives each a unique id."""
+    messages = tuple(
+        replace(
+            m, tool_calls=tuple(replace(c, signature=signatures.get(c.id)) for c in m.tool_calls)
+        )
+        for m in request.messages
+    )
+    return replace(request, messages=messages)

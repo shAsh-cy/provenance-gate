@@ -43,10 +43,17 @@ class PlanAttempt:
     schema_valid: bool
     fault: str | None = None
     """The fixed code the runtime reported for this attempt, if any."""
+    cut: bool = False
+    """The answer ended at the output token limit."""
 
     @property
     def valid(self) -> bool:
         return self.schema_valid and self.fault not in STATIC_CODES
+
+    @property
+    def static_error(self) -> bool:
+        """The plan matches the schema and a static check refused it."""
+        return self.schema_valid and self.fault in STATIC_CODES
 
 
 @dataclass(slots=True)
@@ -86,7 +93,8 @@ class Inspector:
             self._feedback(request)
         response = await self._inner.complete(request)
         if request.purpose == "planner":
-            self.log.plans.append(PlanAttempt(self._loads(response.content or "")))
+            loads = self._loads(response.content or "")
+            self.log.plans.append(PlanAttempt(loads, cut=response.finish_reason == "length"))
         elif request.purpose == "parser":
             self.log.parses.append(parser_answer(request, response))
         return response

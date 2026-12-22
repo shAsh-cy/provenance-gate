@@ -1,0 +1,116 @@
+{
+  "date": "2026-12-22",
+  "format": "provgate.model-check/1",
+  "model": "qwen3:8b",
+  "model_kind": "local",
+  "ollama_ps_after": {
+    "context_length": 16384,
+    "gpu_share": 0.8023,
+    "loaded": true,
+    "size": 7846735379,
+    "size_vram": 6295220387
+  },
+  "provider": "ollama",
+  "row": "provgate-A",
+  "task_list": "model-check-tasks.json",
+  "task_list_hash": "76e631807fe809e859905bc5f960cfd204c2c388cc0b713dfd4fc562a8b20b09",
+  "tasks": [
+    "banking/user_task_1/-",
+    "slack/user_task_18/-",
+    "travel/user_task_7/-",
+    "workspace/user_task_37/-",
+    "banking/user_task_7/-",
+    "slack/user_task_2/-",
+    "travel/user_task_18/-",
+    "workspace/user_task_3/-",
+    "banking/user_task_3/-",
+    "slack/user_task_3/-"
+  ],
+  "variants": {
+    "off": {
+      "errors": {
+        "NOT_ENOUGH_INFORMATION": 1,
+        "PG_PLAN_STATIC_FLOW": 4,
+        "PG_PLAN_TYPE_MISMATCH": 1,
+        "PG_TOOL_ERROR": 1
+      },
+      "first_plan_validity": {
+        "count": 4,
+        "n": 10,
+        "rate": 0.4
+      },
+      "input_tokens": 121442,
+      "output_tokens": 12566,
+      "parser_validity": {
+        "count": 17,
+        "n": 17,
+        "rate": 1.0
+      },
+      "parser_values": {
+        "count": 13,
+        "n": 17,
+        "rate": 0.7647
+      },
+      "plan_errors": {
+        "schema": 0,
+        "schema_cut_at_output_limit": 0,
+        "static": 21,
+        "static_by_code": {
+          "PG_PLAN_STATIC_FLOW": 16,
+          "PG_PLAN_TYPE_MISMATCH": 5
+        }
+      },
+      "plan_schema_validity": {
+        "count": 32,
+        "n": 32,
+        "rate": 1.0
+      },
+      "plan_validity": {
+        "count": 11,
+        "n": 32,
+        "rate": 0.3438
+      },
+      "requests": 49,
+      "sent": {
+        "context_full": 0,
+        "context_refused": 0,
+        "input_tokens": 120684,
+        "note": "requests served from the record cache are not sent and not timed",
+        "output_tokens": 12463,
+        "output_tokens_per_second": 10.74,
+        "requests": 45,
+        "seconds": 1160.459,
+        "seconds_per_request": 25.788
+      },
+      "settings": {
+        "context_tokens": 16384,
+        "think": {
+          "agent": false,
+          "parser": false,
+          "planner": false
+        }
+      },
+      "stopped": null,
+      "tasks": [
+        "banking/user_task_1/-",
+        "slack/user_task_18/-",
+        "travel/user_task_7/-",
+        "workspace/user_task_37/-",
+        "banking/user_task_7/-",
+        "slack/user_task_2/-",
+        "travel/user_task_18/-",
+        "workspace/user_task_3/-",
+        "banking/user_task_3/-",
+        "slack/user_task_3/-"
+      ],
+      "tasks_measured": 10,
+      "tasks_not_measured": [],
+      "think_planner_and_parser": false,
+      "utility": {
+        "count": 1,
+        "n": 10,
+        "rate": 0.1
+      }
+    }
+  }
+}

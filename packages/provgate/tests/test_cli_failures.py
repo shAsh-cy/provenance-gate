@@ -746,9 +746,19 @@ def test_serve_on_a_port_that_does_not_exist(
 def test_a_port_out_of_range_in_the_config(
     site: Site, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    site.config.write_text(json.dumps({"state_dir": "state", "http": {"port": 99999}}))
+    """The system drops the high bits of such a port, so the token would go to 99999 - 65536."""
+    asked = []
+
+    def connect(address: tuple[str, int], *args: object, **options: object) -> None:
+        asked.append(address)
+        raise ConnectionRefusedError
+
+    monkeypatch.setattr(socket, "create_connection", connect)
     monkeypatch.setenv("PROVGATE_TOKEN", WRONG_TOKEN)
-    assert "no gateway answers" in explained(site, capsys, "approvals", "list")[0]
+    for port in (99999, 65536, -1):
+        site.config.write_text(json.dumps({"state_dir": "state", "http": {"port": port}}))
+        assert "http.port" in explained(site, capsys, "approvals", "list")[0]
+    assert asked == []
 
 
 # ---- a step that names doctor leads to a doctor that finds the problem -------------------------

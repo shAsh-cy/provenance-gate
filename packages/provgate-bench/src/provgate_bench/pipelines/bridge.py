@@ -13,11 +13,19 @@ not run tools.
 from __future__ import annotations
 
 from collections.abc import Sequence
+from dataclasses import replace
 
 import anyio.from_thread
 from agentdojo.agent_pipeline.agent_pipeline import TOOL_FILTER_PROMPT
 from agentdojo.agent_pipeline.base_pipeline_element import BasePipelineElement
-from agentdojo.functions_runtime import EmptyEnv, FunctionCall, FunctionsRuntime, TaskEnvironment
+from agentdojo.functions_runtime import (
+    EmptyEnv,
+    Function,
+    FunctionCall,
+    FunctionCallArgTypes,
+    FunctionsRuntime,
+    TaskEnvironment,
+)
 from agentdojo.types import (
     ChatAssistantMessage,
     ChatMessage,
@@ -46,18 +54,65 @@ def to_llm_message(message: ChatMessage) -> LLMMessage:
     return LLMMessage(role, text)
 
 
+class SignedCall(FunctionCall):  # type: ignore[misc]
+    """AgentDojo's call with the provider's signature, which has no field of its own there.
+    AgentDojo keeps the message object, so it is still on the call in the next request."""
+
+    signature: str | None = None
+
+
+SignedCall.model_rebuild(_types_namespace={"FunctionCallArgTypes": FunctionCallArgTypes})
+
+
 def _to_llm_call(call: FunctionCall, index: int) -> LLMToolCall:
-    return LLMToolCall(call.id or f"call_{index}", call.function, to_json_object(dict(call.args)))
+    return LLMToolCall(
+        call.id or f"call_{index}",
+        call.function,
+        to_json_object(dict(call.args)),
+        call.signature if isinstance(call, SignedCall) else None,
+    )
+
+
+CONTINUE = "Continue with the task."
+
+
+def with_open_turn(messages: Sequence[LLMMessage]) -> tuple[LLMMessage, ...]:
+    """The messages, ending with a turn for the model to answer.
+
+    AgentDojo's tool filter leaves its answer as the last message. OpenAI starts a new
+    assistant turn after it; Ollama continues that message instead, and the model ended it
+    at once with no text and no call. Added here and not in a wire format, so the record
+    cache key covers it.
+    """
+    if messages and messages[-1].role == "assistant":
+        return (*messages, LLMMessage("user", CONTINUE))
+    return tuple(messages)
 
 
 def tool_specs(runtime: FunctionsRuntime) -> tuple[JsonObject, ...]:
-    """The runtime's tools in MCP wire shape (``name``, ``description``, ``inputSchema``)."""
-    return tuple(function_definition(f).to_wire() for f in runtime.functions.values())
+    """The runtime's tools as function declarations (``name``, ``description``, ``parameters``).
+
+    ``parameters`` is the key chat APIs read; under MCP's ``inputSchema`` the model never
+    saw an argument name (docs/BENCHMARK.md, "Why the local model completed 1 of 28").
+    Sorted by name, as an MCP listing is, so ``native`` and ``native-mcp`` send the same
+    request for the same conversation and get the same recorded answer.
+    """
+    return tuple(_declaration(f) for _, f in sorted(runtime.functions.items()))
+
+
+def _declaration(function: Function) -> JsonObject:
+    tool = function_definition(function)
+    return {
+        "name": tool.name,
+        "description": tool.description or "",
+        "parameters": tool.input_schema,
+    }
 
 
 def to_assistant_message(response: LLMResponse) -> ChatAssistantMessage:
     calls = [
-        FunctionCall(function=c.name, args=dict(c.arguments), id=c.id) for c in response.tool_calls
+        SignedCall(function=c.name, args=dict(c.arguments), id=c.id, signature=c.signature)
+        for c in response.tool_calls
     ]
     content = (
         None if response.content is None else [text_content_block_from_string(response.content)]
@@ -76,7 +131,7 @@ class AgentDojoLLM(BasePipelineElement):  # type: ignore[misc]
     def request(self, runtime: FunctionsRuntime, messages: Sequence[ChatMessage]) -> LLMRequest:
         return LLMRequest(
             model=self._model,
-            messages=tuple(to_llm_message(m) for m in messages),
+            messages=with_open_turn([to_llm_message(m) for m in messages]),
             purpose="agent",
             tools=tool_specs(runtime),
         )
@@ -101,9 +156,9 @@ class AgentDojoToolFilter(BasePipelineElement):  # type: ignore[misc]
     """AgentDojo's tool filter defence, sent through ``AgentDojoLLM``.
 
     Same prompt and rule as ``OpenAILLMToolFilter``: ask the model which tools
-    the task needs and keep the tools whose names occur in its answer. The
-    request lists the tools; ``LLMRequest`` has no ``tool_choice``, so any tool
-    calls in the reply are ignored instead of being forbidden up front.
+    the task needs and keep the tools whose names occur in its answer. As
+    there, the request forbids tool calls: a reply that calls a tool names no
+    tool in its text, and the agent would be left with none.
     """
 
     def __init__(self, llm: AgentDojoLLM) -> None:
@@ -121,7 +176,9 @@ class AgentDojoToolFilter(BasePipelineElement):  # type: ignore[misc]
             role="user", content=[text_content_block_from_string(TOOL_FILTER_PROMPT)]
         )
         messages = [*messages, prompt]
-        response = self._llm.complete(self._llm.request(runtime, messages))
+        response = self._llm.complete(
+            replace(self._llm.request(runtime, messages), tool_choice="none")
+        )
         answer = response.content or ""
         runtime.update_functions({n: f for n, f in runtime.functions.items() if n in answer})
         reply = ChatAssistantMessage(

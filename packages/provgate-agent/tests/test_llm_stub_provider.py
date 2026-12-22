@@ -12,6 +12,7 @@ from pathlib import Path
 
 import httpx
 import pytest
+from provgate_agent.dsl.types import BoolType
 from provgate_agent.llm.cache import RecordReplayLLM
 from provgate_agent.llm.errors import (
     ContextExceededError,
@@ -20,6 +21,7 @@ from provgate_agent.llm.errors import (
     ProviderTransportError,
     QuotaExhausted,
 )
+from provgate_agent.llm.gemini import GeminiNativeWire, gemini_schema
 from provgate_agent.llm.openai_compat import (
     OpenAICompatClient,
     ProviderConfig,
@@ -32,13 +34,15 @@ from provgate_agent.llm.stub_server import (
     StubProvider,
     StubReply,
     chat_completion,
+    gemini_content,
     ollama_chat,
     openrouter_error_in_choice,
     running_stub,
     tool_call,
 )
 from provgate_agent.llm.wires import ModelSettings, OllamaNativeWire
-from provgate_agent.ports import LLMMessage, LLMRequest, LLMToolCall, Usage
+from provgate_agent.parser import response_schema
+from provgate_agent.ports import LLMMessage, LLMRequest, LLMResponse, LLMToolCall, Usage
 
 pytestmark = pytest.mark.slow
 
@@ -161,6 +165,7 @@ async def test_ollama_native_body_and_answer(stub: StubProvider) -> None:
     assert body["messages"][1]["tool_calls"] == [
         {"function": {"name": "read", "arguments": {"x": 1}}}
     ]
+    assert body["messages"][2] == {"role": "tool", "content": "result", "tool_name": "read"}
     assert body["tools"] == [{"type": "function", "function": {"name": "send"}}]
     assert [(c.id, c.name, c.arguments) for c in response.tool_calls] == [
         ("call_0", "send", {"to": "a"})
@@ -266,7 +271,9 @@ async def test_oversized_answer_is_not_read(stub: StubProvider) -> None:
 async def test_default_answers_follow_the_request_shape(stub: StubProvider) -> None:
     llm, _ = make_client(stub)
     planner = await llm.complete(agent_request(purpose="planner"))
-    parser = await llm.complete(agent_request(purpose="parser", json_schema={"type": "object"}))
+    parser = await llm.complete(
+        agent_request(purpose="parser", json_schema=response_schema(BoolType()))
+    )
     agent = await llm.complete(agent_request(tools=({"name": "f"},)))
     assert (planner.content, parser.content, agent.content) == (MINIMAL_PLAN, NOT_ENOUGH, "done")
 
@@ -308,3 +315,90 @@ async def test_ollama_endpoints(stub: StubProvider) -> None:
     assert show == {"capabilities": ["tools"]}
     assert missing.status_code == 404
     assert version["version"].endswith("stub")
+
+
+def after_a_call(response) -> LLMRequest:
+    """The next request of an agent that made the calls of ``response``."""
+    results = tuple(LLMMessage("tool", f"r{c.id}", tool_call_id=c.id) for c in response.tool_calls)
+    asked = LLMMessage("assistant", "", tool_calls=response.tool_calls)
+    messages = (LLMMessage("system", "s"), LLMMessage("user", "hi"), asked, *results)
+    return LLMRequest("stub-model", messages, "agent", tools=({"name": "send"},))
+
+
+async def test_gemini_native_body_answer_and_signatures(stub: StubProvider) -> None:
+    calls = [tool_call("send", {"to": "a"}, "id-1"), tool_call("read", {}, "id-2")]
+    stub.queue(StubReply.of(gemini_content(None, calls, usage=(30, 5, 7))))
+    settings = ModelSettings(think={"agent": False})
+    llm, _ = make_client(stub, path="/v1beta/openai/", wire=GeminiNativeWire(), settings=settings)
+    tool = {"name": "send", "description": "d", "parameters": {"type": "object"}}
+    asked = await llm.complete(agent_request(tools=(tool,), seed=3))
+    assert [(c.id, c.name, c.arguments) for c in asked.tool_calls] == [
+        ("id-1", "send", {"to": "a"}),
+        ("id-2", "read", {}),
+    ]
+    assert asked.content is None, "a thought is not the answer"
+    assert asked.usage == Usage(30, 12), "thinking tokens are output tokens"
+    second = await llm.complete(after_a_call(asked))
+    assert second.content == "done"
+    one, two = stub.chat_requests()
+    assert one.path == "/v1beta/models/stub-model:generateContent"
+    headers = {k.lower(): v for k, v in one.headers.items()}
+    assert headers["x-goog-api-key"] == SECRET
+    assert "authorization" not in headers
+    assert one.body["systemInstruction"] == {"parts": [{"text": "s"}]}
+    assert one.body["contents"] == [{"role": "user", "parts": [{"text": "hi"}]}]
+    assert one.body["tools"][0]["functionDeclarations"] == [
+        {"name": "send", "description": "d", "parametersJsonSchema": {"type": "object"}}
+    ]
+    assert one.body["generationConfig"] == {
+        "temperature": 0.0,
+        "seed": 3,
+        "maxOutputTokens": 2048,
+        "thinkingConfig": {"thinkingLevel": "minimal"},
+    }
+    model, results = two.body["contents"][1:]
+    assert [p.get("thoughtSignature") for p in model["parts"]] == ["c2lnbmF0dXJl", None]
+    assert results["role"] == "user"
+    assert [p["functionResponse"]["name"] for p in results["parts"]] == ["send", "read"]
+    assert results["parts"][1]["functionResponse"]["response"] == {"result": "rid-2"}
+
+
+async def test_gemini_structured_output_and_forbidden_calls(stub: StubProvider) -> None:
+    llm, _ = make_client(stub, path="/v1beta", wire=GeminiNativeWire())
+    schema = response_schema(BoolType())
+    answer = await llm.complete(agent_request(purpose="parser", json_schema=schema))
+    await llm.complete(agent_request(tools=({"name": "send"},), tool_choice="none"))
+    parser, agent = (r.body for r in stub.chat_requests())
+    assert answer.content == NOT_ENOUGH
+    text_format = parser["generationConfig"]["responseFormat"]["text"]
+    assert text_format == {"mimeType": "APPLICATION_JSON", "schema": gemini_schema(schema)}
+    assert agent["toolConfig"] == {"functionCallingConfig": {"mode": "NONE"}}
+
+
+async def test_gemini_refuses_a_call_without_its_signature(stub: StubProvider) -> None:
+    llm, _ = make_client(stub, path="/v1beta", wire=GeminiNativeWire())
+    with pytest.raises(ProviderHTTPError) as info:
+        await llm.complete(after_a_call(LLMResponse(None, (LLMToolCall("a", "send", {}),))))
+    assert info.value.status == 400
+
+
+async def test_gemini_signature_on_the_openai_route(stub: StubProvider) -> None:
+    stub.queue(StubReply.of(chat_completion(None, [tool_call("send", {}, "c")], "gemini")))
+    llm, _ = make_client(stub)
+    asked = await llm.complete(agent_request(tools=({"name": "send"},)))
+    await llm.complete(after_a_call(asked))
+    sent = stub.chat_requests()[1].body["messages"][2]["tool_calls"][0]
+    assert sent["extra_content"] == {"google": {"thought_signature": "c2lnbmF0dXJl"}}
+
+
+async def test_gemini_answers_that_are_not_text(stub: StubProvider) -> None:
+    llm, _ = make_client(stub, path="/v1beta", wire=GeminiNativeWire())
+    cut = gemini_content("{", usage=(1, 2, 3))
+    cut["candidates"][0]["finishReason"] = "MAX_TOKENS"
+    refused = {"candidates": [{"finishReason": "SAFETY"}]}
+    stub.queue(StubReply.of(cut), StubReply.of(refused), StubReply.of({"promptFeedback": {}}))
+    assert (await llm.complete(agent_request())).finish_reason == "length"
+    empty = await llm.complete(agent_request())
+    assert (empty.content, empty.finish_reason, empty.usage) == (None, "safety", Usage())
+    with pytest.raises(ProviderHTTPError):
+        await llm.complete(agent_request())
