@@ -21,6 +21,7 @@ comment that a reader does not see, directly before it:
 - ``check: exit=N``: the exit code to expect, 0 without it.
 - ``check: fill=WORD from="regex"``: before the block is run, WORD in it is
   replaced by the group of the regex in the output before it.
+- ``check: whole``: the output has the stated lines and no other.
 - ``check: find=FILE``, then ``check: replace``: an edit; the text to find must
   occur once in the file.
 
@@ -57,7 +58,19 @@ STEP_SECONDS = 600
 START_SECONDS = 120
 STOP_SECONDS = 30
 KEYS = frozenset(
-    {"skip", "clone", "terminal", "until", "stop", "exit", "fill", "from", "find", "replace"}
+    {
+        "skip",
+        "clone",
+        "terminal",
+        "until",
+        "stop",
+        "exit",
+        "fill",
+        "from",
+        "find",
+        "replace",
+        "whole",
+    }
 )
 _DIRECTIVE = re.compile(r"<!-- check: (.*) -->")
 _FENCE = re.compile(r"\s*```(\w*)\s*")
@@ -181,6 +194,11 @@ def missing_line(stated: str, seen: str) -> str | None:
         if not any(pattern.fullmatch(line) for line in lines):
             return raw
     return None
+
+
+def filled(text: str) -> int:
+    """How many lines are not blank."""
+    return sum(bool(line.strip()) for line in text.splitlines())
 
 
 # ---- edits -------------------------------------------------------------------
@@ -378,6 +396,8 @@ class Reader:
         line = missing_line(self._here(step.text), seen)
         if line is not None:
             raise GuideError(f"the output has no line {line.strip()!r}")
+        if "whole" in step.options and filled(seen) != filled(step.text):
+            raise GuideError(f"the output has {filled(seen)} lines, not {filled(step.text)}")
 
     def _here(self, text: str) -> str:
         for stated, free in self._ports.items():

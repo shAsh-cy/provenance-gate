@@ -111,11 +111,19 @@ def test_a_skipped_step_is_not_run_and_the_log_says_why(tmp_path):
     assert not (tmp_path / "home" / "ran").exists()
 
 
+def test_a_whole_output_may_be_stated(tmp_path):
+    _follow(tmp_path, "```sh\necho a\n```\n<!-- check: whole -->\n```text\na\n```\n")
+
+
 @pytest.mark.parametrize(
     ("guide", "problem"),
     [
         ("```sh\nfalse\n```\n", ":1: exit code 1, not 0"),
         ("```sh\necho a\n```\n```text\nb\n```\n", ":4: the output has no line 'b'"),
+        (
+            "```sh\nprintf 'a\\nb\\n'\n```\n<!-- check: whole -->\n```text\na\n```\n",
+            "the output has 2 lines, not 1",
+        ),
         ('<!-- check: until="never" -->\n```sh\necho a\n```\n', "did not appear"),
         ("<!-- check: stop=other -->\n", "nothing runs in terminal other"),
     ],

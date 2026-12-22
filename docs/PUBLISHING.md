@@ -41,7 +41,7 @@ Never exercised.
 The site is static: `web/dist` with the security headers of `deploy/cloudflare/_headers`, served by Workers static assets on the free tier (`wrangler.jsonc`).
 
 1. Create a Cloudflare API token with the "Edit Cloudflare Workers" template.
-2. Add repository secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`.
+2. Add repository secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`, and the repository variable `DEPLOY_WEB` with the value `true`. Without the variable the deploy job is skipped.
 3. Push to `main` or run the `deploy` workflow by hand. It builds the site, copies `_headers` into `web/dist` and runs `wrangler deploy --config wrangler.jsonc`.
 4. Check the deployed headers: `curl -sI https://provenance-gate.<account>.workers.dev/ | grep -i content-security-policy`.
 

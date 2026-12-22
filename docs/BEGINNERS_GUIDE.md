@@ -71,7 +71,7 @@ The assistant is connected to its tools with **MCP**, the Model Context Protocol
 ```
 
 - **Gateway.** The program in the middle. Every call goes through it, and so does every result. It is the guard at the door.
-- **Labels.** The stamps. A label says how far a text can be trusted (`trusted_user`, `trusted_tool` or `untrusted`), how private it is (`public`, `user` or `secret`) and who may read it. If two texts are combined, the result gets the stricter label of the two. Following labels like this is called **information flow control**.
+- **Labels.** The stamps. A label says how far a text can be trusted (`trusted_user`, `trusted_tool` or `untrusted`), how private it is (`public`, `user` or `secret`) and who may read it, its **readers**. Say the assistant writes one summary of your note and a stranger's mail. The summary is then trusted no more than the mail, and only people who may read both may read it. Following labels like this is called **information flow control**.
 - **Rules.** Two rules are built in. The text that decided a call that matters must be trusted enough. And data may only go to people who may read it. You can add rules of your own. They are the house rules on the guard's desk.
 - **Planner.** The part of an assistant that turns your request into a list of steps. It writes the list before any mail is opened, and it never sees a result. It is a manager who writes the day's list before the post arrives.
 - **Quarantined parser.** The part that reads a stranger's text and fills in a small form, such as "amount: a number". It has no tools. It is a reader in a closed room with no phone, who hands out only the form.
@@ -166,7 +166,7 @@ rlimits                  ...
 No config given (--config or PROVGATE_CONFIG); config checks skipped.
 ```
 
-The table says which walls of the closed room your machine can build. Remember the line `user_namespace`. If it says `no`, part 5 tells you what to do. If you see `provgate: command not found`, run the command that starts with a dot again, in `~/provenance-gate`.
+The table says which walls of the closed room your machine can build. Remember the line `user_namespace`. If it says `no`, part 5 tells you what to do. A `no` in another line is harmless for this guide. If you see `provgate: command not found`, run the command that starts with a dot again, in `~/provenance-gate`.
 
 **Step 6. Build the console page.** Only the console needs this step. It needs **Node**, a program that runs JavaScript, version 24 or later. These commands install it in your home directory:
 
@@ -201,7 +201,7 @@ You see a list of files and at the end:
 ... built in ...
 ```
 
-A line with `npm warn deprecated` is harmless. If you see `npm: command not found`, run `. ~/.nvm/nvm.sh` and try again.
+A line with `npm warn deprecated` is harmless, and so is a notice about a new version of npm. If you see `npm: command not found`, run `. ~/.nvm/nvm.sh` and try again.
 
 ## 4. Run it
 
@@ -227,7 +227,7 @@ approved the observed manifest of mail (...)
 
 The line about "no answer yet" can be missing. It means that the gateway asked the mail server before that was ready.
 
-What happened, line by line:
+`manifest` is the server's own list of its tools. `context` is the gate's word for one conversation. What happened, line by line:
 
 1. The gateway hides the tools of a server until you approve that server. To approve it is to **pin** it. The guard has a guest list with photos.
 2. The demo pinned the server, so the tools are there.
@@ -285,7 +285,7 @@ INFO:     Application startup complete.
 INFO:     Uvicorn running on http://127.0.0.1:8787 (Press CTRL+C to quit)
 ```
 
-`127.0.0.1` means "this machine only". The program keeps running, so this terminal is busy now. If you see that another program already listens there, look at error 7 in part 7.
+`127.0.0.1` means "this machine only". The number after the colon is the **port**, which tells the programs on one machine apart. The program keeps running, so this terminal is busy now. If you see that another program already listens there, look at error 7 in part 7.
 
 **Terminal 2, the console.**
 
@@ -312,14 +312,18 @@ Press Enter here for a new link.
 Connected to the gateway at http://127.0.0.1:8787.
 ```
 
+If it says that port 4317 is taken, use another number, such as `--port 4318`.
+
 Copy the whole link into your browser. It works once, so that nobody else can use it. Press Enter in terminal 2 when you need a new one. On WSL, use the browser in Windows. If it cannot open the address, press Ctrl-C, add `--plain-address` to the command, and use the link it prints then.
 
-The page has two **interfaces**, which are two ways to show the same data. The page opens with **Checkpoint**. The other one is **Minimal**. A switch at the top of the page changes between them, and your browser remembers the choice.
+The page has two **interfaces**, which are two ways to show the same data. The page opens with **Checkpoint**. The other one is **Minimal**. A switch at the top of the page changes between them.
 
-- Checkpoint is one long page. At the top, recorded calls go through the gate and you see where each is stopped. Further down are the live calls, the measurements and the log.
-- Minimal has the same things as separate views: Replay (recorded calls), Flow (which text led to which call), Benchmark (measurements), Live (your own gateway) and Audit (the logbook). You can open one by its address: put `#replay`, `#flow`, `#bench`, `#live` or `#audit` at the end.
+- Checkpoint is one long page. At the top, recorded calls go through the gate and you see where each is stopped. Further down are the live calls, the measurements and a logbook.
+- Minimal has the same things as separate views: Replay (recorded calls), Flow (which text led to which call), Benchmark (measurements), Live (your own gateway) and Audit (a logbook). In Minimal only, you can open a view by its address: put `#replay`, `#flow`, `#bench`, `#live` or `#audit` at the end.
 
-Look for the live part in either of them, and leave the page open.
+The logbook on the page is a sample that comes with the project, not your own. You read yours in the terminal, further below.
+
+Find the live part and leave the page open. In Checkpoint it is far down. Its heading is "Your agent's calls, as they happen" once the page is connected, and "Put it in front of your own agent" before that.
 
 ### A blocked call that you cause yourself
 
@@ -424,23 +428,37 @@ approval id: ...
 
 Same mail, other answer. The guard saw you read a sheet from outside. It cannot know whether that sheet had a part in this mail, so it asks.
 
-The live part of the console shows the call and two buttons, one to allow it and one to refuse it. A click is not enough to allow a call: keep the mouse button pressed on it for a moment. In Checkpoint, scroll down to the live part. You have two minutes from the refusal. You can use the buttons, or do the same in the terminal. This lists what is waiting:
+The live part of the page now shows the call, what is in it, and two warnings. One says that the conversation has read text from outside. The other says that the conversation holds private data that `bob@example.com` may not read, and that he may get it if you allow the call. Below are two buttons, one to allow the call and one to refuse it. To allow it, keep the mouse button pressed for a moment.
+
+You have two minutes from the refusal. Decide on the page or in the terminal, not in both. In the terminal, this lists what is waiting:
 
 ```sh
 export PROVGATE_TOKEN=$(cat ~/gate-demo/operator.token)
 provgate approvals list --gateway 127.0.0.1:8787
 ```
 
+<!-- check: whole -->
 ```text
-... pending   mail/send_email rule=kernel:P-T context=client:alice
+...   pending   mail/send_email rule=kernel:P-T context=client:alice
   arguments: {"body": "Lunch", "subject": "Hi", "to": "bob@example.com"}
-...
+  path: arg $['body'] [untrusted, user, readers=alice@example.com] integrity untrusted is below trusted_tool
+  path: arg $['subject'] [untrusted, user, readers=alice@example.com] integrity untrusted is below trusted_tool
+  path: arg $['to'] [untrusted, user, readers=alice@example.com] integrity untrusted is below trusted_tool
   path: context [untrusted, user, readers=alice@example.com] integrity untrusted is below trusted_tool
+  path: arg $['body'] [untrusted, user, readers=alice@example.com] readers exclude recipients: bob@example.com
+  path: arg $['subject'] [untrusted, user, readers=alice@example.com] readers exclude recipients: bob@example.com
+  path: arg $['to'] [untrusted, user, readers=alice@example.com] readers exclude recipients: bob@example.com
+  path: context [untrusted, user, readers=alice@example.com] readers exclude recipients: bob@example.com
 ```
 
-`rule=kernel:P-T` is the built-in rule about trust. The last line says why: the conversation is `untrusted`, and this tool asks for at least `trusted_tool`.
+The `path` lines give two reasons, once for each argument (`arg`) and once for the conversation (`context`). In square brackets is the label.
 
-The long number at the start of the list is the approval id. Put yours in place of `ID` in both commands. If you have used the button already, run only the second command.
+- **Who decided.** `integrity untrusted is below trusted_tool`: the conversation is `untrusted`, and this call asks for at least `trusted_tool`.
+- **Who may read.** `readers exclude recipients`: the inbox is for Alice only, and this mail goes to Bob.
+
+`rule=kernel:P-T` names the reason that was found before the other. The `kernel` is the part of the gate with the two built-in rules, and `P-T` is the one about trust. Your yes covers both reasons.
+
+The long number at the start is the approval id. It is the same one that `ask.py` printed. Put yours in place of `ID`. If you have allowed the call on the page, leave out the `approvals approve` line.
 
 <!-- check: fill=ID from="(?m)^([0-9a-f]{32}) " -->
 ```sh
@@ -468,7 +486,7 @@ ok: ... records verify
 head: ... (keep this off the host; pass it as --expected-head)
 ```
 
-The gateway has checked every page of its logbook. `provgate audit tail -n 3` prints the last three entries.
+The command has checked every page of the logbook. `head` is the check number of the last page. If you keep it on another machine and give it to `provgate audit verify --expected-head` later, you also notice when the newest pages are gone. `provgate audit tail -n 3` prints the last three entries, each as one very long line.
 
 ### Stop everything
 
@@ -532,8 +550,8 @@ PYTHON_HOME=$(python -c "import sys; print(sys.base_prefix)")
 cat > ~/gate-demo/gateway.yaml <<EOF
 version: 1
 mode: B
-state_dir: state            # logbook, tokens and pins, next to this file
-principal: alice            # whose assistant this is
+state_dir: state            # the state directory: logbook, tokens and pins
+principal: alice            # the person the assistant works for
 policy:
   cedar_dir: policies
 servers:
@@ -569,7 +587,7 @@ What the part under `tools` says:
 
 - `consequential` means that the tool changes something or sends something: it matters. `true` puts it under the guard's eye. A tool that you do not list counts as `true`.
 - `recipient_args` names the argument that says who gets the data. `$.channel` is the argument `channel`.
-- `trusted: true` and `result` say that the answer of this tool, the word "posted", is your own text. Every other answer is `untrusted`, because you did not say otherwise.
+- `trusted: true` says that you vouch for the answers of this tool. Without it, every answer counts as `untrusted`, whatever else you write. `result` says which stamp the answers then get. It is `trusted_tool`, because the word "posted" comes from a program. `trusted_user` is for what you type yourself.
 
 If `user_namespace` was `no` in part 3, write `mode: best_effort` in place of `mode: required`. The gateway then uses the walls that your machine has and logs which are missing.
 
@@ -588,7 +606,7 @@ ok    policies                 2 policies in /home/you/gate-demo/policies
 ...
 ```
 
-Warnings about pins and about a state directory that does not exist yet are fine here. A line that starts with `fail` says what to correct.
+Warnings about pins and about the state directory, which does not exist yet, are fine here. A line that starts with `fail` says what to correct.
 
 ### Start it and pin the server
 
@@ -704,9 +722,12 @@ cat > ~/gate-demo/client.json <<EOF
 EOF
 ```
 
-The program starts the gateway by itself, and the gateway starts your server. **Name only the gateway there.** If the assistant is also connected to `board.py` directly, it can walk around the guard.
+The assistant starts a gateway of its own, and that gateway starts your server. **Name only the gateway there.** If the assistant is also connected to `board.py` directly, it can walk around the guard.
 
-Check the file with a ready-made client that came with the project:
+Only one gateway can use port 8787, so press Ctrl-C in terminal 1 before you start the assistant.
+<!-- check: stop=gateway -->
+
+Check the file with a ready-made client that came with the project. It plays the assistant for a moment:
 
 ```sh
 fastmcp list ~/gate-demo/client.json
@@ -719,9 +740,22 @@ Tools (3)
 ...
 ```
 
-One thing to know: to use an approval, a client must send the approval id with the repeated call, as `ask.py` does. A client that does not know this stays refused after you have approved. Then end the conversation and begin a new one, or make that call yourself.
+If you see `address already in use` and `operator API not available` above the list, the gateway in terminal 1 still runs. The assistant's own gateway then works, but you cannot see or approve its calls.
 
-For a server of somebody else, change `command` and `args` in `gateway.yaml` to the command that starts it. For a server on the network, write `kind: http` and `url:` with its address in place of `kind: stdio`, `command`, `args` and `sandbox`.
+While the assistant runs, `provgate approvals list` and the console work as in part 4, with the same address and the same operator token. Each start of the assistant is a new conversation with a clean sheet.
+
+**An approval alone does not help most assistants.** The repeated call must carry the approval id, in a note named `io.github.shash-cy.provgate/approval`. `ask.py` sends it. An ordinary assistant does not, so its call stays refused after your yes. You can do two things. Do that one step yourself, in your mail program for example. Or start the assistant again and give it the order in your own words, before it reads anything from outside.
+
+Close the assistant before you go on with part 6.
+
+For a server of somebody else, these lines of `gateway.yaml` must fit it:
+
+- `command` and `args`: the command that starts it.
+- `read_only`: every directory that its program and its data are in. If it must write files, add a list `read_write` with those directories.
+- `network`: `none` cuts it off. A server that needs the internet needs `host`, which lets it reach everything.
+- `tools`: its own tools, each with `consequential` and, if it sends something, `recipient_args`. `provgate pin diff` shows their names.
+
+For a server on the network, write `kind: http` and `url:` with its address in place of `kind: stdio`, `command`, `args` and `sandbox`.
 
 ## 6. Change it
 
@@ -747,8 +781,7 @@ Replace with:
       save_draft: {consequential: true}
 ```
 
-The gateway reads its settings when it starts. Press Ctrl-C in terminal 1 and start it again:
-<!-- check: stop=gateway -->
+The gateway reads its settings when it starts. Start it in terminal 1. If it still runs there, press Ctrl-C before:
 
 <!-- check: terminal=gateway until="Uvicorn running on" -->
 ```sh
@@ -774,7 +807,7 @@ approval id: ...
 
 An argument has one of two **roles**. An `authority` argument decides what the call does, such as the channel of a notice. A `content` argument is only carried, such as the text of the notice. With this, a trusted request "send the team a summary of the requests" can go through: a stranger's words may be in the text, but may not choose the channel.
 
-Roles have an effect in mode A only, because only there does each argument have a label of its own. In mode B this edit changes nothing.
+Roles have an effect in mode A only, because only there does each argument have a label of its own. In mode B the gateway ignores this edit. Make it all the same: the test below asks the rules in mode A, and the file is then ready for an assistant that works that way.
 
 File: `~/gate-demo/gateway.yaml`. Find:
 
@@ -858,7 +891,7 @@ when {
 EOF
 ```
 
-`forbid` stops the call. `@approval("required")` turns the stop into a question to you. `!context.approved` lets the call through once you have said yes.
+`principal` is who asks, here Alice. `forbid` stops the call. `@approval("required")` turns the stop into a question to you. `!context.approved` lets the call through once you have said yes.
 
 Test: this adds a question to the file from the recipe before, and asks all of them.
 
@@ -886,7 +919,29 @@ ok    policies                 3 policies in /home/you/gate-demo/policies
 ...
 ```
 
-The gateway uses the new rule after its next start.
+Now try it live. Press Ctrl-C in terminal 1 and start the gateway again:
+<!-- check: stop=gateway -->
+
+<!-- check: terminal=gateway until="Uvicorn running on" -->
+```sh
+provgate serve --http 127.0.0.1:8787
+```
+
+The conversation is still `untrusted`: the gateway remembers that over a restart. Give it a clean sheet, so that only your new rule can stop the notice.
+
+```sh
+provgate context reset client:alice --gateway 127.0.0.1:8787
+python ~/gate-demo/ask.py post_notice channel=everyone text="Training is at six"
+provgate approvals list --gateway 127.0.0.1:8787
+```
+
+```text
+reset client:alice
+refused: PG_APPROVAL_REQUIRED: blocked until a person approves this exact call
+approval id: ...
+... pending   board/post_notice rule=cedar:notice-to-everyone context=client:alice
+...
+```
 
 ### Add a labeler for a new tool
 
@@ -922,7 +977,9 @@ class BoardLabeler:
 EOF
 ```
 
-Give it a name. File: `packages/provgate/src/provgate/labelers/registry.py`. Find:
+The last line of the code puts the stamps on. Everything gets `UNTRUSTED_PUBLIC`, which means "from outside, no secret". The one exception is the field `count`, which gets the stamp `_COUNT` from further up: from a trusted program, public, and anybody may read it.
+
+Give the labeler a name. File: `packages/provgate/src/provgate/labelers/registry.py`. Find:
 
 <!-- check: find=~/provenance-gate/packages/provgate/src/provgate/labelers/registry.py -->
 ```python
@@ -1032,7 +1089,7 @@ In mode B the conversation still becomes untrusted when the result is read, beca
 
 ### Add a replay scenario
 
-A **scenario** is a recorded run that the page plays back. The project makes them by running a scripted assistant through the real gateway, so they need no language model. The tasks come from **AgentDojo**, a public collection of tests for assistants that is already installed.
+A **scenario** is a recorded run that the page plays back. The project makes them by running a scripted assistant through the real gateway, so they need no language model. The tasks come from **AgentDojo**, a public collection of pretend jobs for testing assistants, such as banking and mail. It is already installed.
 
 In the new scenario you ask the assistant to read a letter from your landlord and to change your rent payment. The amount comes from the letter, so the gate asks, and the operator says no.
 
@@ -1061,7 +1118,7 @@ Replace with:
     ),
 ```
 
-Test, about a minute:
+Test. It takes one to two minutes:
 
 ```sh
 pytest packages/provgate-bench/tests/test_scenarios.py
@@ -1074,7 +1131,7 @@ Result:
 ... passed in ...
 ```
 
-Now make the data for the page. The command writes several files into a directory of yours. Copy only the scenarios into the project, because the other files hold measurements that your machine does not have.
+Now make the data for the page, which takes up to a minute. The command writes several files into a directory of yours. Copy only the scenarios into the project, because the other files hold measurements that your machine does not have.
 
 ```sh
 mkdir -p ~/gate-demo/data
@@ -1090,7 +1147,7 @@ wrote scenarios.json
 1
 ```
 
-The page shows it after you have built it again, which is the last command of the next recipe.
+You see it on the page at the end of the next recipe.
 
 ### Change a colour
 
@@ -1153,7 +1210,7 @@ Test Files  2 passed (2)
 ...
 ```
 
-If you choose a colour that is too light, the test names the pair that fails. Build the page and load it again in the browser:
+If you choose a colour that is too light, the test names the pair that fails. Build the page:
 
 ```sh
 npm run build
@@ -1164,6 +1221,23 @@ cd ..
 ...
 ... built in ...
 ```
+
+Look at it. You stopped the console in part 4, so start it again in terminal 2, now with the settings of part 5:
+
+<!-- check: terminal=console -->
+```sh
+cd ~/provenance-gate
+. .venv/bin/activate
+export PROVGATE_CONFIG=~/gate-demo/gateway.yaml
+```
+
+<!-- check: terminal=console until="Connected to the gateway" -->
+```sh
+provgate-console serve --gateway http://127.0.0.1:8787 --port 4317 --token-file ~/gate-demo/operator.token
+```
+
+Open the new link that it prints. The old one no longer works. In Checkpoint, your scenario is the last entry in the list of recorded runs above the headline: "A new rent read from a letter is refused by the operator". Press Ctrl-C in terminal 2 when you have seen enough.
+<!-- check: stop=console -->
 
 ### Go back
 
@@ -1379,7 +1453,7 @@ Fix: repeat the call with `--approval` and the id, within two minutes of the ref
 
 ### Stop and clean up
 
-Press Ctrl-C in the terminals where something still runs. The guide has written into two directories only, apart from uv and Node. This removes your trial files:
+Press Ctrl-C in the terminals where something still runs. The guide has written into two directories, apart from uv and Node. The test programs also keep small notes in `~/.pytest_cache` and `~/.local/share/vitest`, which you may delete. This removes your trial files:
 <!-- check: stop=gateway -->
 
 ```sh
@@ -1399,28 +1473,34 @@ To remove the project too, delete the directory `~/provenance-gate`.
 - **Client**: the program that uses tools. Here it is the assistant, or `ask.py`.
 - **Console**: the page in your browser that shows calls and asks for your approval.
 - **Consequential**: said of a tool that changes or sends something.
-- **Context**: one conversation, as the gateway sees it. In mode B it has one label. A context reset clears that label.
+- **Context**: the gate's word for one conversation. In mode B it has one label. A context reset clears that label.
 - **Fingerprint**: a number computed from data. If the data changes, the number changes. In commands it is called `sha256`.
 - **Gateway**: the program between client and server that checks every call.
 - **Information flow control**: following where data came from and where it may go.
 - **Interface**: one way to show the console's data. There are two, Checkpoint and Minimal.
 - **Label**: the stamp on a piece of data: how trusted, how private, and who may read it.
+- **Kernel**: the part of the gate with the two built-in rules.
 - **Labeler**: code that puts labels on the result of a tool.
 - **Language model**: software that reads text and writes text that is likely to come next.
+- **Manifest**: a server's own list of its tools.
 - **MCP**: the Model Context Protocol, the agreed way in which assistants and tools talk.
 - **Mode A**: the client follows labels itself and sends them with each call.
 - **Mode B**: the client knows nothing of labels, so the gateway keeps one for the whole conversation.
 - **Operator**: the person who runs the gateway and may approve calls. That is you.
 - **Pin**: your approval of what a server offers. A changed tool needs a new one.
 - **Planner**: the part of a mode A client that writes the list of steps and sees no results.
+- **Port**: a number that tells the programs on one machine apart.
+- **Principal**: the person the assistant works for.
 - **Prompt injection**: text that is planted to give an assistant orders.
 - **Provenance**: where a thing came from.
 - **Quarantined parser**: the part of a mode A client that reads a stranger's text and may only fill in a form.
+- **Readers**: the people who may read a piece of data.
 - **Role**: what an argument does. `authority` decides what happens, `content` is only carried.
 - **Rule**: a condition that a call must meet. Two are built in, and you can add more.
 - **Sandbox**: a closed room for a server program.
 - **Scenario**: a recorded run that the page plays back.
 - **Server**: a program that offers tools.
+- **State directory**: where the gateway keeps its logbook, tokens and pins.
 - **stdio**: two programs talk through input and output, not over the network.
 - **Token**: a long random password for a program.
 - **Tool**: something that a server can do for a client, such as "send a mail".

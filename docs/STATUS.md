@@ -26,6 +26,26 @@ Final benchmark review, 2026-12-22:
 - Two harness faults: `tool_filter` on Gemini did not show the model the tools to choose from, and `fides` on every model lost AgentDojo's system message and FIDES's own guide. Both are fixed. Their recorded rows are marked "harness fault, not a measurement" and are in no rate, comparison or chart. The rerun waits for the next quota day (commands in `docs/BENCHMARK.md`, "The next quota day").
 - A mode A plan without an `answer` was accepted (3 of 12 smoke cases). It is now refused before anything runs, and the planner is told the rule. This changed after the smoke run was seen; both runs are reported.
 
+What was asked for, and where it stands:
+
+| Item | Result |
+|---|---|
+| Three known bugs: caught faults shown as "not run yet", a suggested token command without `--operator`, "services are not wired" | Fixed; every CLI command says what is missing and what to run, and the commands on the pages are run by a test |
+| Found on the way: labels lost at a restart, tool names that changed with the servers | Fixed (ADR 0079, ADR 0080) |
+| Trusted-action rule too broad | Arguments have roles: only those that decide something must come from a trusted source (ADR 0076) |
+| Model results near zero | Two causes in this repository: tools were sent without their arguments, and plans were not requested under a schema (ADR 0075). The small local model stays weak after both fixes |
+| Gemini | Smoke tier measured; dev tier 22 of 100 on `native-mcp`. The free quota sets the pace: about 7 days |
+| The interface as its own service | `provgate-console` holds the operator token and the page never sees it (ADR 0078) |
+| Checkpoint and Minimal | Built and refined; design review passed after its findings were fixed |
+| Beginner guide | docs/BEGINNERS_GUIDE.md; `make guide-check` follows it in an empty home directory |
+| Every component tested by somebody else | docs/TEST_MATRIX.md, `tests/acceptance`; gaps are marked there |
+| Several gateways, restarts, failing servers | One audit chain in turns (ADR 0082), calls that end with their server are reported and not repeated |
+| Latency on a quiet machine | Quiet now means idle CPUs (ADR 0081); `make perf-when-quiet` waits for it |
+
+Late findings, all fixed before the last gate: a sender in an email's `From` line could carry other text into a trusted value; an approval did not say that private data would reach somebody who may not read it; a sandboxed server shared memory segments and the session keyring with the host; a bearer credential was not known without its scheme; names from a server were printed raw by `pin diff`; and an approval could not be used by a client that numbers its requests on an open connection (ADR 0045, amended). The last one was found by writing the beginner guide.
+
+Dropped: the Gemma column of the benchmark, which was the cut that the brief names before any other.
+
 ## Iteration 1
 
 Started 2026-12-14 from `9c9dc27`. Work items P0-1 to P0-9 and P1 of the iteration brief.
@@ -202,7 +222,7 @@ Caught 24 of 24, but not in one run: 01 to 17 in the fresh-clone gate on commit 
 | Oracle stage in at most 10 min | 10 min 28 s in the gate at load about 21 (628 s); `make oracle` alone 19 min 16 s at load about 18 | not measured on a quiet machine |
 | Added p50 and p99 budgets | refused runs only: 653 us stdio p50 at load 13 | ADR 0072; needs a quiet `make perf` |
 | Dev tier on the local model | not started | plan validity 1 of 37 then, 11 of 32 with plans under a schema; both under 50% |
-| Cloud rows | not run | every key empty |
+| Cloud rows | Gemini smoke tier only | the free quota is 450 requests a day; two rows are measured again (docs/BENCHMARK.md) |
 
 ## Superseded ADRs
 
@@ -225,6 +245,7 @@ Caught 24 of 24, but not in one run: 01 to 17 in the fresh-clone gate on commit 
 | 0043 | `decode` is not a separate perf stage; `encode` is the redaction stage. |
 | 0058 | `test-full` runs 3 properties at 1,000 examples and caps workers by free memory. |
 | 0070 | The latency floor is the relay with an empty interceptor chain, not a bare SDK proxy. |
+| 0076 | The trusted-action rule reads the arguments that decide something, not every argument. |
 
 ## Unexercised
 
@@ -265,6 +286,7 @@ Only a push can show: that the actions resolve and work with the permissions giv
 - Both interfaces: with several undefended rows for one model, the headline of the benchmark takes the row that `benchFinding` in `web/src/checkpoint/Evidence.tsx` picks (`native` or `native-mcp`) and does not say which of them it is.
 - Live, both interfaces: the page does not watch the gate while the reader is in another view. Calls that came and ended in that time are missing in the list and in its count.
 - An approved call runs only when the client sends it again with the approval id in `_meta` (docs/BEGINNERS_GUIDE.md shows how). The refusal text does not say so, and an ordinary MCP client cannot do it by itself. The text was left alone because the benchmarked models read it.
+- A sandboxed server that knows the serial number of the host's user keyring can read keys in it (docs/THREAT_MODEL.md, ADR 0044). Closing it needs a system call filter.
 - A new labeler has to be named in `registry.py` and in `doctor.py`.
 - The guide's steps that install uv and Node on a new computer are not verified; its check uses the copies that are there.
 - Checkpoint: the opening screen does not say that a script plays the agent, the page gives latency in ms and in us, and one headline runs 20 px past its column at 1366 px.

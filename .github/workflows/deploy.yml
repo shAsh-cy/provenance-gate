@@ -1,5 +1,6 @@
 # Deploys web/dist to Cloudflare Workers static assets (free tier) on pushes to
-# main. Needs repository secrets CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID.
+# main, once the repository variable DEPLOY_WEB is "true". Needs the repository
+# secrets CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID.
 # Written, not yet exercised: see docs/PUBLISHING.md.
 name: deploy
 
@@ -13,6 +14,7 @@ permissions:
 
 jobs:
   deploy:
+    if: vars.DEPLOY_WEB == 'true'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
