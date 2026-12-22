@@ -51,7 +51,7 @@ interface DecideProps {
 }
 
 /** Yes and no for one request. The caller gives it the request's key, so a press that began on one request never answers another. */
-function Decide({ request, sending, timed, carries, opened, store, failure, onAnswer }: DecideProps) {
+export function Decide({ request, sending, timed, carries, opened, store, failure, onAnswer }: DecideProps) {
   const { approval_id: id } = request;
   const closed = hurdle(carries, opened.left(request, carries), timed);
   const command = carries.unshowable === null || carries.standsFor > 0 ? null : approveCommand(id);
@@ -92,7 +92,7 @@ function Decide({ request, sending, timed, carries, opened, store, failure, onAn
 }
 
 /** What the page cannot show. A person who decides must know that the list is not whole. */
-function Gaps({ missing, link }: { missing: ConsoleState["missing"]; link: GatewayLink | null }) {
+export function Gaps({ missing, link }: { missing: ConsoleState["missing"]; link: GatewayLink | null }) {
   const dropped = link?.dropped ?? 0;
   // A console that says what to do about it also says what it left out. An older one only counts.
   const step = link?.next_step ?? "";
@@ -116,14 +116,14 @@ function Gaps({ missing, link }: { missing: ConsoleState["missing"]; link: Gatew
 }
 
 /** "Answer before 14:05", with the date when that is not today. */
-function deadline(seconds: number): string | null {
+export function deadline(seconds: number): string | null {
   const at = new Date(seconds * 1000);
   if (seconds <= 0 || Number.isNaN(at.getTime())) return null;
   return `Answer before ${at.toLocaleString("en-GB", { hour: "2-digit", minute: "2-digit", day: "numeric", month: "long" })}.`;
 }
 
 /** What the line in view says at the top: how a request ended, or the verdict of the gate. */
-function Verdict({ line, failure, said }: { line: LiveCall; failure: string | undefined; said: RefObject<HTMLParagraphElement | null> }) {
+export function Verdict({ line, failure, said }: { line: LiveCall; failure: string | undefined; said: RefObject<HTMLParagraphElement | null> }) {
   const { answer, call } = line;
   return (
     <>
@@ -140,7 +140,7 @@ function Verdict({ line, failure, said }: { line: LiveCall; failure: string | un
  * one runs out sooner, until it is answered and the reader moves on: nobody
  * should read one call and answer another.
  */
-function useLine(lines: readonly LiveCall[]) {
+export function useLine(lines: readonly LiveCall[]) {
   const [chosen, setChosen] = useState<string | null>(null);
   const [held, setHeld] = useState<string | null>(null);
   const line = lines.find((l) => l.call.id === chosen) ?? lines.find((l) => l.call.id === held) ?? lines[0] ?? null;

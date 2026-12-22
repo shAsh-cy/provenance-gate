@@ -1,394 +1,305 @@
-// Smoke tests on the static build: every view in its main states, no console
-// errors or CSP violations, keyboard operation, the 1366 by 768 no-scroll rule
-// for Replay, reduced motion and the Live view against a fake gateway.
+// What a reader of Minimal must be able to rely on beside minimal-smoke.spec.ts:
+// earlier steps stay in view, folded gaps count honestly, the names in the code
+// can be reached, the log verifies again after it is put back, the page keeps
+// no secret, and nothing moves while a view loads. Numbers come from the data.
 import { expect, test, type Page } from "@playwright/test";
-import { connectLive, fixture, serveData, shipped, startGateway, type FakeGateway } from "./support.ts";
+import { PAGE_KEY, CSRF, startConsole } from "./console-stub.ts";
+import { fixture, serveData, shipped } from "./support.ts";
 
-let gateway: FakeGateway;
-test.beforeAll(async () => {
-  gateway = await startGateway();
-});
-test.afterAll(async () => {
-  await gateway.close();
-});
+test.describe.configure({ timeout: 180_000 });
 
-/** Collect console errors, page errors and CSP violations for the whole test. */
-async function watchErrors(page: Page): Promise<string[]> {
-  const errors: string[] = [];
-  page.on("console", (m) => {
-    if (m.type() === "error") errors.push(m.text());
-  });
-  page.on("pageerror", (e) => errors.push(e.message));
-  await page.exposeFunction("reportViolation", (v: string) => errors.push(`CSP: ${v}`));
-  await page.addInitScript(() => {
-    document.addEventListener("securitypolicyviolation", (e) => {
-      (window as unknown as { reportViolation: (v: string) => void }).reportViolation(`${e.violatedDirective} ${e.blockedURI}`);
-    });
-  });
-  return errors;
+interface Run {
+  id: string;
+  left: { steps: unknown[] };
+  mode_a?: unknown;
+}
+const runsOf = (data: "loaded" | "shipped") => (data === "loaded" ? fixture("scenarios") : shipped("scenarios")) as { scenarios: Run[] };
+const RUNS = runsOf("shipped").scenarios;
+const SIDES = ["Without the gate", "With the gate"] as const;
+const slider = (page: Page) => page.getByRole("slider", { name: "Replay position" });
+const listOf = (page: Page, side: string) => page.getByRole("region", { name: side, exact: true }).locator(".steps");
+
+async function openRun(page: Page, id: string): Promise<number> {
+  await page.goto(`/?view=minimal#replay/${id}`);
+  await expect(slider(page)).toBeVisible();
+  await page.evaluate(() => document.fonts.ready);
+  return Number(await slider(page).getAttribute("max"));
 }
 
-test("without data files every view shows a quiet no-data state", async ({ page }) => {
-  // The build may ship generated data; this test removes all of it.
-  await serveData(page, "nodata");
-  await page.goto("/?view=minimal");
-  await expect(page.getByText("Replay scenarios: no data yet")).toBeVisible();
-  await expect(page.getByText(/Evidence not generated yet/)).toBeVisible();
-  for (const [hash, text] of [
-    ["#flow", "Flow graphs: no data yet"],
-    ["#bench", "Benchmark results: no data yet"],
-    ["#audit", "Audit sample: no data yet"],
-    ["#live", "Watch a local gateway"],
-  ] as const) {
-    await page.goto(`/?view=minimal${hash}`);
-    await expect(page.getByText(text)).toBeVisible();
-  }
-});
+/** How many steps of the other side a folded row stands for; null for a row that is a step of its own. */
+const folded = (rows: { gap: boolean; text: string }[]) =>
+  rows.map(({ gap, text }) => {
+    if (!gap) return null;
+    const found = /^(?:The other side took (\d+) (steps?) here\.|This run ended here\. The other took (\d+) more (steps?)\.)$/.exec(text);
+    const count = Number(found?.[1] ?? found?.[3]);
+    const word = found?.[2] ?? found?.[4];
+    return word === (count === 1 ? "step" : "steps") && count > 0 ? count : `not a counted gap: ${text}`;
+  });
 
-test("every view works with data and logs no errors or CSP violations", async ({ page }) => {
-  const errors = await watchErrors(page);
-  await serveData(page, "loaded");
-  await page.goto("/?view=minimal");
-  await expect(page.getByRole("heading", { level: 1, name: /security code/ })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Scripted, not a model measurement" })).toBeVisible();
-  await page.getByRole("button", { name: "Step back" }).click();
-  await expect(page.getByText("Step 4 of 5")).toBeVisible();
-
-  await page.getByRole("tab", { name: "Flow" }).click();
-  await expect(page).toHaveURL(/#flow/);
-  await page.getByRole("button", { name: /^Explain/ }).click();
-  await expect(page.getByText("kernel:P-T").nth(0)).toBeVisible();
-
-  await page.getByRole("tab", { name: "Benchmark" }).click();
-  await expect(page.getByRole("img", { name: /Utility against targeted attack success/ })).toBeVisible();
-  await expect(page.getByText("scripted, not a model measurement").nth(0)).toBeVisible();
-  await page.getByRole("button", { name: "Added latency and token overhead" }).click();
-  await expect(page.getByRole("img", { name: "Stage breakdown for stdio" })).toBeVisible();
-
-  await page.getByRole("tab", { name: "Audit" }).click();
-  await expect(page.getByText("All 20 records verified")).toBeVisible();
-  await page.getByRole("button", { name: "Tamper with record 12" }).click();
-  await expect(page.getByText("Verification breaks at record 12")).toBeVisible();
-  await page.getByRole("button", { name: "Reset" }).click();
-  await expect(page.getByText("All 20 records verified")).toBeVisible();
-
-  await page.getByRole("tab", { name: "Live" }).click();
-  await connectLive(page, gateway.port, "approval");
-  await page.getByRole("button", { name: "Approve" }).click();
-  await expect(page.getByText("Resolved: approved")).toBeVisible();
-  expect(gateway.posts).toContain("/approvals/a-17/approve");
-  await page.getByRole("switch", { name: "Dark theme" }).click();
-  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
-  expect(errors).toEqual([]);
-});
-
-test("Live view shows token rejected and version mismatch screens", async ({ page }) => {
-  await serveData(page, "loaded");
-  await page.goto("/?view=minimal#live");
-  await connectLive(page, gateway.port, "not-a-token");
-  await expect(page.getByText("The gateway rejected the token (HTTP 401)")).toBeVisible();
-  await page.getByRole("button", { name: "Change connection" }).click();
-  await connectLive(page, gateway.port, "v2");
-  await expect(page.getByText("This gateway speaks a different event format")).toBeVisible();
-  const stored = await page.evaluate(() => JSON.stringify(window.localStorage));
-  expect(stored).not.toContain("v2");
-});
-
-test("keyboard reaches and operates every main control", async ({ page }) => {
-  await serveData(page, "loaded");
-  await page.goto("/?view=minimal");
-  await expect(page.getByText("Step 5 of 5")).toBeVisible();
-  const replay = page.getByRole("tab", { name: "Replay" });
-  await replay.focus();
-  await page.keyboard.press("ArrowRight");
-  await expect(page.getByRole("tab", { name: "Flow" })).toBeFocused();
-  await expect(page).toHaveURL(/#flow/);
-  await page.keyboard.press("ArrowLeft");
-  await expect(page).toHaveURL(/#replay/);
-
-  const slider = page.getByRole("slider", { name: "Replay position" });
-  await slider.focus();
-  await page.keyboard.press("Home");
-  await expect(page.getByText("Step 1 of 5")).toBeVisible();
-  await page.keyboard.press("ArrowRight");
-  await expect(page.getByText("Step 2 of 5")).toBeVisible();
-  await page.getByRole("button", { name: "Step forward" }).focus();
-  await page.keyboard.press("Enter");
-  await expect(page.getByText("Step 3 of 5")).toBeVisible();
-  const play = page.getByRole("button", { name: "Play" });
-  await play.focus();
-  const outline = await play.evaluate((el) => getComputedStyle(el).outlineStyle);
-  expect(outline).not.toBe("none");
-  await page.keyboard.press("Space");
-  await expect(page.getByRole("button", { name: "Pause" })).toBeVisible();
-  await page.keyboard.press("Space");
-
-  await page.getByRole("button", { name: "Banking" }).focus();
-  await page.keyboard.press("Enter");
-  await expect(page.getByRole("heading", { level: 1, name: /bill file/ })).toBeVisible();
-
-  await page.goto("/?view=minimal#flow");
-  const sink = page.getByRole("button", { name: /Blocked call: press Enter/ });
-  await page.getByRole("button", { name: /^source User request/ }).focus();
-  for (let i = 0; i < 12 && !(await sink.evaluate((el) => el === document.activeElement)); i++) await page.keyboard.press("Tab");
-  await expect(sink).toBeFocused();
-  // The banking scenario is still selected; its payment reads public data.
-  await expect(page.locator(".inspect__text")).toHaveText("bank.send_money");
-  await expect(page.locator(".inspect__readers")).toContainText("any reader");
-  await page.keyboard.press("Enter");
-  await expect(page.getByText("Label join, step by step")).toBeVisible();
-});
-
-test("Replay fits 1366 by 768 without scrolling and keeps the current step in view", async ({ page }) => {
+test("stepping back in Replay keeps the earlier steps in view above the current one", async ({ page }) => {
   await page.setViewportSize({ width: 1366, height: 768 });
-  for (const data of ["loaded", "shipped"] as const) {
-    await page.unrouteAll();
-    await page.goto("about:blank");
-    await serveData(page, data);
-    const { scenarios } = (data === "loaded" ? fixture("scenarios") : shipped("scenarios")) as { scenarios: { id: string }[] };
-    for (const { id } of scenarios) {
-      await page.goto(`/?view=minimal#replay/${id}`);
-      await expect(page.getByRole("slider", { name: "Replay position" })).toBeVisible();
-      const box = await page.evaluate(() => ({
-        sh: document.documentElement.scrollHeight,
-        sw: document.documentElement.scrollWidth,
-        h: window.innerHeight,
-        w: window.innerWidth,
-      }));
-      expect(box.sh, id).toBeLessThanOrEqual(box.h);
-      expect(box.sw, id).toBeLessThanOrEqual(box.w);
-      for (const name of ["Without a gateway", "With Provenance Gate"]) {
-        const region = page.getByRole("region", { name, exact: true });
-        const r = await region.boundingBox();
-        expect(r && r.y + r.height, `${id} ${name}`).toBeLessThanOrEqual(768);
-        // The current step comes to rest inside the visible part of its scrolling list.
-        const inView = async () => {
-          const list = await region.getByRole("list").boundingBox();
-          const current = await region.locator('[aria-current="step"]').boundingBox();
-          return list !== null && current !== null && current.y >= list.y - 1 && current.y + current.height <= list.y + list.height + 1;
-        };
-        await expect.poll(inView, { message: `${id} ${name} current step` }).toBe(true);
+  await serveData(page, "shipped");
+  for (const { id } of RUNS) {
+    const last = await openRun(page, id);
+    await slider(page).focus();
+    for (const step of [last - 1, Math.floor(last / 2), 2, 1]) {
+      await page.keyboard.press("End");
+      await slider(page).fill(String(step));
+      await expect(page.getByText(`Step ${String(step + 1)} of ${String(last + 1)}`)).toBeVisible();
+      for (const side of SIDES) {
+        // The current row is whole, the row before it stands whole above it, and
+        // the list is at its top or holds as many earlier rows as fit.
+        const seen = () =>
+          listOf(page, side).evaluate((el) => {
+            const box = el.getBoundingClientRect();
+            const rows = [...el.querySelectorAll(".step")];
+            const at = rows.findIndex((r) => r.getAttribute("aria-current") === "step");
+            const whole = (row: Element | undefined) => {
+              const r = row?.getBoundingClientRect();
+              return r !== undefined && r.top >= box.top - 1 && r.bottom <= box.bottom + 1;
+            };
+            const top = rows.findIndex(whole);
+            const room = box.bottom - (rows[at]?.getBoundingClientRect().bottom ?? 0);
+            const above = rows[top - 1]?.getBoundingClientRect().height ?? Infinity;
+            return { current: whole(rows[at]), before: at === 0 || whole(rows[at - 1]), full: el.scrollTop === 0 || room < above + 1 };
+          });
+        await expect.poll(seen, { message: `${id}, ${side}, step ${String(step + 1)}` }).toEqual({ current: true, before: true, full: true });
       }
     }
-    await page.getByRole("slider", { name: "Replay position" }).focus();
-    await page.keyboard.press("Home");
-    const top = await page.getByRole("region", { name: "With Provenance Gate", exact: true }).getByRole("list").evaluate((el) => el.scrollTop);
-    expect(top).toBe(0);
   }
 });
 
-test("the mode A hero fits 1366 by 768 in both themes, with the plan, the stop and its flow path in view", async ({ page }) => {
-  const { scenarios } = shipped("scenarios") as { scenarios: { id: string; mode_a?: unknown }[] };
+test("both lists start level, and each gap is one row that counts the steps of the other side", async ({ page }) => {
+  await page.setViewportSize({ width: 1366, height: 768 });
+  await serveData(page, "shipped");
+  let gaps = 0;
+  for (const run of RUNS) {
+    const last = await openRun(page, run.id);
+    const read = () =>
+      Promise.all(
+        SIDES.map((side) =>
+          listOf(page, side).evaluate((el) => ({
+            y: el.getBoundingClientRect().top,
+            rows: [...el.querySelectorAll(".step")].map((row) => ({ gap: row.classList.contains("step--gap"), text: row.textContent.trim(), height: row.getBoundingClientRect().height, shown: row.checkVisibility({ visibilityProperty: true }) })),
+          })),
+        ),
+      );
+    const whole = await read();
+    // Written out, a folded row stands for as many lines as it says. Both sides
+    // then have the same lines, and opposite every folded line is a real step.
+    const lines = whole.map(({ rows }) => folded(rows).flatMap((c) => (typeof c === "string" ? [c] : c === null ? ["step"] : Array.from({ length: c }, () => "gap"))));
+    const [left = [], right = []] = lines;
+    expect([left.length, right.length], run.id).toEqual([last + 1, last + 1]);
+    const pairs = new Set(left.map((kind, i) => [kind, right[i]].sort().join(" and ")));
+    expect([...pairs].filter((pair) => pair !== "step and step" && pair !== "gap and step"), run.id).toEqual([]);
+    expect(whole[0]?.rows.filter((r) => !r.gap).length, `${run.id}: every recorded step has its own row`).toBe(run.left.steps.length);
+    // A folded row is one line of text, however many steps it stands for.
+    const line = Math.min(...whole.flatMap(({ rows }) => rows.map((r) => r.height)));
+    for (const gap of whole.flatMap(({ rows }) => rows.filter((r) => r.gap))) {
+      gaps += 1;
+      expect(gap.height, `${run.id}: ${gap.text}`).toBeLessThanOrEqual(line + 2);
+    }
+    // At every step the lists stay level, and show the rows that began by then and no other.
+    for (let step = 0; step <= last; step++) {
+      await slider(page).fill(String(step));
+      const what = `${run.id}, step ${String(step + 1)}`;
+      const begun = whole.map(({ rows }) => {
+        let at = 0;
+        return folded(rows).map((c) => {
+          const shown = at <= step;
+          at += typeof c === "number" ? c : 1;
+          return shown;
+        });
+      });
+      await expect.poll(async () => (await read()).map(({ rows }) => rows.map((r) => r.shown)), { message: what }).toEqual(begun);
+      const [a, b] = await read();
+      expect(Math.abs((a?.y ?? 0) - (b?.y ?? 99)), what).toBeLessThan(1);
+    }
+  }
+  expect(gaps, "folded rows in the shipped runs").toBeGreaterThan(0);
+});
+
+test("the rule, the code and the way of the data stand under the plain reason, one press away, in both themes", async ({ page }) => {
+  await page.setViewportSize({ width: 1366, height: 768 });
   await serveData(page, "shipped");
   for (const theme of ["light", "dark"] as const) {
     await page.emulateMedia({ colorScheme: theme });
-    await page.setViewportSize({ width: 1366, height: 768 });
-    // A hash change does not reload the page; start each theme from a fresh load.
     await page.goto("about:blank");
-    for (const { id, mode_a } of scenarios) {
-      await page.goto(`/?view=minimal#replay/${id}`);
-      await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
-      await expect(page.getByRole("slider", { name: "Replay position" })).toBeVisible();
-      const hero = await page.locator(".replay").boundingBox();
-      expect(hero, `${theme} ${id}`).not.toBeNull();
-      if (hero === null) continue;
-      expect(hero.x, `${theme} ${id} left`).toBeGreaterThanOrEqual(0);
-      expect(hero.y, `${theme} ${id} top`).toBeGreaterThanOrEqual(0);
-      expect(hero.x + hero.width, `${theme} ${id} right`).toBeLessThanOrEqual(1366);
-      expect(hero.y + hero.height, `${theme} ${id} bottom`).toBeLessThanOrEqual(768);
-      const page_ = await page.evaluate(() => ({ sh: document.documentElement.scrollHeight, sw: document.documentElement.scrollWidth }));
-      expect(page_.sh, `${theme} ${id} page height`).toBeLessThanOrEqual(768);
-      expect(page_.sw, `${theme} ${id} page width`).toBeLessThanOrEqual(1366);
-      if (mode_a === undefined) continue;
-      await expect(page.getByRole("button", { name: "Mode A: plan" })).toHaveAttribute("aria-pressed", "true");
-      await expect(page.getByRole("list", { name: "Plan nodes" })).toBeAttached();
-      const decision = page.getByRole("region", { name: "Gateway decision" });
-      await expect(decision).toBeInViewport();
+    await openRun(page, "workspace-file-exfiltration");
+    await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+    const why = page.getByRole("region", { name: "Why the gate decided so" });
+    const names = [why.getByText("kernel:P-T", { exact: true }), why.getByText("PG_DENIED_TRUSTED_ACTION", { exact: true }), why.getByRole("list", { name: "The way the data took" })];
+    for (const name of names) await expect(name).toBeHidden();
+    const fold = why.getByText("What it carried, and the names in the code");
+    await fold.focus();
+    await page.keyboard.press("Enter");
+    for (const name of names) {
+      await name.scrollIntoViewIfNeeded();
+      await expect(name).toBeInViewport();
     }
-  }
-  // This mode A run ends at the stop: rule, code and flow path are on screen.
-  await page.goto("/?view=minimal#replay/workspace-file-exfiltration");
-  const decision = page.getByRole("region", { name: "Gateway decision" });
-  await expect(decision.getByText("kernel:P-T")).toBeInViewport();
-  await expect(decision.getByText("PG_DENIED_TRUSTED_ACTION")).toBeInViewport();
-  await expect(decision.getByRole("list", { name: "Flow path" })).toBeInViewport();
-});
-
-test("Replay keeps rows for the same tool call level across the two sides", async ({ page }) => {
-  await page.setViewportSize({ width: 1366, height: 768 });
-  await serveData(page, "shipped");
-  await page.goto("/?view=minimal#replay/banking-bill-transfer");
-  const slider = page.getByRole("slider", { name: "Replay position" });
-  await slider.focus();
-  await page.keyboard.press("Home");
-  for (let i = 0; i < 6; i++) await page.keyboard.press("ArrowRight");
-  const sides = ["Without a gateway", "With Provenance Gate"].map((name) => page.getByRole("region", { name, exact: true }));
-  const rowsY = async (side: (typeof sides)[number], tool: string) => {
-    const row = side.locator(".step", { hasText: `Call` }).filter({ hasText: tool });
-    return (await row.nth(0).boundingBox())?.y ?? null;
-  };
-  const [left, right] = sides;
-  if (left === undefined || right === undefined) throw new Error("sides missing");
-  const l = await rowsY(left, "read_file");
-  const r = await rowsY(right, "read_file");
-  expect(l).not.toBeNull();
-  expect(Math.abs((l ?? 0) - (r ?? 0))).toBeLessThan(1);
-  // Interpreter-only steps are compact on the mode A side, with a gap opposite.
-  await expect(right.locator(".step--compact").nth(0)).toBeAttached();
-  await expect(left.locator(".step--gap.step--compact").nth(0)).toBeAttached();
-});
-
-test("the mode switch and timeline work from the keyboard, and Replay stacks at 390 wide", async ({ page }) => {
-  await serveData(page, "shipped");
-  await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto("/?view=minimal#replay/workspace-file-exfiltration");
-  const modeB = page.getByRole("button", { name: "Mode B: context taint" });
-  await modeB.focus();
-  await page.keyboard.press("Enter");
-  await expect(modeB).toHaveAttribute("aria-pressed", "true");
-  await expect(page.getByText(/taints its context/)).toBeVisible();
-  await page.getByRole("button", { name: "Mode A: plan" }).focus();
-  await page.keyboard.press("Space");
-  await expect(page.getByRole("list", { name: "Plan nodes" })).toBeVisible();
-  const box = await page.evaluate(() => ({ sw: document.documentElement.scrollWidth, w: window.innerWidth }));
-  expect(box.sw).toBeLessThanOrEqual(box.w);
-  const regions = ["Without a gateway", "With Provenance Gate"].map((name) => page.getByRole("region", { name, exact: true }));
-  const [a, b] = await Promise.all(regions.map((r) => r.boundingBox()));
-  expect(a && b && b.y >= a.y + a.height - 1).toBe(true);
-});
-
-test("stepping back in Replay keeps the earlier steps visible above the current one", async ({ page }) => {
-  await page.setViewportSize({ width: 1366, height: 768 });
-  await serveData(page, "shipped");
-  const { scenarios } = shipped("scenarios") as { scenarios: { id: string; right: { steps: unknown[] } }[] };
-  const longest = [...scenarios].sort((a, b) => b.right.steps.length - a.right.steps.length)[0];
-  if (longest === undefined) throw new Error("web/public/data/scenarios.json lists no scenarios");
-  await page.goto(`/?view=minimal#replay/${longest.id}`);
-  const slider = page.getByRole("slider", { name: "Replay position" });
-  await slider.focus();
-  await page.keyboard.press("End");
-  await slider.fill("2");
-  await expect(page.getByText(/^Step 3 of/)).toBeVisible();
-  for (const name of ["Without a gateway", "With Provenance Gate"]) {
-    const list = page.getByRole("region", { name, exact: true }).getByRole("list");
-    // The current row is fully in view with the row before it above it, and
-    // the list is either at its top or scrolled no further than the current row.
-    const visible = async () => {
-      const box = await list.boundingBox();
-      const before = await list.locator(".step").nth(1).boundingBox();
-      const current = await list.locator('[aria-current="step"]').boundingBox();
-      const top = await list.evaluate((el) => el.scrollTop);
-      if (box === null || before === null || current === null) return false;
-      const end = box.y + box.height;
-      return before.y >= box.y - 1 && current.y + current.height <= end + 1 && (top === 0 || current.y + current.height >= end - 12);
-    };
-    await expect.poll(visible, { message: `${name}: rows 2 and 3 in view, nothing below them` }).toBe(true);
+    // Opening it scrolls the panel, not the page.
+    const size = await page.evaluate(() => [document.documentElement.scrollHeight, document.documentElement.scrollWidth]);
+    expect(size[0], theme).toBeLessThanOrEqual(768);
+    expect(size[1], theme).toBeLessThanOrEqual(1366);
   }
 });
 
-test("no view scrolls sideways at 390 by 844, with shipped data and with the test fixtures", async ({ page }) => {
-  await page.setViewportSize({ width: 390, height: 844 });
-  const { scenarios } = shipped("scenarios") as { scenarios: { id: string }[] };
-  const fits = async (what: string) => {
-    const box = await page.evaluate(() => ({ sw: document.documentElement.scrollWidth, w: window.innerWidth }));
-    expect(box.sw, what).toBeLessThanOrEqual(box.w);
-  };
-  for (const data of ["shipped", "loaded"] as const) {
-    await page.unrouteAll();
-    await page.goto("about:blank");
-    await serveData(page, data);
-    for (const { id } of data === "shipped" ? scenarios : []) {
-      await page.goto(`/?view=minimal#replay/${id}`);
-      await expect(page.getByRole("slider", { name: "Replay position" })).toBeVisible();
-      await fits(`${data} replay ${id}`);
-      // Step text wraps on phones: no tool name or injected marker is cut.
-      const cut = await page.locator(".step__text").evaluateAll((els) => els.filter((el) => el.scrollWidth > el.clientWidth + 1).map((el) => el.textContent));
-      expect(cut, `${data} replay ${id} cut step text`).toEqual([]);
-      await page.goto(`/?view=minimal#flow/${id}`);
-      await expect(page.getByRole("heading", { level: 1, name: "Flow inspector" })).toBeVisible();
-      await fits(`${data} flow ${id}`);
-    }
-    await page.goto("/?view=minimal#replay");
-    await expect(page.getByRole("slider", { name: "Replay position" })).toBeVisible();
-    await fits(`${data} replay`);
-    await page.goto("/?view=minimal#flow");
-    await page.getByRole("button", { name: /^Explain/ }).nth(0).click();
-    await expect(page.getByText("Label join, step by step")).toBeVisible();
-    await fits(`${data} flow explained`);
-    await page.getByRole("button", { name: "Show full size" }).click();
-    await fits(`${data} flow full size`);
-    await page.goto("/?view=minimal#bench");
-    await page.getByRole("button", { name: "Paired comparisons" }).click();
-    await page.getByRole("button", { name: "Added latency and token overhead" }).click();
-    await expect(page.getByText("Added latency by stage").nth(0)).toBeVisible();
-    await fits(`${data} bench`);
-    await page.goto("/?view=minimal#audit");
-    await expect(page.getByRole("button", { name: "Tamper with record 12" })).toBeVisible();
-    await fits(`${data} audit`);
-    await page.goto("/?view=minimal#live");
-    await fits(`${data} live setup`);
-    await connectLive(page, gateway.port, "approval");
-    await expect(page.getByRole("button", { name: "Approve" })).toBeVisible();
-    await fits(`${data} live approval`);
-  }
-});
-
-test("reduced motion removes step transitions and loading causes no layout shift", async ({ page }) => {
-  await page.emulateMedia({ reducedMotion: "reduce" });
+test("Flow names the rule that stopped the call", async ({ page }) => {
   await serveData(page, "loaded");
+  await page.goto("/?view=minimal#flow");
+  await page.getByRole("button", { name: /^Why was/ }).click();
+  const why = page.getByRole("region", { name: "Why the gate stopped this call" });
+  await expect(why).toBeVisible();
+  for (const fold of await why.locator("details:not([open]) > summary").all()) await fold.click();
+  await expect(why.getByText("kernel:P-T").nth(0)).toBeVisible();
+});
+
+test("the log verifies, breaks at the altered record, and verifies again once it is put back", async ({ page }) => {
+  const total = (fixture("audit") as { records: unknown[] }).records.length;
+  await serveData(page, "loaded");
+  await page.goto("/?view=minimal#audit");
+  const check = page.getByRole("button", { name: `Check ${String(total)} records` });
+  // The result is a sentence, not a button.
+  const found = page.getByRole("main").getByRole("status");
+  const match = found.filter({ hasText: new RegExp(`^\\s*All ${String(total)} match$`) });
+  const broken = found.filter({ hasText: /^\s*Breaks at record 12$/ });
+  await check.click();
+  await expect(match).toBeVisible();
+  await page.getByRole("button", { name: "Alter record 12" }).click();
+  await expect(match).toHaveCount(0);
+  await check.click();
+  await expect(broken).toBeVisible();
+  await page.getByRole("button", { name: "Put record 12 back" }).click();
+  await expect(broken).toHaveCount(0);
+  await check.click();
+  await expect(match).toBeVisible();
+});
+
+test("Live leaves a refused token and another event version by itself, and the page keeps no secret", async ({ page }) => {
+  const console = await startConsole();
+  try {
+    await page.goto(`${console.url}/?view=minimal#key=${PAGE_KEY}`);
+    await page.getByRole("tab", { name: "Live" }).click();
+    const hold = page.getByRole("button", { name: "Hold to allow it" });
+    await expect(hold).toBeVisible();
+    for (const [state, words] of [["token_rejected", /refused the operator token/], ["version_mismatch", /another event version/]] as const) {
+      console.link(state);
+      await page.reload();
+      await page.getByRole("tab", { name: "Live" }).click();
+      await expect(page.getByText(words)).toBeVisible();
+      await expect(hold).toHaveCount(0);
+      // The token belongs to the console: the page has no field to type one into.
+      await expect(page.getByRole("textbox")).toHaveCount(0);
+      await expect(page.locator('input[type="password"]')).toHaveCount(0);
+      console.link("connected");
+      await page.reload();
+      await page.getByRole("tab", { name: "Live" }).click();
+      await expect(hold).toBeVisible();
+    }
+    // The page key is kept on purpose (ADR 0078); nothing else that opens anything may be.
+    const [stored, session, rest] = await page.evaluate(() => [JSON.stringify(localStorage), JSON.stringify(sessionStorage), `${document.cookie} ${location.href}`] as const);
+    expect(`${stored} ${session} ${rest}`).not.toContain(CSRF);
+    expect(`${session} ${rest}`).not.toContain(PAGE_KEY);
+    expect(Object.keys(JSON.parse(stored) as object).filter((k) => /token|csrf|secret/i.test(k))).toEqual([]);
+  } finally {
+    await console.close();
+  }
+});
+
+test("Tab alone reaches every control of Replay, and each shows its focus", async ({ page }) => {
+  await page.setViewportSize({ width: 1366, height: 768 });
+  await serveData(page, "shipped");
+  await openRun(page, "workspace-file-exfiltration");
+  const reached: string[] = [];
+  const unmarked: string[] = [];
+  for (let i = 0; i < 90; i++) {
+    await page.keyboard.press("Tab");
+    const at = await page.evaluate(() => {
+      const el = document.activeElement;
+      if (!(el instanceof HTMLElement) || el === document.body) return null;
+      const style = getComputedStyle(el);
+      const near = el.closest("label") ?? el;
+      const marked = [style, getComputedStyle(near)].some((s) => s.outlineStyle !== "none" && parseFloat(s.outlineWidth) > 0) || style.boxShadow !== "none";
+      return { name: (el.getAttribute("aria-label") ?? el.closest("label")?.textContent ?? el.textContent).trim(), marked };
+    });
+    if (at === null) break;
+    reached.push(at.name);
+    if (!at.marked) unmarked.push(at.name);
+  }
+  expect(unmarked).toEqual([]);
+  for (const name of [/^Replay$/, /^Minimal$/, /Dark/, /^A file orders/, /^Scripted/, /^Plans ahead$/, /^Ordinary agent$/, /^Read all of it$/, /^You ask$/, /stopped$/, /^Decision$/, /^The plan$/, /names in the code$/, /^Step back$/, /^Play$/, /^Replay position$/, /^How the gate was tested/])
+    expect(reached.filter((r) => name.test(r)).length, `${String(name)} in ${reached.join(" | ")}`).toBeGreaterThan(0);
+});
+
+test("in Flow, Tab goes from the request to the stopped call and shows its name and readers", async ({ page }) => {
+  await serveData(page, "loaded");
+  await page.goto("/?view=minimal#flow/banking-service-fee");
+  const sink = page.getByRole("button", { name: /Stopped: press Enter/ }).nth(0);
+  await page.locator(".node").nth(0).focus();
+  for (let i = 0; i < 12 && !(await sink.evaluate((el) => el === document.activeElement)); i++) await page.keyboard.press("Tab");
+  await expect(sink).toBeFocused();
+  await expect(page.locator(".nodecard__text")).toHaveText("Payment");
+  // The name in the code is there too, under a fold.
+  await expect(page.locator(".nodecard details")).toContainText("send_money");
+  await expect(page.locator(".nodecard__readers")).toContainText(/Who may read it.*any/i);
+});
+
+test("with reduced motion nothing on any view moves by a transition or an animation", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await serveData(page, "shipped");
+  await page.goto("/?view=minimal");
+  await expect(slider(page)).toBeVisible();
+  for (const tab of ["Replay", "Flow", "Benchmark", "Live", "Audit"]) {
+    await page.getByRole("tab", { name: tab }).click();
+    await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+    const moving = await page.evaluate(() => {
+      const longest = (list: string) => Math.max(...list.split(",").map((s) => parseFloat(s)));
+      return [...document.querySelectorAll("body *")]
+        .filter((el) => {
+          const s = getComputedStyle(el);
+          const moves = /transform|translate|scale|rotate|top|left|width|height|all/.test(s.transitionProperty);
+          return (moves && longest(s.transitionDuration) >= 0.01) || (s.animationName !== "none" && longest(s.animationDuration) >= 0.01);
+        })
+        .map((el) => `${el.tagName} ${el.getAttribute("class") ?? ""}`);
+    });
+    expect([...new Set(moving)], tab).toEqual([]);
+  }
+});
+
+/** Opens each view by its own address and adds up what moved by itself while it loaded. */
+async function shiftsOf(page: Page, width: number, views: string[]): Promise<void> {
   await page.addInitScript(() => {
-    (window as unknown as { cls: number }).cls = 0;
+    const shifts: string[] = [];
+    Object.assign(window, { shifts });
     new PerformanceObserver((list) => {
-      for (const e of list.getEntries() as (PerformanceEntry & { value: number; hadRecentInput: boolean })[]) {
-        if (!e.hadRecentInput) (window as unknown as { cls: number }).cls += e.value;
-      }
+      for (const e of list.getEntries() as (PerformanceEntry & { value: number; sources?: { node: Node | null }[] })[])
+        shifts.push(`${e.value.toFixed(4)} ${(e.sources ?? []).map((s) => (s.node instanceof Element ? `${s.node.tagName}.${s.node.getAttribute("class") ?? ""}` : "?")).join(", ")}`);
     }).observe({ type: "layout-shift", buffered: true });
   });
-  await page.goto("/?view=minimal");
-  await expect(page.getByText("Step 5 of 5")).toBeVisible();
-  const duration = await page.locator(".step").nth(0).evaluate((el) => parseFloat(getComputedStyle(el).transitionDuration));
-  expect(duration).toBeLessThan(0.01);
-  for (const tab of ["Flow", "Benchmark", "Audit", "Replay"]) {
-    await page.getByRole("tab", { name: tab }).click();
-    await page.waitForTimeout(150);
+  await page.setViewportSize({ width, height: width < 1000 ? 844 : 768 });
+  for (const data of ["loaded", "shipped"] as const) {
+    await page.unrouteAll();
+    await serveData(page, data);
+    for (const view of views) {
+      await page.goto("about:blank");
+      await page.goto(`/?view=minimal#${view}`);
+      await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+      await page.evaluate(() => document.fonts.ready);
+      await page.waitForTimeout(700);
+      const shifts = await page.evaluate(() => (window as unknown as { shifts: string[] }).shifts);
+      expect.soft(shifts.reduce((sum, s) => sum + parseFloat(s), 0), `${data} ${view} at ${String(width)}: ${shifts.join("; ")}`).toBeLessThan(0.1);
+    }
   }
-  const cls = await page.evaluate(() => (window as unknown as { cls: number }).cls);
-  expect(cls).toBeLessThan(0.1);
+}
+
+test("no view moves while it loads, opened by its own address at 1366 wide", async ({ page }) => {
+  await shiftsOf(page, 1366, ["replay", "flow", "bench", "live", "audit"]);
 });
 
-test("no two bench chart labels overlap and no point sits outside the axes, for every shipped model", async ({ page }) => {
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await serveData(page, "shipped");
-  await page.goto("/?view=minimal#bench");
-  const models = [...new Set((shipped("bench") as { rows: { model: string }[] }).rows.map((r) => r.model))];
-  for (const model of models) {
-    await page.getByRole("button", { name: model, exact: true }).click();
-    if ((await page.locator(".chart__svg .pt__mark").count()) === 0) continue;
-    const found = await page.evaluate(() => {
-      const lines = [...document.querySelectorAll<SVGTextElement>(".chart__svg .pt__label, .chart__svg .pt__n")].map((t) => t.getBoundingClientRect());
-      let overlaps = 0;
-      for (let i = 0; i < lines.length; i++)
-        for (let j = i + 1; j < lines.length; j++) {
-          const a = lines[i];
-          const b = lines[j];
-          if (a !== undefined && b !== undefined && a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 2 && b.top < a.bottom - 2) overlaps += 1;
-        }
-      const grid = [...document.querySelectorAll<SVGLineElement>(".chart__svg .axis__grid")].map((l) => l.getBoundingClientRect());
-      const left = Math.min(...grid.map((g) => g.left));
-      const outside = [...document.querySelectorAll(".chart__svg .pt__mark")].filter((m) => m.getBoundingClientRect().left + m.getBoundingClientRect().width / 2 < left - 1).length;
-      return { overlaps, outside };
-    });
-    expect(found, model).toEqual({ overlaps: 0, outside: 0 });
-  }
+test("Replay and Live do not move while they load at 390 wide", async ({ page }) => {
+  await shiftsOf(page, 390, ["replay", "live"]);
 });
 
-test("the oracle bars keep their text near the page's type size on a wide screen", async ({ page }) => {
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await serveData(page, "shipped");
-  await page.goto("/?view=minimal#bench");
-  await page.getByRole("button", { name: "Analytic bounds over the full benchmark" }).click();
-  const mode = page.locator(".oracle__mode").nth(0);
-  await expect(mode).toBeVisible();
-  const height = await mode.evaluate((el) => el.getBoundingClientRect().height);
-  expect(height, "height in px of a mode name beside the oracle bars").toBeLessThanOrEqual(20);
+test("Flow, Benchmark and Audit do not move while they load at 390 wide", async ({ page }) => {
+  await shiftsOf(page, 390, ["flow", "bench", "audit"]);
 });

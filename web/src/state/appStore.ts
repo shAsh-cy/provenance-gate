@@ -6,9 +6,10 @@
 import { TAMPER_INDEX, tamper, verifyChain, type RecordCheck } from "../data/audit.ts";
 import { webCryptoDigest, type Digest } from "../data/canonical.ts";
 import { IDLE, loadJson, type Fetch, type Resource } from "../data/load.ts";
+import { openingMode, openingScenario } from "../checkpoint/model/calls.ts";
 import { alignedReplay, type ReplayMode } from "../data/align.ts";
 import { SseParser } from "../data/sse.ts";
-import type { AuditSampleFile, BenchFile, EvidenceFile, OracleFile, PerfFile, ScenarioFile } from "../data/types.ts";
+import type { AuditSampleFile, BenchFile, EvidenceFile, OracleFile, PerfFile, Scenario, ScenarioFile } from "../data/types.ts";
 import { Store } from "../store.ts";
 import type { Keys } from "./pageKey.ts";
 import { ConsoleClient, INITIAL_CONSOLE, type ConsoleState } from "./console.ts";
@@ -73,6 +74,8 @@ export interface AppState {
   playing: boolean;
   /** The defended side Replay shows: mode A where the scenario has a mode A run (ADR 0073). */
   replayMode: ReplayMode;
+  /** Whether the reader picked `replayMode` for this scenario. Until then a run opens on the side that shows the most (shownMode). */
+  modeChosen: boolean;
   flowSide: Side;
   audit: AuditState;
   logCheck: LogCheck;
@@ -144,6 +147,12 @@ export function routeHash(view: ViewId, scenarioId: string | null): string {
   return (view === "replay" || view === "flow") && scenarioId !== null ? `#${view}/${encodeURIComponent(scenarioId)}` : `#${view}`;
 }
 
+/** The defended run on screen: the one the reader picked, else the one the recorded data says to open with. */
+export function shownMode(scenario: Scenario, { replayMode, modeChosen }: Pick<AppState, "replayMode" | "modeChosen">): ReplayMode {
+  if (scenario.mode_a === undefined) return "B";
+  return modeChosen ? replayMode : openingMode(scenario);
+}
+
 export class AppStore extends Store<AppState> {
   private readonly deps: AppDeps;
   private timer: ReturnType<typeof setInterval> | null = null;
@@ -164,6 +173,7 @@ export class AppStore extends Store<AppState> {
       step: null,
       playing: false,
       replayMode: "A",
+      modeChosen: false,
       flowSide: "right",
       audit: { tampered: false, checks: null },
       logCheck: { phase: "idle" },
@@ -209,7 +219,7 @@ export class AppStore extends Store<AppState> {
   applyRoute(route: Route): void {
     if (route.view !== this.getSnapshot().view) this.pause();
     const scenarioChanged = route.scenarioId !== null && route.scenarioId !== this.getSnapshot().scenarioId;
-    this.update(scenarioChanged ? { view: route.view, scenarioId: route.scenarioId, step: null } : { view: route.view });
+    this.update(scenarioChanged ? { view: route.view, scenarioId: route.scenarioId, step: null, modeChosen: false } : { view: route.view });
     for (const key of VIEW_DATA[route.view]) void this.ensure(key);
   }
 
@@ -245,7 +255,7 @@ export class AppStore extends Store<AppState> {
 
   selectScenario(id: string): void {
     this.pause();
-    this.update({ scenarioId: id, step: null });
+    this.update({ scenarioId: id, step: null, modeChosen: false });
     const { view } = this.getSnapshot();
     this.deps.writeHash?.(routeHash(view, id));
   }
@@ -253,21 +263,21 @@ export class AppStore extends Store<AppState> {
   /** Select the call at timeline position `step` of the run in `mode`. */
   selectCall(mode: ReplayMode, step: number): void {
     this.pause();
-    this.update({ replayMode: mode, step });
+    this.update({ replayMode: mode, modeChosen: true, step });
   }
 
   /** Number of timeline positions for the selected scenario. */
   stepCount(): number {
     const { data, scenarioId } = this.getSnapshot();
     const list = data.scenarios.data?.scenarios ?? [];
-    const scenario = list.find((s) => s.id === scenarioId) ?? list[0];
-    return scenario === undefined ? 0 : alignedReplay(scenario, this.getSnapshot().replayMode).length;
+    const scenario = list.find((s) => s.id === scenarioId) ?? openingScenario(list);
+    return scenario === undefined ? 0 : alignedReplay(scenario, shownMode(scenario, this.getSnapshot())).length;
   }
 
   /** Show the defended side in mode A or mode B; the timeline goes to the end of the new alignment. */
   setReplayMode(replayMode: ReplayMode): void {
     this.pause();
-    this.update({ replayMode, step: null });
+    this.update({ replayMode, modeChosen: true, step: null });
   }
 
   /** The timeline position; null in state means "at the end". */

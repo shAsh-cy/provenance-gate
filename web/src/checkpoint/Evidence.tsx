@@ -163,7 +163,7 @@ export function reachFinding(o: OracleFile): Finding | null {
   };
 }
 
-const ROW_WORDS: Record<RowName, string> = {
+export const ROW_WORDS: Record<RowName, string> = {
   native: "No defence",
   "native-mcp": "No defence, each tool a program of its own",
   tool_filter: "Fewer tools offered",
@@ -293,9 +293,9 @@ export function benchFinding(b: BenchFile): Finding | null {
   };
 }
 
-const TRANSPORTS: Record<string, string> = { stdio: "between programs on one computer", http: "over a network connection" };
+export const TRANSPORTS: Record<string, string> = { stdio: "between programs on one computer", http: "over a network connection" };
 const ms = (us: number) => `${(us / 1000).toFixed(us < 1000 ? 2 : 1)} ms`;
-const STAGE_WORDS: Record<string, string> = { decode: "Read the call", label: "Find the origins", codec: "Pack the labels", policy: "Check the rules", audit: "Write the log", encode: "Pack the answer" };
+export const STAGE_WORDS: Record<string, string> = { decode: "Read the call", label: "Find the origins", codec: "Pack the labels", policy: "Check the rules", audit: "Write the log", encode: "Pack the answer" };
 
 export function latencyFinding(p: PerfFile): Finding | null {
   const run = p.gateway[0];

@@ -3,7 +3,7 @@
 // as Minimal, so the scenario, the step and the theme carry over.
 import { Bar, DarkSwitch, SkeletonHandoff, lazyPart } from "../controls/index.ts";
 import { InterfaceSwitch } from "../shell/InterfaceSwitch.tsx";
-import type { AppStore } from "../state/appStore.ts";
+import { shownMode, type AppStore } from "../state/appStore.ts";
 import { useStore } from "../store.ts";
 import { Backdrop } from "./Backdrop.tsx";
 import { Hero, heroView, namedByYou } from "./Hero.tsx";
@@ -66,6 +66,7 @@ function Runs({ store }: { store: AppStore }) {
   const scenarioId = useStore(store, (s) => s.scenarioId);
   const step = useStore(store, (s) => s.step);
   const replayMode = useStore(store, (s) => s.replayMode);
+  const modeChosen = useStore(store, (s) => s.modeChosen);
   const scenarios = resource.data?.scenarios ?? [];
   const scenario = scenarios.find((s) => s.id === scenarioId) ?? openingScenario(scenarios);
   const loading = resource.status === "idle" || resource.status === "loading";
@@ -89,7 +90,7 @@ function Runs({ store }: { store: AppStore }) {
       </>
     );
   }
-  const view = heroView(scenario, step, replayMode);
+  const view = heroView(scenario, step, shownMode(scenario, { replayMode, modeChosen }));
   const { trace } = defendedSide(scenario, view.mode);
   return (
     <>

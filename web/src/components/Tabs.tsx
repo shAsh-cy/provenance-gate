@@ -1,4 +1,5 @@
 import type { KeyboardEvent } from "react";
+import { useGlide } from "../controls/index.ts";
 
 export interface TabItem<T extends string> {
   id: T;
@@ -13,8 +14,9 @@ export interface TabsProps<T extends string> {
   idPrefix?: string;
 }
 
-/** WAI-ARIA tabs with roving focus: arrow keys, Home and End move selection. */
+/** One marker glides to the chosen tab. WAI-ARIA tabs with roving focus: arrow keys, Home and End move selection. */
 export function Tabs<T extends string>({ tabs, selected, onSelect, label, idPrefix = "tab" }: TabsProps<T>) {
+  const list = useGlide<HTMLDivElement>(selected);
   const onKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
     const index = tabs.findIndex((t) => t.id === selected);
     const last = tabs.length - 1;
@@ -32,13 +34,15 @@ export function Tabs<T extends string>({ tabs, selected, onSelect, label, idPref
     el?.focus();
   };
   return (
-    <div role="tablist" aria-label={label} className="tabs">
+    <div role="tablist" aria-label={label} className="tabs" ref={list}>
+      <span className="tabs__mark" data-pill="" role="presentation" />
       {tabs.map((tab) => (
         <button
           key={tab.id}
           id={`${idPrefix}-${tab.id}`}
           type="button"
           role="tab"
+          data-glide={tab.id}
           aria-selected={tab.id === selected}
           aria-controls={`${idPrefix}-panel-${tab.id}`}
           tabIndex={tab.id === selected ? 0 : -1}

@@ -8,24 +8,15 @@
   flex-direction: column;
   gap: var(--s-3);
 }
-.bench__sub {
-  margin-top: var(--s-1);
-  color: var(--text-muted);
-  font-size: var(--text-md);
+.bench__cost {
+  max-width: 78ch;
 }
-.bench__scripted {
-  display: flex;
-  align-items: center;
-  gap: var(--s-3);
-  padding: var(--s-3) var(--s-4);
-  background: var(--warn-bg);
-  border-radius: var(--radius-md);
-  font-size: var(--text-md);
-  color: var(--text);
+.bench__short {
+  display: none;
 }
 .bench__main {
   display: grid;
-  grid-template-columns: minmax(0, 820px) minmax(200px, 1fr);
+  grid-template-columns: minmax(0, 960px) minmax(220px, 1fr);
   gap: var(--s-6);
   align-items: start;
 }
@@ -36,11 +27,6 @@
 
 .chart {
   margin: 0;
-  padding: var(--s-4);
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--elev-1);
 }
 .chart__svg {
   display: block;
@@ -77,12 +63,12 @@
   stroke-width: 1;
 }
 .axis__tick {
-  font-size: 11px;
+  font-size: 14px;
   fill: var(--text-muted);
   font-variant-numeric: tabular-nums;
 }
 .axis__title {
-  font-size: 12px;
+  font-size: 14px;
   fill: var(--text-muted);
 }
 .pt__whisker {
@@ -117,12 +103,12 @@
   stroke-dasharray: 3 2;
 }
 .pt__label {
-  font-size: 12px;
+  font-size: 14px;
   font-weight: 600;
   fill: var(--text);
 }
 .pt__n {
-  font-size: 11px;
+  font-size: 14px;
   fill: var(--text-muted);
   font-variant-numeric: tabular-nums;
 }
@@ -135,16 +121,9 @@
   stroke-linejoin: round;
 }
 
-.pending {
-  padding: var(--s-4);
-  background: var(--surface);
-  border: 1px dashed var(--border-strong);
-  border-radius: var(--radius-lg);
-  font-size: var(--text-md);
-}
 .pending h2 {
-  font-size: var(--text-md);
   margin-bottom: var(--s-2);
+  font-size: var(--text-lg);
 }
 .pending ul {
   display: flex;
@@ -154,16 +133,9 @@
   padding: 0;
   list-style: none;
 }
-.pending__row {
-  font-weight: 600;
-}
 
 .table-wrap {
   overflow-x: auto;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--elev-1);
 }
 .table {
   width: 100%;
@@ -171,25 +143,23 @@
   font-size: var(--text-md);
 }
 .table caption {
-  padding: var(--s-3) var(--s-4);
+  padding: var(--s-3) 0;
   text-align: left;
   font-size: var(--text-sm);
   color: var(--text-muted);
 }
 .table th,
 .table td {
-  padding: var(--s-2) var(--s-4);
+  padding: var(--s-2) var(--s-4) var(--s-2) 0;
   border-top: 1px solid var(--border);
   text-align: left;
   vertical-align: top;
 }
 .table thead th {
-  font-size: var(--text-xs);
-  font-weight: 500;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
+  font-size: var(--text-sm);
+  font-weight: 400;
   color: var(--text-muted);
-  white-space: nowrap;
+  vertical-align: bottom;
 }
 .table tbody th {
   font-weight: 600;
@@ -202,7 +172,7 @@
   font-weight: 600;
 }
 .table-note {
-  padding: var(--s-2) var(--s-4) var(--s-3);
+  padding: var(--s-2) 0 var(--s-3);
   border-top: 1px solid var(--border);
   font-size: var(--text-sm);
 }
@@ -247,12 +217,12 @@
 .stages__svg {
   display: block;
   width: 100%;
-  max-width: 540px;
+  max-width: 600px;
   height: auto;
   font-family: var(--font-sans);
 }
 .stages__name {
-  font-size: 12px;
+  font-size: 14px;
   fill: var(--text);
 }
 .stages__bar {
@@ -269,7 +239,7 @@
   color: var(--text-muted);
 }
 .stages__value {
-  font-size: 12px;
+  font-size: 14px;
   fill: var(--text-muted);
   font-variant-numeric: tabular-nums;
 }
@@ -299,12 +269,19 @@
     display: flex;
   }
   .chart--full .chart__svg {
-    width: 720px;
+    width: 840px;
     max-width: none;
   }
-  .bench__scripted {
-    flex-direction: column;
-    align-items: flex-start;
+  /* Fitted, the drawing shows only the shape of the result: the list above it has the names. */
+  .chart:not(.chart--full) .pt__text,
+  .chart:not(.chart--full) .axis__title {
+    display: none;
+  }
+  .chart:not(.chart--full) .axis__tick {
+    font-size: 22px;
+  }
+  .bench__short {
+    display: table;
   }
   .table--cards thead {
     position: absolute;
@@ -326,12 +303,12 @@
   .table--cards th,
   .table--cards td {
     display: block;
-    padding: var(--s-1) var(--s-4);
+    padding: var(--s-1) 0;
     border-top: 0;
   }
   .table--cards td[data-label] {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-columns: max-content minmax(0, 1fr);
     column-gap: var(--s-4);
     text-align: right;
   }

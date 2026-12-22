@@ -68,8 +68,40 @@ function LinkProblem({ link }: { link: GatewayLink }) {
   );
 }
 
-export function Live({ store }: { store: AppStore }) {
+/** Everything before a gate answers, in plain words with what to do. `children` show once it does. */
+export function LiveBody({ store, children }: { store: AppStore; children: ReactNode }) {
   const { phase, link, reason } = useStore(store, (s) => s.console);
+  switch (phase) {
+    case "idle":
+    case "checking":
+      return <p role="status">Looking for a running gate.</p>;
+    case "absent":
+      return (
+        <>
+          <Start />
+          <button type="button" className="pgx-button" onClick={() => void store.consoleClient.start()}>
+            Check for a gate again
+          </button>
+        </>
+      );
+    case "locked":
+      return (
+        <>
+          <p>This page is not signed in to the console. Its link has expired, was already used, or is from before the console was started again. Press Enter in the console&apos;s terminal for a new link, and open that one in this browser.</p>
+          <button type="button" className="pgx-button" onClick={() => void store.consoleClient.start()}>
+            Check for a gate again
+          </button>
+        </>
+      );
+    case "lost":
+      return <p role="alert">{reason ?? "The console stopped answering, so nothing here is current."} This page keeps trying.</p>;
+    case "ready":
+      return link?.state === "connected" ? children : <LinkProblem link={link ?? { state: "connecting", url: "" }} />;
+  }
+}
+
+export function Live({ store }: { store: AppStore }) {
+  const { phase, link } = useStore(store, (s) => s.console);
   const perf = useStore(store, (s) => s.data.perf.data);
   const section = useRef<HTMLElement>(null);
   // Ask for a console only when the reader gets here, and stop when the page goes.
@@ -94,42 +126,14 @@ export function Live({ store }: { store: AppStore }) {
       client.stop();
     };
   }, [store]);
-
-  const body = () => {
-    switch (phase) {
-      case "idle":
-      case "checking":
-        return <p role="status">Looking for a running gate.</p>;
-      case "absent":
-        return (
-          <>
-            <Start />
-            <button type="button" className="pgx-button" onClick={() => void store.consoleClient.start()}>
-              Check for a gate again
-            </button>
-          </>
-        );
-      case "locked":
-        return (
-          <>
-            <p>This page is not signed in to the console. Its link has expired, was already used, or is from before the console was started again. Press Enter in the console&apos;s terminal for a new link, and open that one in this browser.</p>
-            <button type="button" className="pgx-button" onClick={() => void store.consoleClient.start()}>
-              Check for a gate again
-            </button>
-          </>
-        );
-      case "lost":
-        return <p role="alert">{reason ?? "The console stopped answering, so nothing here is current."} This page keeps trying.</p>;
-      case "ready":
-        return link?.state === "connected" ? (
-          <Watching store={store} perf={perf} waiting={<p role="status">Loading the calls.</p>} />
-        ) : <LinkProblem link={link ?? { state: "connecting", url: "" }} />;
-    }
-  };
   return (
     <section className="cp-section" aria-labelledby="cp-live" ref={section} data-phase={phase}>
       <h2 id="cp-live">{phase === "ready" && link?.state === "connected" ? "Your agent's calls, as they happen" : "Put it in front of your own agent"}</h2>
-      <div className="cp-live-body">{body()}</div>
+      <div className="cp-live-body">
+        <LiveBody store={store}>
+          <Watching store={store} perf={perf} waiting={<p role="status">Loading the calls.</p>} />
+        </LiveBody>
+      </div>
     </section>
   );
 }

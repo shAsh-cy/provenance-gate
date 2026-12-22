@@ -18,8 +18,8 @@ export interface Layout {
   height: number;
 }
 
-export const NODE_W = 184;
-export const NODE_H = 56;
+export const NODE_W = 236;
+export const NODE_H = 58;
 const GAP_X = 32;
 const GAP_Y = 48;
 const SWEEPS = 4;

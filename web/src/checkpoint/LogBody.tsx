@@ -41,7 +41,7 @@ export function recordWords(record: AuditRecordJson): { word: string; stopped: b
   }
 }
 
-function progress(check: LogCheck): ProgressState {
+export function progress(check: LogCheck): ProgressState {
   switch (check.phase) {
     case "good":
       return { phase: "good", result: `All ${check.total.toLocaleString("en")} match` };
@@ -72,7 +72,7 @@ function bringIntoView(row: HTMLElement | null): void {
 }
 
 /** The names the code uses for a record, for a reader who wants them. */
-function RecordCard({ record, literal }: { record: AuditRecordJson; literal: string }) {
+export function RecordCard({ record, literal }: { record: AuditRecordJson; literal: string }) {
   const facts = [
     ["Kind in the code", record.kind],
     [record.kind === "decision" ? "Rule id" : "Name in the code", literal],

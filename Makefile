@@ -86,7 +86,7 @@ mutants-check: ## every mutant patch still applies to the working tree
 	$(RUN) python mutants/run.py --check
 
 matrix-check: ## every source file and test named in docs/TEST_MATRIX.md exists, and none is missing
-	$(RUN) python scripts/check_test_matrix.py --allow-in-progress
+	$(RUN) python scripts/check_test_matrix.py
 
 test-fast: ## unit tests, no coverage, no subprocess or slow tests
 	HYPOTHESIS_PROFILE=fast $(PYTEST) packages -m "not e2e and not slow" -n 3

@@ -42,18 +42,6 @@ export const IconWarn = ({ className }: IconProps) => (
     <path d="M8 6.5v3M8 11.5v.01" />
   </Svg>
 );
-export const IconLock = ({ className }: IconProps) => (
-  <Svg className={className}>
-    <rect x="3" y="7" width="10" height="7" rx="1.5" />
-    <path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2" />
-  </Svg>
-);
-export const IconGlobe = ({ className }: IconProps) => (
-  <Svg className={className}>
-    <circle cx="8" cy="8" r="6" />
-    <path d="M2 8h12M8 2c1.8 1.7 2.6 3.7 2.6 6S9.8 12.3 8 14M8 2C6.2 3.7 5.4 5.7 5.4 8s.8 4.3 2.6 6" />
-  </Svg>
-);
 export const IconBlock = ({ className }: IconProps) => (
   <Svg className={className}>
     <circle cx="8" cy="8" r="6" />
@@ -89,12 +77,6 @@ export const IconPrev = ({ className }: IconProps) => (
 export const IconNext = ({ className }: IconProps) => (
   <Svg className={className}>
     <path d="M12 3.5v9M4 3.5 9.5 8 4 12.5z" />
-  </Svg>
-);
-export const IconShield = ({ className }: IconProps) => (
-  <Svg className={className}>
-    <path d="M8 1.5 13.5 4v4c0 3.2-2.4 5.6-5.5 6.5C4.9 13.6 2.5 11.2 2.5 8V4z" />
-    <path d="M8 4.5v6.5" />
   </Svg>
 );
 export const IconInfo = ({ className }: IconProps) => (

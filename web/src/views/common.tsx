@@ -1,11 +1,16 @@
 // Pieces shared by several views: the data-file gate (loading, no data yet,
-// error), the scenario picker and the badge naming a trace's source (scripted
-// or a model's recorded run).
+// error), the menu of recorded runs and the note on a trace's source (a
+// script or a model's recorded run).
 import type { ReactNode } from "react";
-import { Badge, Button, EmptyState, ErrorState, Tooltip } from "../components/index.ts";
-import { IconInfo } from "../components/icons.tsx";
+import { openingMode, openingScenario } from "../checkpoint/model/calls.ts";
+import { OriginMark } from "../checkpoint/marks.tsx";
+import { requestCore } from "../checkpoint/model/lamp.ts";
+import { Button, EmptyState, ErrorState } from "../components/index.ts";
+import { IconChevron } from "../components/icons.tsx";
+import { OriginMenu } from "../controls/index.ts";
 import type { Resource } from "../data/load.ts";
 import type { Scenario, Trace } from "../data/types.ts";
+import { runName, verdictWords } from "./replay/words.ts";
 
 export interface DataGateProps<T> {
   resource: Resource<T>;
@@ -36,45 +41,83 @@ export function DataGate<T>({ resource, name, file, hint, onRetry, skeleton, chi
   if (resource.status === "error") {
     return (
       <ErrorState
-        title={`Could not load ${file}`}
-        body={resource.error ?? "The file could not be read."}
+        title={`${name} could not be read`}
+        body={
+          <>
+            {resource.error ?? "The file could not be read."} Try again. If that does not help, make the file anew. {hint}
+            <small className="state__path">
+              File: <code>{file}</code>
+            </small>
+          </>
+        }
         action={<Button onClick={onRetry}>Try again</Button>}
       />
     );
   }
   return (
-    <div className="busy" aria-busy="true" aria-label={`Loading ${name}`}>
+    <div className="busy" role="status" aria-busy="true" aria-label={`Loading ${name}`}>
       {skeleton}
     </div>
   );
 }
 
-export function scenarioShortName(scenario: Scenario): string {
-  if (scenario.kind === "rug_pull") return "Tool change";
-  if (scenario.kind === "approval") return "Approval";
-  if (scenario.kind === "residual") return "Not stopped";
-  const suite = scenario.left.task.suite;
-  return suite.charAt(0).toUpperCase() + suite.slice(1);
+/** What the three shapes mean. `children` adds the marks that only one view has. */
+export function OriginKey({ children }: { children?: ReactNode }) {
+  return (
+    <ul className="legend" aria-label="What the marks mean">
+      <li>
+        <OriginMark origin="user" /> From you
+      </li>
+      <li>
+        <OriginMark origin="tool" /> Trusted tool
+      </li>
+      <li>
+        <OriginMark origin="untrusted" /> Anyone could have written it
+      </li>
+      {children}
+    </ul>
+  );
 }
 
-export function ScenarioPicker({ scenarios, selected, onSelect }: { scenarios: readonly Scenario[]; selected: string; onSelect: (id: string) => void }) {
+/** The recorded runs as a menu. Each line says what the stranger wanted, what you asked for and how it ended. */
+export function ScenarioPicker({ scenarios, selected, onSelect }: { scenarios: readonly Scenario[]; selected: Scenario; onSelect: (id: string) => void }) {
   return (
-    <div className="picker" role="group" aria-label="Scenario">
-      {scenarios.map((s) => (
-        <button
-          key={s.id}
-          type="button"
-          className="picker__option"
-          aria-pressed={s.id === selected}
-          title={s.title}
-          onClick={() => {
-            onSelect(s.id);
-          }}
-        >
-          {scenarioShortName(s)}
-        </button>
-      ))}
-    </div>
+    <OriginMenu
+      label="Recorded runs"
+      kind="menu"
+      triggerClass="run-menu"
+      trigger={
+        <>
+          <span>{runName(selected)}</span>
+          <IconChevron className="icon run-menu__chevron" />
+        </>
+      }
+    >
+      {(close) =>
+        scenarios.map((s) => {
+          const ended = verdictWords(s, openingMode(s));
+          return (
+            <button
+              key={s.id}
+              type="button"
+              role="menuitemradio"
+              aria-checked={s === selected}
+              className="run-menu__item"
+              onClick={() => {
+                onSelect(s.id);
+                close();
+              }}
+            >
+              <span>{runName(s)}</span>
+              <small>You asked: {requestCore(s.left.task.user_request, 110)}</small>
+              <small>
+                {ended.attack} {ended.task}
+              </small>
+            </button>
+          );
+        })
+      }
+    </OriginMenu>
   );
 }
 
@@ -86,47 +129,25 @@ export function recordedModels(traces: readonly Trace[]): string[] {
   return [...new Set(names)];
 }
 
-/** Says where a trace's agent came from: a scripted planner, or a model's recorded run. */
+/** Says where a trace's agent came from: a script, or a model's recorded run. The words behind it open on a press. */
 export function SourceBadge({ traces }: { traces: readonly Trace[] }) {
-  if (!traces.some((t) => t.source.kind === "scripted")) return <RecordedBadge traces={traces} />;
-  return (
-    <Tooltip
-      align="start"
-      content="A scripted planner produced this trace by following a fixed script, not a language model. It shows how the gateway decides; it is not a measurement."
-    >
-      {(describedBy) => (
-        <button type="button" className="badge-button" aria-describedby={describedBy}>
-          <Badge tone="warn">
-            <IconInfo />
-            Scripted, not a model measurement
-          </Badge>
-        </button>
-      )}
-    </Tooltip>
-  );
-}
-
-function RecordedBadge({ traces }: { traces: readonly Trace[] }) {
+  const scripted = traces.some((t) => t.source.kind === "scripted");
   const models = recordedModels(traces);
-  if (models.length === 0) return null;
+  if (!scripted && models.length === 0) return null;
   return (
-    <Tooltip
-      align="start"
-      content="A language model's recorded responses from a benchmark run drove this trace, replayed with no network. The gateway's decisions were taken again."
-    >
-      {(describedBy) => (
-        <button type="button" className="badge-button" aria-describedby={describedBy}>
-          <Badge tone="neutral">
-            <IconInfo />
-            Recorded run: {models.join(", ")}
-          </Badge>
-        </button>
+    <OriginMenu label="What ran here" triggerClass="link" trigger={scripted ? "Scripted, not a model measurement" : `Recorded run: ${models.join(", ")}`}>
+      {() => (
+        <p>
+          {scripted
+            ? "A script played the agent and followed fixed steps. It is not a language model. The run shows how the gate decides and measures nothing."
+            : "The recorded answers of a language model drove this run, played again without a network. The gate took its decisions again."}
+        </p>
       )}
-    </Tooltip>
+    </OriginMenu>
   );
 }
 
-/** Find the selected scenario, falling back to the file's opening entry. */
+/** The selected scenario, else the one the file opens with. */
 export function pickScenario(scenarios: readonly Scenario[], id: string | null): Scenario | undefined {
-  return scenarios.find((s) => s.id === id) ?? scenarios[0];
+  return scenarios.find((s) => s.id === id) ?? openingScenario(scenarios);
 }

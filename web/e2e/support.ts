@@ -10,7 +10,8 @@ import { join } from "node:path";
 import type { Page } from "@playwright/test";
 
 const FIXTURES = join(import.meta.dirname, "..", "src", "fixtures");
-const SHIPPED = join(import.meta.dirname, "..", "public", "data");
+/** DATA_DIR runs the same tests on data made by another version of the generators. */
+const SHIPPED = process.env.DATA_DIR ?? join(import.meta.dirname, "..", "public", "data");
 
 export const FILES = {
   scenarios: "scenarios.json",

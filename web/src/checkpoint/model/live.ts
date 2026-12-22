@@ -3,7 +3,7 @@
 // approval request carries the arguments it asks about. What the shared
 // approval model (state/approvals.ts) knows of a request is used as it is.
 import type { ArgumentInfo, StageReport, TraceStep } from "../../data/types.ts";
-import { answerWords, argumentOf, decisionFor, followsWhole, isWaiting, labelFor, readCall, waitingCalls, type AnswerWords, type WaitingCall } from "../../state/approvals.ts";
+import { RECEIVES, answerWords, argumentOf, decisionFor, followsWhole, isWaiting, labelFor, readCall, waitingCalls, type AnswerWords, type WaitingCall } from "../../state/approvals.ts";
 import type { ApprovalItem, DecisionEvent, LiveState } from "../../state/live.ts";
 import { joined, visible } from "../../state/visible.ts";
 import { approvedCall, gateCall, headlineFor, type GateCall } from "./calls.ts";
@@ -50,10 +50,11 @@ function roles(event: DecisionEvent): ArgumentInfo[] {
 
 const CAME_FROM = { user: "came from your message", tool: "came from a trusted tool", untrusted: "came from text someone else wrote" } as const;
 
-/** The row shows the tool's name, so the words must say which argument they are about. */
-function argumentOrigin(call: GateCall): string {
+/** The row shows the tool's name, so the words must say which part of the call they are about. */
+function argumentOrigin(call: GateCall, inputs: number): string {
   const name = call.value.replace(NOT_SENT, "");
-  return name === "" || call.origin === "unknown" ? call.from : `its argument ${name} ${CAME_FROM[call.origin]}`;
+  if (name === "" || call.origin === "unknown") return call.from;
+  return `${RECEIVES.test(name) ? "the receiver" : inputs === 1 ? "its input" : "one of its inputs"} ${CAME_FROM[call.origin]}`;
 }
 
 /** The rule against acting on untrusted text only looks at tools that change something, so its refusal says which kind this is. */
@@ -81,7 +82,7 @@ function fromDecision(event: DecisionEvent, mode?: "A" | "B"): GateCall {
   };
   // The event names the arguments but not what is in them, so nothing can be counted or listed.
   const read = liveCall(event.decision_id, step);
-  const call = { ...read, value: "", from: argumentOrigin(read), receivers: [] };
+  const call = { ...read, value: "", from: argumentOrigin(read, args.length), receivers: [] };
   const headline = headlineFor({ ...call, value: args.length === 0 ? "" : "named", typed: false });
   // In a conversation that is followed as a whole the label is the conversation's, not that of a value.
   if (followsWhole({ path: event.path ?? [] }, mode)) return { ...ofWhole(call, event.control_label?.integrity === "untrusted" ? "outside" : "unknown"), outcomeWord: event.allowed ? "allowed" : call.outcomeWord };

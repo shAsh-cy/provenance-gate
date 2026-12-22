@@ -38,21 +38,24 @@ describe("App", () => {
     expect(await screen.findByText("Provenance Gate", {}, { timeout: 5000 })).toBeDefined();
     await act(() => settle());
     expect(screen.getByRole("tab", { name: "Replay" }).getAttribute("aria-selected")).toBe("true");
-    expect(screen.getByRole("heading", { level: 1 }).textContent).toMatch(/security code/);
-    expect(screen.getByText("Mutants caught")).toBeDefined();
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toMatch(/^Attack /);
+    // Under Replay the figures wait behind the press; every other view shows them.
+    expect(screen.queryByText(/planted bugs caught$/)).toBeNull();
+    expect(screen.getByRole("button", { name: "How the gate was tested, and the time it adds" })).toBeDefined();
 
     for (const [tab, heading] of [
-      ["Flow", "Flow inspector"],
-      ["Benchmark", "Benchmark"],
-      ["Live", "Watch a local gateway"],
-      ["Audit", "Audit log verification"],
+      ["Flow", "Where every value came from and where it went"],
+      ["Benchmark", /attacks worked without the gate/],
+      ["Live", "Put it in front of your own agent"],
+      ["Audit", "Change one record and the log gives you away"],
     ] as const) {
       fireEvent.click(screen.getByRole("tab", { name: tab }));
       expect(await screen.findByRole("heading", { level: 1, name: heading }, { timeout: 5000 })).toBeDefined();
+      expect(screen.getByText(/planted bugs caught$/)).toBeDefined();
     }
-    fireEvent.click(screen.getByRole("switch", { name: "Dark theme" }));
+    fireEvent.click(screen.getByRole("switch", { name: "Dark" }));
     expect(store.getSnapshot().theme).toBe("dark");
-    fireEvent.click(screen.getByRole("switch", { name: "Dark theme" }));
+    fireEvent.click(screen.getByRole("switch", { name: "Dark" }));
     expect(store.getSnapshot().theme).toBe("light");
   });
 
@@ -108,7 +111,7 @@ describe("App", () => {
     store.start();
     render(<App store={store} />);
     await act(() => settle());
-    expect(screen.getByText("Replay scenarios: no data yet")).toBeDefined();
-    expect(screen.getByText(/Evidence not generated yet/)).toBeDefined();
+    expect(screen.getByText("Recorded runs: no data yet")).toBeDefined();
+    expect(screen.getByText(/The evidence has not been generated yet/)).toBeDefined();
   });
 });

@@ -5,17 +5,17 @@
  */
 :root {
   color-scheme: light;
-  --font-sans: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
-  --font-mono: "JetBrains Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
+  --font-sans: var(--pg-font-read);
+  --font-mono: var(--pg-font-literal);
 
-  /* Type scale (px): 12, 13, 14, 16, 18, 22, 28 */
-  --text-xs: 0.75rem;
-  --text-sm: 0.8125rem;
-  --text-md: 0.875rem;
-  --text-base: 1rem;
-  --text-lg: 1.125rem;
-  --text-xl: 1.375rem;
-  --text-2xl: 1.75rem;
+  /* Type scale (px): 14, 15, 16, 17, 20, 24, 34. Nothing is set below 14. */
+  --text-xs: 0.875rem;
+  --text-sm: 0.9375rem;
+  --text-md: 1rem;
+  --text-base: 1.0625rem;
+  --text-lg: 1.25rem;
+  --text-xl: 1.5rem;
+  --text-2xl: 2.125rem;
   --leading-tight: 1.25;
   --leading-normal: 1.5;
 
@@ -31,80 +31,74 @@
   --s-12: 48px;
 
   --radius-sm: 4px;
-  --radius-md: 6px;
-  --radius-lg: 10px;
-  --radius-pill: 999px;
-
-  --elev-1: 0 1px 2px rgb(16 24 40 / 6%), 0 1px 3px rgb(16 24 40 / 8%);
-  --elev-2: 0 4px 8px -2px rgb(16 24 40 / 10%), 0 2px 4px -2px rgb(16 24 40 / 6%);
-  --elev-3: 0 12px 24px -4px rgb(16 24 40 / 14%), 0 4px 8px -4px rgb(16 24 40 / 8%);
+  --radius-md: 7px;
 
   --duration-fast: 120ms;
   --duration-base: 200ms;
 
-  /* Colour: light theme */
-  --bg: #f6f7f9;
+  /*
+   * Colour: light theme. The hues are those of palette.css, written out so that
+   * the contrast test can read them; contrast.test.ts holds the
+   * two files together. The -bg tones are tints for marked rows.
+   */
+  --bg: #f8f6fe;
   --surface: #ffffff;
-  --surface-2: #eef1f5;
-  --border: #d5dae1;
-  --border-strong: #8a94a3;
-  --text: #141a22;
-  --text-muted: #4b5563;
-  --accent: #2148a8;
-  --accent-hover: #193a8a;
+  --surface-2: #edeaf9;
+  --border: #d5ceec;
+  --border-strong: #7f74a8;
+  --text: #1c1440;
+  --text-muted: #544b78;
+  --accent: #1c1440;
+  --accent-hover: #38306b;
   --on-accent: #ffffff;
-  --focus: #2148a8;
+  --focus: #4527d6;
   /* Disabled controls: muted text on the secondary surface, still AA */
-  --disabled-fg: #4b5563;
-  --disabled-bg: #eef1f5;
+  --disabled-fg: #544b78;
+  --disabled-bg: #edeaf9;
 
-  --ok: #17663f;
-  --ok-bg: #e4f3ea;
-  --danger: #a4221a;
-  --danger-bg: #fbe9e7;
-  --warn: #7a4d00;
-  --warn-bg: #fdf1dc;
+  --ok: #1b6040;
+  --ok-bg: #e5f3ea;
+  --danger: #a12f06;
+  --danger-bg: #fdebe1;
+  --warn: #1c1440;
+  --warn-bg: #edeaf9;
 
-  /* Integrity (never shown by colour alone: every use pairs an icon and text) */
-  --int-user: #1d4fa8;
-  --int-user-bg: #e5edfb;
-  --int-tool: #17663f;
-  --int-tool-bg: #e4f3ea;
-  --int-untrusted: #9a3a07;
-  --int-untrusted-bg: #fcebdd;
+  /* Where a value came from (never by colour alone: every use has its shape and words) */
+  --int-user: #4527d6;
+  --int-user-bg: #ebe7fd;
+  --int-tool: #991a74;
+  --int-tool-bg: #fbe8f4;
+  --int-untrusted: #a12f06;
+  --int-untrusted-bg: #fdebe1;
 }
 
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --bg: #0e1116;
-  --surface: #151a21;
-  --surface-2: #1c222b;
-  --border: #2b333e;
-  --border-strong: #5d6878;
-  --text: #e6e9ee;
-  --text-muted: #a5aebb;
-  --accent: #86acff;
-  --accent-hover: #a5c1ff;
-  --on-accent: #0b1220;
-  --focus: #86acff;
-  --disabled-fg: #a5aebb;
-  --disabled-bg: #1c222b;
+  --bg: #0e0a22;
+  --surface: #1a1338;
+  --surface-2: #251c4a;
+  --border: #3a2f66;
+  --border-strong: #8579b5;
+  --text: #f4f0ff;
+  --text-muted: #b5abd6;
+  --accent: #f4f0ff;
+  --accent-hover: #d5cbf5;
+  --on-accent: #0e0a22;
+  --focus: #b3a5ff;
+  --disabled-fg: #b5abd6;
+  --disabled-bg: #251c4a;
 
-  --ok: #6fd6a1;
-  --ok-bg: #13301f;
-  --danger: #ff9a8f;
-  --danger-bg: #3a1714;
-  --warn: #f2c063;
-  --warn-bg: #33270e;
+  --ok: #86dda6;
+  --ok-bg: #16322a;
+  --danger: #ffa06b;
+  --danger-bg: #3d1a24;
+  --warn: #f4f0ff;
+  --warn-bg: #251c4a;
 
-  --int-user: #93b6ff;
-  --int-user-bg: #172742;
-  --int-tool: #6fd6a1;
-  --int-tool-bg: #13301f;
-  --int-untrusted: #ffae7a;
-  --int-untrusted-bg: #3a2113;
-
-  --elev-1: 0 1px 2px rgb(0 0 0 / 40%);
-  --elev-2: 0 4px 10px rgb(0 0 0 / 45%);
-  --elev-3: 0 12px 28px rgb(0 0 0 / 55%);
+  --int-user: #b3a5ff;
+  --int-user-bg: #2b2060;
+  --int-tool: #ff8ad4;
+  --int-tool-bg: #45194a;
+  --int-untrusted: #ffa06b;
+  --int-untrusted-bg: #3d1a24;
 }

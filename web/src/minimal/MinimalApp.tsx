@@ -1,37 +1,43 @@
 // The Minimal interface: header with view tabs, the interface switch and the
 // theme switch, the selected view and the evidence strip. Views other than
 // Replay load on demand. The whole interface is one lazy chunk of the shell.
-import { lazy, Suspense } from "react";
 import "../styles/base.css";
 import "../styles/app.css";
-import { Skeleton, Tabs, Toggle } from "../components/index.ts";
-import { IconShield } from "../components/icons.tsx";
+import { Logo } from "../checkpoint/marks.tsx";
+import { Skeleton, Tabs } from "../components/index.ts";
+import { DarkSwitch, lazyPart } from "../controls/index.ts";
 import { VIEWS, type AppStore, type ViewId } from "../state/appStore.ts";
 import { InterfaceSwitch } from "../shell/InterfaceSwitch.tsx";
 import { useStore } from "../store.ts";
 import { EvidenceStrip } from "../views/EvidenceStrip.tsx";
 import { ReplayView } from "../views/ReplayView.tsx";
 
-const FlowView = lazy(() => import("../views/flow/FlowView.tsx"));
-const BenchView = lazy(() => import("../views/bench/BenchView.tsx"));
-const LiveView = lazy(() => import("../views/live/LiveView.tsx"));
-const AuditView = lazy(() => import("../views/audit/AuditView.tsx"));
+const FlowView = lazyPart(() => import("../views/flow/FlowView.tsx"));
+const BenchView = lazyPart(() => import("../views/bench/BenchView.tsx"));
+const LiveView = lazyPart(() => import("../views/live/LiveView.tsx"));
+const AuditView = lazyPart(() => import("../views/audit/AuditView.tsx"));
 
 const LABELS: Record<ViewId, string> = { replay: "Replay", flow: "Flow", bench: "Benchmark", live: "Live", audit: "Audit" };
 const TABS = VIEWS.map((id) => ({ id, label: LABELS[id] }));
+
+const LOADING = (
+  <div className="busy" role="status" aria-busy="true" aria-label="Loading view">
+    <Skeleton lines={6} height={20} />
+  </div>
+);
 
 function View({ view, store }: { view: ViewId; store: AppStore }) {
   switch (view) {
     case "replay":
       return <ReplayView store={store} />;
     case "flow":
-      return <FlowView store={store} />;
+      return <FlowView store={store} waiting={LOADING} />;
     case "bench":
-      return <BenchView store={store} />;
+      return <BenchView store={store} waiting={LOADING} />;
     case "live":
-      return <LiveView store={store} />;
+      return <LiveView store={store} waiting={LOADING} />;
     case "audit":
-      return <AuditView store={store} />;
+      return <AuditView store={store} waiting={LOADING} />;
   }
 }
 
@@ -42,9 +48,8 @@ export default function MinimalApp({ store }: { store: AppStore }) {
     <div className="shell">
       <header className="topbar">
         <a className="brand" href="#replay">
-          <IconShield className="icon brand__icon" />
+          <Logo />
           <span className="brand__name">Provenance Gate</span>
-          <span className="brand__tagline">Information-flow control for MCP tool calls</span>
         </a>
         <nav className="topbar__nav" aria-label="Views">
           <Tabs
@@ -58,9 +63,8 @@ export default function MinimalApp({ store }: { store: AppStore }) {
           />
         </nav>
         <InterfaceSwitch store={store} />
-        <Toggle
-          checked={theme === "dark"}
-          label="Dark theme"
+        <DarkSwitch
+          dark={theme === "dark"}
           onChange={(dark) => {
             store.setTheme(dark ? "dark" : "light");
           }}
@@ -76,17 +80,7 @@ export default function MinimalApp({ store }: { store: AppStore }) {
             className={`view view--${id}`}
             hidden={id !== view}
           >
-            {id === view ? (
-              <Suspense
-                fallback={
-                  <div className="busy" aria-busy="true" aria-label="Loading view">
-                    <Skeleton lines={6} height={20} />
-                  </div>
-                }
-              >
-                <View view={id} store={store} />
-              </Suspense>
-            ) : null}
+            {id === view ? <View view={id} store={store} /> : null}
           </div>
         ))}
       </main>

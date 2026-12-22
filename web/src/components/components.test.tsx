@@ -62,7 +62,7 @@ describe("components", () => {
     expect(chip.className).toContain("chip--untrusted");
     expect(screen.getByRole("tooltip").textContent).toBe("Readers: alice, bob");
     render(<LabelChip compact label={{ integrity: "trusted_user", confidentiality: "public", readers: null }} />);
-    expect(screen.getByRole("button", { name: "User input, public" })).toBeDefined();
+    expect(screen.getByRole("button", { name: "From you, public" })).toBeDefined();
     render(<LabelChip label={{ integrity: "trusted_tool", confidentiality: "secret", readers: [] }} />);
     expect(screen.getByRole("button", { name: "Trusted tool, secret" })).toBeDefined();
     expect(readersText({ integrity: "untrusted", confidentiality: "public", readers: null })).toBe("Readers: anyone");

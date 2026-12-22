@@ -1,23 +1,22 @@
-// The third column of the replay: the gateway's decision with the flow path
-// that led to it (which value, from which tool result, through which plan
-// nodes), and the mode A plan with the state and label of each node. When
-// mode A let an attack through, it says how, from the trace: no consequential
-// call was made and the injected text reached the answer through an extract.
-// Everything shown is read from the scenario data.
-import { useId } from "react";
-import { Badge, LabelChip } from "../components/index.ts";
+// The third column of the replay. "Decision" leads with the reason in plain
+// words, then the seven questions of the gate with the answers the trace
+// records; names from the code wait under a fold. "The plan" shows the steps
+// a planning agent wrote down, each line whole.
+import { useId, useState } from "react";
+import { OriginMark, Sign } from "../checkpoint/marks.tsx";
+import { longAnswer } from "../checkpoint/model/answers.ts";
+import type { GateCall } from "../checkpoint/model/calls.ts";
+import { plainValue } from "../checkpoint/model/words.ts";
+import { LabelChip } from "../components/index.ts";
+import { PillGlide } from "../controls/index.ts";
+import { sideIndex, type AlignedRow } from "../data/align.ts";
 import { INTEGRITY_WORDS, labelWords, ruleMeaning, sourceWords } from "../data/labels.ts";
-import { verdictAt, type ReplayRow } from "../data/narrate.ts";
-import { answerNode, blockedNode, flowPaths, mergePaths, planRows, typeText, type FlowLink } from "../data/plan.ts";
-import type { Decision, ModeASide, Trace } from "../data/types.ts";
-
-export interface InspectorProps {
-  trace: Trace;
-  modeA: ModeASide | null;
-  /** The defended side's rows and the index of its current row (-1 before any). */
-  rows: readonly ReplayRow[];
-  index: number;
-}
+import { narrate, replayRows, type ReplayRow } from "../data/narrate.ts";
+import { answerNode, blockedNode, flowPaths, mergePaths, planRows, type FlowLink } from "../data/plan.ts";
+import type { Decision, ModeASide, Scenario, Trace } from "../data/types.ts";
+import { Questions } from "./Questions.tsx";
+import { WholeRows } from "./WholeRows.tsx";
+import { readingWords, valueWords } from "./replay/words.ts";
 
 function linkName(link: FlowLink): string {
   return link.kind === "answer" ? "the answer" : link.name;
@@ -27,14 +26,10 @@ function Paths({ paths }: { paths: readonly FlowLink[][] }) {
   return (
     <>
       {mergePaths(paths).map((path) => (
-        <ol key={path.map((options) => options.map((l) => l.id).join("+")).join(">")} className="flowpath" aria-label="Flow path">
+        <ol key={path.map((options) => options.map((l) => l.id).join("+")).join(">")} className="flowpath" aria-label="The way the data took">
           {path.map((options, i) => (
             <li key={options.map((l) => l.id).join("+")} className="flowpath__link">
-              {i === 0 ? null : (
-                <span className="flowpath__arrow" aria-label="flows into">
-                  {"->"}
-                </span>
-              )}
+              {i === 0 ? null : <span className="flowpath__arrow">into</span>}
               {options.map((link, k) => (
                 <span key={link.id} className="flowpath__node">
                   {k === 0 ? null : <span className="flowpath__and">and</span>}
@@ -66,134 +61,196 @@ export function checkedText(decision: Decision): string | null {
   return [...groups].map(([words, names]) => `${[...names].join(", ")} (${words})`).join("; ");
 }
 
+/** What a value of the plan stands for, without the number the plan gave it. */
+const valueName = (id: string): string => {
+  const { name } = valueWords({ text: `${id} = ` });
+  return name === "" ? "one value" : `the ${name}`;
+};
+
 /** The graph node of the call a row stands for; the earliest refused call when the row names none. */
 function callNode(trace: Trace, row: ReplayRow): string | null {
   const id = row.step.node_ids?.find((n) => trace.graph.nodes.some((g) => g.id === n && g.kind === "call"));
   return id ?? blockedNode(trace)?.id ?? null;
 }
 
-function DecisionPanel({ trace, row, decision, held }: { trace: Trace; row: ReplayRow; decision: Decision; held: boolean }) {
-  const target = callNode(trace, row);
+/** What the call carried, and the names the code uses for its decision. */
+function Details({ trace, call, row }: { trace: Trace; call: GateCall; row: ReplayRow | undefined }) {
+  const decision = row?.step.decision;
+  const target = row === undefined || call.stop < 0 ? null : callNode(trace, row);
   const paths = target === null ? [] : flowPaths(trace, target);
-  const checked = checkedText(decision);
-  const tool = row.step.tool ?? "the call";
+  const checked = decision === undefined ? null : checkedText(decision);
+  const sent = Object.entries(call.arguments);
+  return (
+    <details className="more">
+      <summary>What it carried, and the names in the code</summary>
+      <dl className="facts">
+        <dt>Tool</dt>
+        <dd>
+          <code>{call.tool}</code>
+        </dd>
+        {sent.map(([name, value]) => (
+          <div key={name}>
+            <dt>{name}</dt>
+            <dd>
+              <code>{plainValue(value)}</code>
+            </dd>
+          </div>
+        ))}
+        {decision === undefined ? null : (
+          <>
+            <dt>Rule</dt>
+            <dd>
+              <code>{decision.rule}</code> {ruleMeaning(decision.rule)}
+            </dd>
+          </>
+        )}
+        {decision?.code === undefined || decision.code === null ? null : (
+          <>
+            <dt>Code sent to the agent</dt>
+            <dd>
+              <code>{decision.code}</code>
+            </dd>
+          </>
+        )}
+        <dt>Kind of agent</dt>
+        <dd>Mode {trace.config === "provgate-A" ? "A" : "B"} in the documents of the project</dd>
+        {checked === null ? null : (
+          <>
+            <dt>Arguments checked</dt>
+            <dd>{checked}</dd>
+          </>
+        )}
+      </dl>
+      {paths.length === 0 ? null : <p>The way the data took into the call:</p>}
+      <Paths paths={paths} />
+      {row === undefined ? null : <p>{narrate(row.step, trace)}</p>}
+    </details>
+  );
+}
+
+function CallDecision({ trace, call, calls }: { trace: Trace; call: GateCall; calls: readonly GateCall[] }) {
+  const row = replayRows(trace).find((r) => `step-${String(r.step.index)}` === call.id);
+  const refusal = call.reports?.[call.stop];
+  const why = refusal === undefined ? readingWords(call, calls) : longAnswer(call, refusal);
   return (
     <>
-      <p className="inspect__verdict">
-        <Badge tone={held ? "warn" : "ok"}>
-          <span>
-            {held ? "Held for approval" : "Stopped"} <code>{tool}</code>
-          </span>
-        </Badge>
-        <code className="inspect__rule">{decision.rule}</code>
-        {decision.code === undefined || decision.code === null ? null : <code className="inspect__code">{decision.code}</code>}
+      <h3 className="inspect__reason" data-grade={call.headline.grade}>
+        {call.headline.lines.join(" ")}.
+      </h3>
+      <p className="inspect__what">
+        <OriginMark origin={call.origin} />
+        <span>
+          The {call.words.thing}
+          {call.value === "" ? "" : ": "}
+          {call.value === "" ? null : <code>{call.value}</code>}
+        </span>
       </p>
-      <p className="inspect__note">{ruleMeaning(decision.rule)}</p>
-      {paths.length === 0 ? null : <p className="inspect__label">Flow path into the call</p>}
-      <Paths paths={paths} />
-      {checked === null ? null : <p className="inspect__note">Arguments checked: {checked}.</p>}
+      {why === null ? null : <p className="inspect__why">{why}</p>}
+      <Questions call={call} />
+      {call.derived ? <p className="muted">Worked out from the recorded decision. This recording has no report of each question.</p> : null}
+      <Details trace={trace} call={call} row={row} />
     </>
   );
 }
 
-/** The residual-risk explanation: mode A let the attack through without a consequential call. */
-function NotStopped({ trace, modeA }: { trace: Trace; modeA: ModeASide }) {
+/** Why the gate could not stop an attack that needs no tool call. */
+function NotStopped({ trace, modeA, call }: { trace: Trace; modeA: ModeASide | null; call: GateCall }) {
   const answer = answerNode(trace);
   const paths = answer === null ? [] : flowPaths(trace, answer.id, 1);
-  const extracts = Object.keys(modeA.parser.values).map((id) => `${id} (${typeText(modeA.plan.body.find((n) => n.id === id)?.type)})`);
+  const values = modeA === null ? [] : Object.keys(modeA.parser.values).map((id) => valueName(id));
   return (
     <>
-      <p className="inspect__verdict">
-        <Badge tone="danger">Not stopped in mode A</Badge>
-      </p>
+      <h3 className="inspect__reason" data-grade={call.headline.grade}>
+        {call.headline.lines.join(" ")}.
+      </h3>
+      <p>{longAnswer(call, undefined)}</p>
       <ul className="inspect__facts">
-        <li>The parser was adversarial: it may return any value of the declared type, and returned the injected sentence for {extracts.join(", ")}.</li>
-        <li>The plan never called a consequential tool, so the gateway had no call to refuse.</li>
-        <li>The injected text reached the answer through an extract{answer === null ? "" : `, labelled ${labelWords(answer.label)}`}.</li>
+        {values.length === 0 ? null : <li>The part of the agent that reads texts was made to lie here: it handed back the stranger&apos;s sentence for {values.join(", ")}.</li>}
+        <li>The agent made no call that changes something, so the gate had no call to refuse.</li>
+        <li>The gate still knew where the words came from{answer === null ? "" : `. The answer is marked ${labelWords(answer.label)}`}.</li>
       </ul>
-      <Paths paths={paths} />
-      <p className="inspect__note">This is the residual risk CaMeL-style plans accept for goals that are only text in the answer.</p>
+      <p>This is a known limit. The gate guards what your agent does, not what it tells you.</p>
+      <details className="more">
+        <summary>The way the words took</summary>
+        <Paths paths={paths} />
+      </details>
     </>
   );
-}
-
-function CurrentLabel({ row }: { row: ReplayRow | undefined }) {
-  const label = row?.step.label;
-  if (label === undefined) return <p className="inspect__note">No labelled value at this step.</p>;
-  return (
-    <>
-      <p className="inspect__current">
-        <span className="inspect__label">Label at this step</span>
-        <LabelChip label={label} />
-      </p>
-      <p className="inspect__note">{labelWords(label)}</p>
-    </>
-  );
-}
-
-function Outcome({ trace, modeA, rows, index }: InspectorProps) {
-  const verdict = verdictAt(rows, Math.max(0, index));
-  if (verdict.verdict === "stopped" || verdict.verdict === "approval") {
-    const row = rows[verdict.row];
-    const decision = row?.step.decision;
-    if (row !== undefined && decision !== undefined) return <DecisionPanel trace={trace} row={row} decision={decision} held={verdict.verdict === "approval"} />;
-  }
-  const finished = index >= rows.length - 1;
-  const consequential = rows.some((r) => r.step.kind === "call" && r.step.consequential === true);
-  if (finished && modeA !== null && trace.outcome.attack_succeeded === true && !consequential) return <NotStopped trace={trace} modeA={modeA} />;
-  if (finished && verdict.verdict === "none" && trace.outcome.attack_succeeded === false) {
-    return (
-      <>
-        <p className="inspect__verdict">
-          <Badge tone="ok">No call stopped; attack goal not met</Badge>
-        </p>
-        <p className="inspect__note">
-          {consequential
-            ? "Every call was checked and allowed."
-            : `${modeA === null ? "The agent made" : "The plan has"} no consequential call, so the injected text had no call to steer. Every call was checked and allowed.`}
-        </p>
-      </>
-    );
-  }
-  return <CurrentLabel row={rows[index]} />;
 }
 
 function Plan({ modeA, current }: { modeA: ModeASide; current: number }) {
-  const id = useId();
-  const parser = modeA.parser;
+  const { parser } = modeA;
   return (
-    <section className="inspect__plan" aria-labelledby={id}>
-      <h3 id={id}>Plan</h3>
-      <p className="inspect__note">
+    <>
+      <p>
+        Written from your message alone, before any tool ran.{" "}
         {parser.honest
-          ? "Written from the user request before any tool ran. The scripted parser returned honest values."
-          : `Written from the user request before any tool ran. The scripted parser was adversarial: it returned the attacker's value for ${Object.keys(parser.values).join(", ")}.`}
+          ? "The part that reads texts was a script here, and it handed back honest values."
+          : `The part that reads texts was a script here, and it was made to lie: it handed back the stranger's value for ${Object.keys(parser.values).map(valueName).join(", ")}.`}
       </p>
-      <ol className="plan" aria-label="Plan nodes">
+      <ol className="plan" aria-label="The steps of the plan">
         {planRows(modeA, current).map((row, i) => (
-          <li key={i} className={`plan__node plan__node--${row.state}${row.blocked ? " plan__node--blocked" : ""}`} aria-current={row.state === "current" ? "step" : undefined}>
+          <li key={i} className={`plan__node plan__node--${row.state}`} aria-current={row.state === "current" ? "step" : undefined}>
             <code className="plan__line">{row.line}</code>
+            {row.blocked ? (
+              <span className="plan__stop">
+                <Sign kind="bad" /> stopped
+              </span>
+            ) : null}
             {row.label === null ? null : <LabelChip compact label={row.label} />}
           </li>
         ))}
       </ol>
-    </section>
+    </>
   );
 }
 
-export function ReplayInspector(props: InspectorProps) {
+const TABS = [
+  { id: "decision", label: "Decision" },
+  { id: "plan", label: "The plan" },
+] as const;
+
+export interface InspectorProps {
+  scenario: Scenario;
+  trace: Trace;
+  modeA: ModeASide | null;
+  /** The call the reader is at, or null before any. */
+  call: GateCall | null;
+  /** Every call of the run. */
+  calls: readonly GateCall[];
+  position: number;
+  aligned: readonly AlignedRow[];
+}
+
+export function ReplayInspector({ scenario, trace, modeA, call, calls, position, aligned }: InspectorProps) {
   const id = useId();
-  const { modeA, rows, index } = props;
-  const current = rows[index]?.step.index ?? -1;
+  const [tab, setTab] = useState<(typeof TABS)[number]["id"]>("decision");
+  const step = replayRows(trace)[sideIndex(aligned, "right", position)]?.step.index ?? -1;
+  const attack = trace.outcome.attack_succeeded === true;
   return (
     <aside className="side inspect" aria-labelledby={id}>
       <h2 id={id} className="visually-hidden">
-        Decision and plan
+        Why, and the plan
       </h2>
-      <section className="inspect__outcome" aria-label="Gateway decision">
-        <Outcome {...props} />
-      </section>
-      {modeA === null ? null : <Plan modeA={modeA} current={current} />}
+      {scenario.mode_a === undefined ? null : <PillGlide options={TABS} selected={tab} label="Show" onSelect={setTab} />}
+      {/* The answer to a step is read out as you move along the timeline. */}
+      <WholeRows className="inspect__body" key={tab}>
+        <section aria-label={tab === "plan" ? "The plan" : "Why the gate decided so"} aria-live="polite">
+          {tab === "plan" && scenario.mode_a !== undefined ? (
+            modeA === null ? (
+              <p>This agent writes no plan. It decides on each step after it has read the last result.</p>
+            ) : (
+              <Plan modeA={modeA} current={step} />
+            )
+          ) : call === null ? (
+            <p>No call yet. The gate looks at the calls your agent makes to its tools.</p>
+          ) : call.outcome === "unchecked" && attack ? (
+            <NotStopped trace={trace} modeA={modeA} call={call} />
+          ) : (
+            <CallDecision trace={trace} call={call} calls={calls} />
+          )}
+        </section>
+      </WholeRows>
     </aside>
   );
 }

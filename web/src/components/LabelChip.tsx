@@ -1,9 +1,10 @@
 import type { Label } from "../data/types.ts";
-import { IconCheck, IconGlobe, IconLock, IconUser, IconWarn } from "./icons.tsx";
+import { OriginMark } from "../checkpoint/marks.tsx";
+import { originOf } from "../state/approvals.ts";
 import { Tooltip } from "./Tooltip.tsx";
 
 const INTEGRITY_TEXT = {
-  trusted_user: "User input",
+  trusted_user: "From you",
   trusted_tool: "Trusted tool",
   untrusted: "Untrusted",
 } as const;
@@ -15,12 +16,10 @@ export function readersText(label: Label): string {
 }
 
 /**
- * A label shown by colour, by an icon and by text (never colour alone).
- * Untrusted also gets a striped, dashed pattern. Readers show on hover and focus.
+ * A label shown by its shape, its colour and words. Compact leaves out who
+ * may read the value; readers show on hover and focus.
  */
 export function LabelChip({ label, compact = false }: { label: Label; compact?: boolean }) {
-  const Icon = label.integrity === "trusted_user" ? IconUser : label.integrity === "trusted_tool" ? IconCheck : IconWarn;
-  const ConfIcon = label.confidentiality === "public" ? IconGlobe : IconLock;
   const text = INTEGRITY_TEXT[label.integrity];
   const conf = CONF_TEXT[label.confidentiality];
   return (
@@ -32,12 +31,9 @@ export function LabelChip({ label, compact = false }: { label: Label; compact?: 
           aria-describedby={describedBy}
           aria-label={`${text}, ${conf}`}
         >
-          <Icon />
-          {compact ? null : <span>{text}</span>}
-          <span className="chip__conf">
-            <ConfIcon />
-            <span>{conf}</span>
-          </span>
+          <OriginMark origin={originOf(label.integrity)} />
+          <span>{text}</span>
+          {compact ? null : <span className="chip__conf">{conf}</span>}
         </button>
       )}
     </Tooltip>

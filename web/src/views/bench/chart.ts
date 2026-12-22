@@ -4,7 +4,7 @@
 // leader runs along an axis or over other points. Pure functions, unit tested.
 import type { BenchRow, Comparison } from "../../data/types.ts";
 
-export const CHART = { width: 720, height: 400, left: 64, right: 196, top: 24, bottom: 56 } as const;
+export const CHART = { width: 840, height: 400, left: 72, right: 256, top: 24, bottom: 56 } as const;
 
 /** Where the label gutter starts. */
 export const GUTTER_X = CHART.width - CHART.right + 28;
@@ -17,9 +17,9 @@ export function sy(rate: number): number {
   return CHART.height - CHART.bottom - rate * (CHART.height - CHART.top - CHART.bottom);
 }
 
-const SPACING = 32;
+const SPACING = 36;
 /** Height of one label line. */
-const LINE = 14;
+export const LINE = 17;
 
 /** The gap a label of `lines` text lines needs before the next one starts. */
 const gapAfter = (lines: number) => Math.max(SPACING, (lines - 2) * LINE + SPACING);
@@ -49,8 +49,8 @@ export function placeLabels(pointYs: readonly number[], lines: readonly number[]
 /** Points further than this left of the plot's right edge are labelled at the point. */
 export const FAR_FROM_GUTTER = 40;
 const MARK = 8;
-const NAME_CHAR = 7;
-const DETAIL_CHAR = 6;
+const NAME_CHAR = 7.6;
+const DETAIL_CHAR = 7.2;
 
 /** A label to place: `name` and `detail` may each hold several lines, split by "\n". */
 export interface PointSpec {

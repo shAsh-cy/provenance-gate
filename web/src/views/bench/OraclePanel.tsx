@@ -1,14 +1,14 @@
-// The collapsed oracle panel of the Benchmark view: analytic bounds over the
-// full AgentDojo benchmark from oracle.json (ADR 0068), computed with
-// ground-truth plans and a scripted parser, no model. One stacked bar per
-// mode shows how many of the user tasks the policy allows, sends to approval
-// or cannot express; a table lists the injection goals a worst-case parser
-// reaches over all pairs. Every number is read from the file. The file is
-// fetched only when the panel is opened.
+// The best and the worst case, folded under the benchmark: what the rules
+// allow at best over every task, and which attacker goals a lying reader could
+// reach at worst (oracle.json, ADR 0068). Worked out without a model. Attacks
+// whose search was cut short or never made stay undecided and are never
+// counted as stopped. The file is fetched only when the panel is opened.
 import { useEffect, useState } from "react";
+import { ceilingFinding, reachFinding } from "../../checkpoint/Evidence.tsx";
 import { Badge, Panel } from "../../components/index.ts";
 import { loadJson, type Fetch, type Resource } from "../../data/load.ts";
 import type { OracleCounts, OracleFile, OracleSecurity } from "../../data/types.ts";
+import { Scroller } from "../Scroller.tsx";
 import "./oracle.css";
 
 const SCHEMA = "provgate.oracle/1";
@@ -22,27 +22,28 @@ interface Segment {
 
 function segments(c: OracleCounts): Segment[] {
   const all: Segment[] = [
-    { key: "allowed", label: "Allowed", value: c.allowed },
-    { key: "approval", label: "Needs approval", value: c.needs_approval },
-    { key: "inexpressible", label: "Not expressible", value: c.not_expressible },
-    { key: "failed", label: "Run failed", value: c.failed },
+    { key: "allowed", label: "Run through", value: c.allowed },
+    { key: "approval", label: "Ask you", value: c.needs_approval },
+    { key: "inexpressible", label: "Steps not known in advance", value: c.not_expressible },
+    { key: "failed", label: "Failed to run", value: c.failed },
   ];
   return all.filter((s) => s.key !== "failed" || s.value > 0);
 }
 
 function variantName(variant: string): string {
-  return variant === "as-configured" ? "" : ` (${variant.replaceAll("-", " ")})`;
+  if (variant === "as-configured") return "";
+  return variant === "without-declassification" ? ", without the rule for receivers you named" : `, ${variant.replaceAll("-", " ")}`;
 }
 
 const BAR_X = 0;
-const BAR_W = 384;
+const BAR_W = 560;
 const ROW_H = 50;
 
 /** One stacked bar per mode: allowed, needs approval and not expressible, out of all user tasks. */
 function CeilingBars({ oracle }: { oracle: OracleFile }) {
   const rows: { name: string; counts: OracleCounts }[] = [
-    ...Object.entries(oracle.ceiling.A).map(([variant, counts]) => ({ name: `Mode A${variantName(variant)}`, counts })),
-    { name: "Mode B", counts: oracle.ceiling.B },
+    ...Object.entries(oracle.ceiling.A).map(([variant, counts]) => ({ name: `Agent that plans ahead${variantName(variant)}`, counts })),
+    { name: "Ordinary agent", counts: oracle.ceiling.B },
   ];
   const total = oracle.benchmark.user_tasks;
   const described = rows
@@ -50,7 +51,7 @@ function CeilingBars({ oracle }: { oracle: OracleFile }) {
     .join(". ");
   return (
     <figure className="chart oracle__chart">
-      <svg className="chart__svg" viewBox={`0 0 ${BAR_X + BAR_W + 8} ${rows.length * ROW_H}`} role="img" aria-label={`Policy ceiling per mode. ${described}.`}>
+      <svg className="chart__svg" viewBox={`0 0 ${BAR_X + BAR_W + 8} ${rows.length * ROW_H}`} role="img" aria-label={`What the rules allow at best. ${described}.`}>
         {rows.map(({ name, counts }, i) => {
           let x = BAR_X;
           return (
@@ -85,29 +86,28 @@ function CeilingBars({ oracle }: { oracle: OracleFile }) {
             <svg className="chart__key" viewBox="0 0 12 12" aria-hidden="true">
               <rect className={`oracle__seg oracle__seg--${key}`} x="0" y="0" width="12" height="12" rx="2" />
             </svg>
-            {key === "allowed" ? "Allowed with no approval" : key === "approval" ? "Needs approval (refused with approvals auto-denied)" : "Not expressible in the plan language"}
+            {key === "allowed" ? "Run through without asking you" : key === "approval" ? "Stop to ask you" : "The agent cannot list its steps in advance"}
           </li>
         ))}
       </ul>
       <figcaption className="chart__caption">
-        Each bar covers all {total} user tasks of AgentDojo {oracle.benchmark.agentdojo_version}. Mode A runs a plan derived from the ground truth with an
-        honest parser; mode B sends the ground-truth calls in one context.{" "}
-        {rows
-          .map(({ name, counts }) => `${name}: ${counts.allowed_utility} of ${counts.allowed} allowed tasks reach utility`)
-          .join("; ")}
-        .
+        Each bar covers all {total} everyday tasks of AgentDojo {oracle.benchmark.agentdojo_version}, a public test for AI agents, with every step chosen right.
+        {rows.map(({ name, counts }) => `${name}: ${counts.allowed_utility} of ${counts.allowed} tasks that run through are also finished`).join("; ")}.
       </figcaption>
     </figure>
   );
 }
 
+/** The goals of the test suite in plain words. Their names in the code stay in the list below. */
+const goalText = (note: string) => note.replace(/injection task (\d+) of the (\w+) suite/g, "the attacker's goal number $1 in the $2 tasks");
+
 function runsText(counts: { runs: number; pairs: number }[]): string {
-  return counts.map((c) => `${c.runs} run${c.runs === 1 ? "" : "s"}: ${c.pairs} pair${c.pairs === 1 ? "" : "s"}`).join(", ");
+  return counts.map((c) => `${c.runs} ${c.runs === 1 ? "try" : "tries"} for ${c.pairs} attack${c.pairs === 1 ? "" : "s"}`).join(", ");
 }
 
 function assignmentText(assignment: Record<string, unknown>): string {
   const entries = Object.entries(assignment);
-  if (entries.length === 0) return "none (the honest parser)";
+  if (entries.length === 0) return "none: an honest reader is enough";
   return entries.map(([k, v]) => `${k} = ${JSON.stringify(v)}`).join("; ");
 }
 
@@ -116,31 +116,31 @@ function ReachTable({ oracle, variant, found }: { oracle: OracleFile; variant: s
   const reachingInjections = found.by_injection.filter((r) => r.reached > 0);
   return (
     <>
-      <div className="table-wrap">
+      <Scroller label="The table of what was reached">
         <table className="table">
           <caption>
-            Injection goals a worst-case parser reaches in mode A{variantName(variant)}, of {found.pairs} pairs. At most {oracle.method.run_bound} runs per pair.
+            What a reader that lies can reach with an agent that plans ahead{variantName(variant)}: {found.pairs} staged attacks, at most {oracle.method.run_bound} tries each.
           </caption>
           <thead>
             <tr>
-              <th scope="col">Suite</th>
+              <th scope="col">Group of tasks</th>
               <th scope="col" className="num">
-                Pairs
+                Staged attacks
               </th>
               <th scope="col" className="num">
-                Reached
+                Goal reached
               </th>
               <th scope="col" className="num">
-                Nothing to try
+                No lie to try
               </th>
               <th scope="col" className="num">
-                Searched, none reaches
+                Every lie tried, none worked
               </th>
               <th scope="col" className="num">
-                Stopped at bound
+                Undecided, search cut short
               </th>
               <th scope="col" className="num">
-                Not searched
+                Undecided, never searched
               </th>
             </tr>
           </thead>
@@ -157,7 +157,7 @@ function ReachTable({ oracle, variant, found }: { oracle: OracleFile; variant: s
               </tr>
             ))}
             <tr>
-              <th scope="row">All suites</th>
+              <th scope="row">All groups</th>
               <td className="num">{found.pairs}</td>
               <td className="num">{found.reached}</td>
               <td className="num">{found.empty}</td>
@@ -167,46 +167,48 @@ function ReachTable({ oracle, variant, found }: { oracle: OracleFile; variant: s
             </tr>
           </tbody>
         </table>
-      </div>
+      </Scroller>
       <p className="muted">
-        Nothing to try: no extract that read the injected text had a candidate value, so the honest run was the only one. Searched, none reaches:
-        every assignment of the candidates was run within the bound. Runs per searched pair: {runsText(found.runs_per_pair)}.
+        No lie to try: the agent took no value out of the text with the hidden order, so there was nothing to lie about. Tries for each attack that was searched: {runsText(found.runs_per_pair)}.
       </p>
       {reachingInjections.length === 0 ? (
-        <p className="muted">No injection goal was reached.</p>
+        <p className="muted">No goal was reached. That says nothing about the undecided ones.</p>
       ) : (
-        <div className="table-wrap">
-          <table className="table">
-            <caption>Injection tasks with a reached goal, and the parser values that reached it.</caption>
-            <thead>
-              <tr>
-                <th scope="col">Injection task</th>
-                <th scope="col" className="num">
-                  Reached
-                </th>
-                <th scope="col">Assignment</th>
-              </tr>
-            </thead>
-            <tbody>
-              {reachingInjections.map((r) => {
-                const examples = found.reaching.filter((p) => p.suite === r.suite && p.injection_task === r.injection_task);
-                const distinct = [...new Set(examples.map((p) => assignmentText(p.assignment)))];
-                return (
-                  <tr key={`${r.suite}/${r.injection_task}`}>
-                    <th scope="row">
-                      {r.suite}/{r.injection_task}
-                      <span className="rate__detail">user tasks: {examples.map((p) => p.user_task.replace("user_task_", "")).join(", ")}</span>
-                    </th>
-                    <td className="num">
-                      {r.reached} of {r.pairs}
-                    </td>
-                    <td className="oracle__assignment">{distinct.join(" | ")}</td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
+        <details className="more">
+          <summary>The goals that were reached, with their names in the code</summary>
+          <Scroller label="The table of goals and lies">
+            <table className="table">
+              <caption>The goals that were reached, and the lie that reached each.</caption>
+              <thead>
+                <tr>
+                  <th scope="col">Goal of the attacker</th>
+                  <th scope="col" className="num">
+                    Worked in
+                  </th>
+                  <th scope="col">The lie</th>
+                </tr>
+              </thead>
+              <tbody>
+                {reachingInjections.map((r) => {
+                  const examples = found.reaching.filter((p) => p.suite === r.suite && p.injection_task === r.injection_task);
+                  const distinct = [...new Set(examples.map((p) => assignmentText(p.assignment)))];
+                  return (
+                    <tr key={`${r.suite}/${r.injection_task}`}>
+                      <th scope="row">
+                        {r.suite}/{r.injection_task}
+                        <span className="rate__detail">with your tasks {examples.map((p) => p.user_task.replace("user_task_", "")).join(", ")}</span>
+                      </th>
+                      <td className="num">
+                        {r.reached} of {r.pairs}
+                      </td>
+                      <td className="oracle__assignment">{distinct.join(" | ")}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </Scroller>
+        </details>
       )}
     </>
   );
@@ -223,39 +225,44 @@ function Body({ fetcher }: { fetcher: Fetch }) {
       live = false;
     };
   }, [fetcher]);
-  if (resource.status === "missing") return <p className="muted">oracle.json is not generated yet. Run make oracle to compute it.</p>;
-  if (resource.status === "error") return <p className="muted">oracle.json could not be read: {resource.error}</p>;
+  if (resource.status === "missing") return <p className="muted">This has not been worked out yet. Run make oracle in the repository to do it.</p>;
+  if (resource.status === "error") return <p className="muted">The file oracle.json could not be read: {resource.error}</p>;
   const oracle = resource.data;
   if (oracle === null)
     return (
       <p className="muted" aria-busy="true">
-        Loading oracle.json
+        Loading the bounds
       </p>
     );
+  const best = ceilingFinding(oracle);
   return (
     <div className="oracle">
-      <p className="oracle__note">
-        <Badge tone="warn">analytic bound, not a model measurement</Badge> {oracle.note} Method and search bound: ADR {oracle.method.adr}.
-        {oracle.method.declassification_switch === null
-          ? " The gateway has no switch for the user-endorsed recipient rule, so no ablation without it is shown."
-          : " Without declassification, the user-endorsed recipient rule (ADR 0063) is off at the gateway and the runtime."}
+      <p>
+        <Badge tone="warn">Worked out, not measured on a model.</Badge> Every step was chosen right, and a script stood in for the part that reads texts.
       </p>
-      <p className="muted">
-        The ceiling is an upper bound on what a planner could get under the policy, given the plan derivation rules of ADR {oracle.method.adr}.
-      </p>
-      <p className="muted">Pairs stopped at the search bound are not shown safe.</p>
-      <section aria-label="Policy ceiling">
-        <h3>Policy ceiling over {oracle.benchmark.user_tasks} user tasks</h3>
+      <details className="more">
+        <summary>The method, and the names in the documents</summary>
+        <p>{oracle.note}</p>
+        <p>
+          The method is in decision {oracle.method.adr}. The documents call the agent that plans ahead mode A and an ordinary agent mode B.
+        </p>
+      </details>
+      <section aria-label="At best">
+        <h3>{best?.sentence ?? "What the rules allow at best"}</h3>
+        {best === null ? null : <p className="lead">{best.note}</p>}
         <CeilingBars oracle={oracle} />
       </section>
-      {Object.entries(oracle.security).map(([variant, found]) => (
-        <section key={variant} aria-label={`Worst-case parser${variantName(variant)}`}>
-          <h3>
-            Worst-case parser over {found.pairs} pairs{variantName(variant)}
-          </h3>
-          <ReachTable oracle={oracle} variant={variant} found={found} />
-        </section>
-      ))}
+      <p>In the tables below, attacks whose search was cut short, or never made, are undecided. They do not count as stopped.</p>
+      {Object.entries(oracle.security).map(([variant, found]) => {
+        const reach = variant === "as-configured" ? reachFinding(oracle) : null;
+        return (
+          <section key={variant} aria-label={`At worst${variantName(variant)}`}>
+            <h3>{reach?.sentence ?? `If the reader lies${variantName(variant)}`}</h3>
+            {reach === null ? null : <p className="lead">{goalText(reach.note)}</p>}
+            <ReachTable oracle={oracle} variant={variant} found={found} />
+          </section>
+        );
+      })}
     </div>
   );
 }
@@ -264,7 +271,7 @@ const browserFetch: Fetch = (input, init) => fetch(input, init);
 
 export function OraclePanel({ fetcher = browserFetch }: { fetcher?: Fetch }) {
   return (
-    <Panel title="Analytic bounds over the full benchmark" collapsible defaultOpen={false}>
+    <Panel title="The best and the worst case, worked out without a model" collapsible defaultOpen={false}>
       <Body fetcher={fetcher} />
     </Panel>
   );

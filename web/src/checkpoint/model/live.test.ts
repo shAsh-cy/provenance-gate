@@ -48,13 +48,25 @@ test("waiting calls stand at the top, the soonest to run out above the others, a
 test("an allowed lookup is not said to change the world or to come from a source you trust", () => {
   const line = only(decision(1, { tool: "search_emails", allowed: true, rule: "cedar:permit-after-kernel", arg_labels: { "$['query']": STRANGER } }));
   expect(line.call.consequential).toBeNull();
-  expect(line.call.from).toBe("its argument query came from text someone else wrote");
+  expect(line.call.from).toBe("its input came from text someone else wrote");
   expect(line.call.outcomeWord).toBe("allowed");
   const report = must(line.call.reports?.find((r) => r.stage === "trusted_action"));
   const all = [says(line, "trusted_action"), longAnswer(line.call, report), line.call.headline.lines.join(" ")].join(" ");
   expect(all).not.toMatch(/source you trust|source is trusted|^The search changes something/);
   const mine = only(decision(1, { tool: "search_emails", allowed: true, rule: "kernel:allow", arg_labels: { query: YOU } }));
   expect(longAnswer(mine.call, report)).toMatch(/^This check looks at calls that change something/);
+});
+
+test("a decision's row says which part of the call its origin is about, without the names of the code", () => {
+  const from = (arg_labels: object) => only(decision(1, { arg_labels })).call.from;
+  expect(from({ "$['to']": STRANGER, subject: YOU })).toBe("the receiver came from text someone else wrote");
+  expect(from({ subject: YOU, "$['text']": TOOL })).toMatch(/^one of its inputs came from /);
+});
+
+test("an answer does not change where the values came from", () => {
+  const state = live(decision(1, { arg_labels: { to: YOU, subject: TOOL } }), request(2, { decision_id: "d1", content_args: ["body"] }));
+  const known = { to: "user", subject: "tool", body: "untrusted" };
+  for (const status of ["approved", "denied", "expired"] as const) expect(origins(setApprovalStatus(state, "a2", status), "a2")).toEqual(known);
 });
 
 test("a tool nobody pinned did not change after it was checked", () => {

@@ -3,9 +3,11 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
-const css = readFileSync(join(process.cwd(), "src", "styles", "tokens.css"), "utf8");
+const read = (name: string) => readFileSync(join(process.cwd(), "src", "styles", name), "utf8");
+const tokens = read("tokens.css");
+const palette = read("palette.css");
 
-function block(selector: string): Record<string, string> {
+function block(selector: string, css = tokens): Record<string, string> {
   const start = css.indexOf(`${selector} {`);
   const body = css.slice(start, css.indexOf("\n}", start));
   const vars: Record<string, string> = {};
@@ -68,4 +70,15 @@ describe.each([
     expect(b, bg).toBeDefined();
     expect(contrast(f ?? "", b ?? "")).toBeGreaterThanOrEqual(min);
   });
+});
+
+// The Minimal names repeat hues of the shared palette. They must not drift apart.
+const SAME: Record<string, string> = { bg: "pg-base", surface: "pg-surface", text: "pg-text", "text-muted": "pg-text-2", border: "pg-rule", ok: "pg-done", "int-user": "pg-user", "int-tool": "pg-tool", "int-untrusted": "pg-untrusted", danger: "pg-untrusted", focus: "pg-user" };
+
+it.each([":root", ':root[data-theme="dark"]'])("%s uses the shared palette", (selector) => {
+  const [own, shared] = [block(selector), block(selector, palette)];
+  for (const [name, source] of Object.entries(SAME)) {
+    expect(own[name], name).toBeDefined();
+    expect(own[name], name).toBe(shared[source]);
+  }
 });
