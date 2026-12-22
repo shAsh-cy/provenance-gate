@@ -33,7 +33,10 @@ from provgate_bench.artifacts.evidence import (
 from provgate_bench.ledger import atomic_write_text, stable_json
 from provgate_bench.providers import ROOT, load_catalog
 from provgate_bench.scheduler import (
+    ROWS,
+    ModelRef,
     ResultStore,
+    Row,
     Subset,
     SubsetError,
     Tier,
@@ -72,11 +75,20 @@ def parse(argv: Sequence[str] | None) -> argparse.Namespace:
 
 
 def pick_tier(store: ResultStore) -> Tier:
-    """The most advanced tier with results; smoke when there are none."""
-    for tier in ("full", "dev"):
-        if store.root.exists() and store.lanes(tier):
+    """The most advanced tier in which one model has results on every row, so that a tier that
+    has only begun does not hide a finished one; else the smallest tier with results."""
+    if not store.root.exists():
+        return "smoke"
+    tiers: tuple[Tier, ...] = ("full", "dev", "smoke")
+    begun = [tier for tier in tiers if store.lanes(tier)]
+    for tier in begun:
+        rows: dict[ModelRef, set[Row]] = {}
+        for lane in store.lanes(tier):
+            if store.cases(lane):
+                rows.setdefault(lane.model, set()).add(lane.row)
+        if any(len(found) == len(ROWS) for found in rows.values()):
             return tier
-    return "smoke"
+    return begun[-1] if begun else "smoke"
 
 
 def _perf_date(path: Path) -> str | None:

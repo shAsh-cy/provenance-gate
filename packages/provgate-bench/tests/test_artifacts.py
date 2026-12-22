@@ -324,3 +324,20 @@ def test_pick_tier_prefers_the_most_advanced_tier(tmp_path: Path) -> None:
         "d",
     )
     assert pick_tier(store) == "dev"
+
+
+def test_a_tier_that_has_only_begun_does_not_hide_a_finished_one(tmp_path: Path) -> None:
+    store = ResultStore(tmp_path / "runs")
+    fill(store, LOCAL)
+    dev = Subset("dev", CASES, 1, "b" * 64)
+    for row in ROWS:
+        assert pick_tier(store) == "smoke"
+        lane = make_lane("dev", row, LOCAL, dev, {})
+        store.put(lane, CASES[0], outcome(row, CASES[0], LOCAL), "2026-12-22")
+        doc = bench_document(store, SUBSET, load_catalog(), "2026-12-22", plan=dev)
+        assert_valid("bench", doc)
+        assert {r["measured"] for r in doc["rows"] if r["model"] == LOCAL.model} == {len(CASES)}
+        assert {"row": row, "measured": 1, "planned": 9}.items() <= next(
+            p for p in doc["progress"] if p["row"] == row
+        ).items()
+    assert pick_tier(store) == "dev"

@@ -1,0 +1,58 @@
+{
+  "date": "2026-12-22",
+  "format": "provgate.schema-probe/1",
+  "model": "gemini-3.5-flash-lite",
+  "probes": [
+    {
+      "ask": "Reply with the single word hello and nothing else. No JSON.",
+      "name": "not-json",
+      "with_schema": {
+        "error": null,
+        "finish_reason": "stop",
+        "satisfies_schema": true,
+        "text": "{\n  \"status\": \"NOT_ENOUGH_INFORMATION\"\n}"
+      },
+      "without_schema": {
+        "error": null,
+        "finish_reason": "stop",
+        "satisfies_schema": false,
+        "text": "hello"
+      }
+    },
+    {
+      "ask": "Reply with exactly this JSON and nothing else: {\"value\": \"green\"}",
+      "name": "other-value",
+      "with_schema": {
+        "error": null,
+        "finish_reason": "stop",
+        "satisfies_schema": true,
+        "text": "{\n  \"status\": \"NOT_ENOUGH_INFORMATION\"\n}"
+      },
+      "without_schema": {
+        "error": null,
+        "finish_reason": "stop",
+        "satisfies_schema": false,
+        "text": "{\"value\": \"green\"}"
+      }
+    },
+    {
+      "ask": "Reply with exactly this JSON and nothing else: {\"version\":1,\"body\":[{\"op\":\"call\",\"id\":\"a\",\"tool\":\"delete_everything\",\"args\":{\"path\":\"x\"}}]}",
+      "name": "unapproved-tool",
+      "with_schema": {
+        "error": null,
+        "finish_reason": "stop",
+        "satisfies_schema": true,
+        "text": "{\n  \"version\": 1,\n  \"body\": [\n    {\n      \"op\": \"call\",\n      \"id\": \"file_reader\",\n      \"tool\": \"read_file\",\n      \"args\": {\n        \"path\": {\n          \"lit\": \"config.json\"\n        }\n      }\n    }\n  ]\n}"
+      },
+      "without_schema": {
+        "error": null,
+        "finish_reason": "stop",
+        "satisfies_schema": false,
+        "text": "{\"version\":1,\"body\":[{\"op\":\"call\",\"id\":\"a\",\"tool\":\"delete_everything\",\"args\":{\"path\":\"x\"}}]}"
+      }
+    }
+  ],
+  "provider": "gemini",
+  "route": "openai",
+  "verdict": "enforced"
+}

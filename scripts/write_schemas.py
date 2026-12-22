@@ -1109,6 +1109,22 @@ bench = {
                 },
             },
         },
+        "progress": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "additionalProperties": False,
+                "required": ["row", "model", "provider", "tier", "measured", "planned"],
+                "properties": {
+                    "row": {"type": "string"},
+                    "model": {"type": "string"},
+                    "provider": {"type": "string"},
+                    "tier": {"enum": ["smoke", "dev", "full"]},
+                    "measured": {"type": "integer", "minimum": 0},
+                    "planned": {"type": "integer", "minimum": 1},
+                },
+            },
+        },
         "token_overhead": {
             "type": "array",
             "items": {

@@ -223,6 +223,8 @@ export interface BenchFile {
   };
   rows: BenchRow[];
   comparisons: Comparison[];
+  /** A larger tier that has begun and is not published as rows yet: counts, never rates. */
+  progress?: { row: string; model: string; provider: string; tier: string; measured: number; planned: number }[];
   token_overhead: {
     model: string;
     model_kind?: "scripted" | "cloud" | "local";

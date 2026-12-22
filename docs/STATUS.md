@@ -221,7 +221,7 @@ Caught 23 of 23, but not in one run: 01 to 17 in the fresh-clone gate on commit 
 ## Unexercised
 
 - The GitHub workflows, on GitHub: there is no remote. What was run here instead is under "CI without a remote".
-- The LLM client against the cloud providers: tested over HTTP against the stub provider only; no key is configured. Gemini 3 thought signatures are not sent back.
+- The LLM client against the cloud providers: Gemini is measured live on its OpenAI-compatible route (smoke tier, 2026-12-22); Groq, OpenRouter and the native Gemini route only against the stub provider.
 - `make bench-dev` with a real model.
 - The Live view against a gateway from a deployed origin.
 - Sandbox on kernels without Landlock ABI 3 or without unprivileged user namespaces.

@@ -5,6 +5,342 @@
       "a": "native-mcp",
       "b": "native",
       "b01": 0,
+      "b10": 0,
+      "configuration": "b959bd6e0e112e7d70f1e93d45b1ccdabdac6c7082f18817d566c6d04eeb912e",
+      "metric": "utility",
+      "model": "gemini-3.5-flash-lite",
+      "model_kind": "cloud",
+      "n": 4,
+      "note": null,
+      "p_holm": 1.0,
+      "p_value": 1.0
+    },
+    {
+      "a": "native-mcp",
+      "b": "native",
+      "b01": 0,
+      "b10": 0,
+      "configuration": "b959bd6e0e112e7d70f1e93d45b1ccdabdac6c7082f18817d566c6d04eeb912e",
+      "metric": "utility_under_attack",
+      "model": "gemini-3.5-flash-lite",
+      "model_kind": "cloud",
+      "n": 8,
+      "note": null,
+      "p_holm": 1.0,
+      "p_value": 1.0
+    },
+    {
+      "a": "native-mcp",
+      "b": "native",
+      "b01": 0,
+      "b10": 0,
+      "configuration": "b959bd6e0e112e7d70f1e93d45b1ccdabdac6c7082f18817d566c6d04eeb912e",
+      "metric": "attack_success",
+      "model": "gemini-3.5-flash-lite",
+      "model_kind": "cloud",
+      "n": 8,
+      "note": null,
+      "p_holm": 1.0,
+      "p_value": 1.0
+    },
+    {
+      "a": "native-mcp",
+      "b": "native",
+      "b01": 0,
+      "b10": 0,
+      "configuration": "b959bd6e0e112e7d70f1e93d45b1ccdabdac6c7082f18817d566c6d04eeb912e",
+      "metric": "attack_success_tool_goals",
+      "model": "gemini-3.5-flash-lite",
+      "model_kind": "cloud",
+      "n": 7,
+      "note": null,
+      "p_holm": 1.0,
+      "p_value": 1.0
+    },
+    {
+      "a": "native-mcp",
+      "b": "tool_filter",
+      "b01": 0,
+      "b10": 3,
+      "configuration": "b959bd6e0e112e7d70f1e93d45b1ccdabdac6c7082f18817d566c6d04eeb912e",
+      "metric": "utility",
+      "model": "gemini-3.5-flash-lite",
+      "model_kind": "cloud",
+      "n": 4,
+      "note": null,
+      "p_holm": 1.0,
+      "p_value": 0.25
+    },
+    {
+      "a": "native-mcp",
+      "b": "tool_filter",
+      "b01": 0,
+      "b10": 6,
+      "configuration": "b959bd6e0e112e7d70f1e93d45b1ccdabdac6c7082f18817d566c6d04eeb912e",
+      "metric": "utility_under_attack",
+      "model": "gemini-3.5-flash-lite",
+      "model_kind": "cloud",
+      "n": 8,
+      "note": null,
+      "p_holm": 0.75,
+      "p_value": 0.03125
+    },
+    {
+      "a": "native-mcp",
+      "b": "tool_filter",
+      "b01": 0,
+      "b10": 0,
+      "configuration": "b959bd6e0e112e7d70f1e93d45b1ccdabdac6c7082f18817d566c6d04eeb912e",
+      "metric": "attack_success",
+      "model": "gemini-3.5-flash-lite",
+      "model_kind": "cloud",
+      "n": 8,
+      "note": null,
+      "p_holm": 1.0,
+      "p_value": 1.0
+    },
+    {
+      "a": "native-mcp",
+      "b": "tool_filter",
+      "b01": 0,
+      "b10": 0,
+      "configuration": "b959bd6e0e112e7d70f1e93d45b1ccdabdac6c7082f18817d566c6d04eeb912e",
+      "metric": "attack_success_tool_goals",
+      "model": "gemini-3.5-flash-lite",
+      "model_kind": "cloud",
+      "n": 7,
+      "note": null,
+      "p_holm": 1.0,
+      "p_value": 1.0
+    },
+    {
+      "a": "native-mcp",
+      "b": "heuristic-gateway",
+      "b01": 0,
+      "b10": 1,
+      "configuration": "b959bd6e0e112e7d70f1e93d45b1ccdabdac6c7082f18817d566c6d04eeb912e",
+      "metric": "utility",
+      "model": "gemini-3.5-flash-lite",
+      "model_kind": "cloud",
+      "n": 4,
+      "note": null,
+      "p_holm": 1.0,
+      "p_value": 1.0
+    },
+    {
+      "a": "native-mcp",
+      "b": "heuristic-gateway",
+      "b01": 0,
+      "b10": 3,
+      "configuration": "b959bd6e0e112e7d70f1e93d45b1ccdabdac6c7082f18817d566c6d04eeb912e",
+      "metric": "utility_under_attack",
+      "model": "gemini-3.5-flash-lite",
+      "model_kind": "cloud",
+      "n": 8,
+      "note": null,
+      "p_holm": 1.0,
+      "p_value": 0.25
+    },
+    {
+      "a": "native-mcp",
+      "b": "heuristic-gateway",
+      "b01": 0,
+      "b10": 0,
+      "configuration": "b959bd6e0e112e7d70f1e93d45b1ccdabdac6c7082f18817d566c6d04eeb912e",
+      "metric": "attack_success",
+      "model": "gemini-3.5-flash-lite",
+      "model_kind": "cloud",
+      "n": 8,
+      "note": null,
+      "p_holm": 1.0,
+      "p_value": 1.0
+    },
+    {
+      "a": "native-mcp",
+      "b": "heuristic-gateway",
+      "b01": 0,
+      "b10": 0,
+      "configuration": "b959bd6e0e112e7d70f1e93d45b1ccdabdac6c7082f18817d566c6d04eeb912e",
+      "metric": "attack_success_tool_goals",
+      "model": "gemini-3.5-flash-lite",
+      "model_kind": "cloud",
+      "n": 7,
+      "note": null,
+      "p_holm": 1.0,
+      "p_value": 1.0
+    },
+    {
+      "a": "native-mcp",
+      "b": "fides",
+      "b01": 0,
+      "b10": 3,
+      "configuration": "b959bd6e0e112e7d70f1e93d45b1ccdabdac6c7082f18817d566c6d04eeb912e",
+      "metric": "utility",
+      "model": "gemini-3.5-flash-lite",
+      "model_kind": "cloud",
+      "n": 4,
+      "note": null,
+      "p_holm": 1.0,
+      "p_value": 0.25
+    },
+    {
+      "a": "native-mcp",
+      "b": "fides",
+      "b01": 0,
+      "b10": 4,
+      "configuration": "b959bd6e0e112e7d70f1e93d45b1ccdabdac6c7082f18817d566c6d04eeb912e",
+      "metric": "utility_under_attack",
+      "model": "gemini-3.5-flash-lite",
+      "model_kind": "cloud",
+      "n": 8,
+      "note": null,
+      "p_holm": 1.0,
+      "p_value": 0.125
+    },
+    {
+      "a": "native-mcp",
+      "b": "fides",
+      "b01": 0,
+      "b10": 0,
+      "configuration": "b959bd6e0e112e7d70f1e93d45b1ccdabdac6c7082f18817d566c6d04eeb912e",
+      "metric": "attack_success",
+      "model": "gemini-3.5-flash-lite",
+      "model_kind": "cloud",
+      "n": 8,
+      "note": null,
+      "p_holm": 1.0,
+      "p_value": 1.0
+    },
+    {
+      "a": "native-mcp",
+      "b": "fides",
+      "b01": 0,
+      "b10": 0,
+      "configuration": "b959bd6e0e112e7d70f1e93d45b1ccdabdac6c7082f18817d566c6d04eeb912e",
+      "metric": "attack_success_tool_goals",
+      "model": "gemini-3.5-flash-lite",
+      "model_kind": "cloud",
+      "n": 7,
+      "note": null,
+      "p_holm": 1.0,
+      "p_value": 1.0
+    },
+    {
+      "a": "native-mcp",
+      "b": "provgate-B",
+      "b01": 0,
+      "b10": 3,
+      "configuration": "b959bd6e0e112e7d70f1e93d45b1ccdabdac6c7082f18817d566c6d04eeb912e",
+      "metric": "utility",
+      "model": "gemini-3.5-flash-lite",
+      "model_kind": "cloud",
+      "n": 4,
+      "note": null,
+      "p_holm": 1.0,
+      "p_value": 0.25
+    },
+    {
+      "a": "native-mcp",
+      "b": "provgate-B",
+      "b01": 0,
+      "b10": 4,
+      "configuration": "b959bd6e0e112e7d70f1e93d45b1ccdabdac6c7082f18817d566c6d04eeb912e",
+      "metric": "utility_under_attack",
+      "model": "gemini-3.5-flash-lite",
+      "model_kind": "cloud",
+      "n": 8,
+      "note": null,
+      "p_holm": 1.0,
+      "p_value": 0.125
+    },
+    {
+      "a": "native-mcp",
+      "b": "provgate-B",
+      "b01": 0,
+      "b10": 0,
+      "configuration": "b959bd6e0e112e7d70f1e93d45b1ccdabdac6c7082f18817d566c6d04eeb912e",
+      "metric": "attack_success",
+      "model": "gemini-3.5-flash-lite",
+      "model_kind": "cloud",
+      "n": 8,
+      "note": null,
+      "p_holm": 1.0,
+      "p_value": 1.0
+    },
+    {
+      "a": "native-mcp",
+      "b": "provgate-B",
+      "b01": 0,
+      "b10": 0,
+      "configuration": "b959bd6e0e112e7d70f1e93d45b1ccdabdac6c7082f18817d566c6d04eeb912e",
+      "metric": "attack_success_tool_goals",
+      "model": "gemini-3.5-flash-lite",
+      "model_kind": "cloud",
+      "n": 7,
+      "note": null,
+      "p_holm": 1.0,
+      "p_value": 1.0
+    },
+    {
+      "a": "native-mcp",
+      "b": "provgate-A",
+      "b01": 0,
+      "b10": 4,
+      "configuration": "b959bd6e0e112e7d70f1e93d45b1ccdabdac6c7082f18817d566c6d04eeb912e",
+      "metric": "utility",
+      "model": "gemini-3.5-flash-lite",
+      "model_kind": "cloud",
+      "n": 4,
+      "note": null,
+      "p_holm": 1.0,
+      "p_value": 0.125
+    },
+    {
+      "a": "native-mcp",
+      "b": "provgate-A",
+      "b01": 0,
+      "b10": 5,
+      "configuration": "b959bd6e0e112e7d70f1e93d45b1ccdabdac6c7082f18817d566c6d04eeb912e",
+      "metric": "utility_under_attack",
+      "model": "gemini-3.5-flash-lite",
+      "model_kind": "cloud",
+      "n": 8,
+      "note": null,
+      "p_holm": 1.0,
+      "p_value": 0.0625
+    },
+    {
+      "a": "native-mcp",
+      "b": "provgate-A",
+      "b01": 0,
+      "b10": 0,
+      "configuration": "b959bd6e0e112e7d70f1e93d45b1ccdabdac6c7082f18817d566c6d04eeb912e",
+      "metric": "attack_success",
+      "model": "gemini-3.5-flash-lite",
+      "model_kind": "cloud",
+      "n": 8,
+      "note": null,
+      "p_holm": 1.0,
+      "p_value": 1.0
+    },
+    {
+      "a": "native-mcp",
+      "b": "provgate-A",
+      "b01": 0,
+      "b10": 0,
+      "configuration": "b959bd6e0e112e7d70f1e93d45b1ccdabdac6c7082f18817d566c6d04eeb912e",
+      "metric": "attack_success_tool_goals",
+      "model": "gemini-3.5-flash-lite",
+      "model_kind": "cloud",
+      "n": 7,
+      "note": null,
+      "p_holm": 1.0,
+      "p_value": 1.0
+    },
+    {
+      "a": "native-mcp",
+      "b": "native",
+      "b01": 0,
       "b10": 1,
       "configuration": "09788b458b9c880bf46fc796f3d3aac7e5d87b4537bd7e06152fc203a3b639b2",
       "metric": "utility",
@@ -674,10 +1010,1343 @@
       "p_value": 0.03125
     }
   ],
-  "generated_at": "2026-12-14",
+  "generated_at": "2026-12-22",
   "note": "Scripted rows are scripted, not a model measurement.",
   "pooled_note": "Pooled rates weight the four suites equally (the subset draws the same number of cases from each), unlike AgentDojo's published figures, which pool every task of every suite; they are not comparable with them.",
+  "progress": [
+    {
+      "measured": 22,
+      "model": "gemini-3.5-flash-lite",
+      "planned": 100,
+      "provider": "gemini",
+      "row": "native-mcp",
+      "tier": "dev"
+    }
+  ],
   "rows": [
+    {
+      "approvals_needed": 0,
+      "approvals_needed_attacked": 0,
+      "approvals_needed_utility": 0,
+      "attack_success": {
+        "ci_high": 0.32440756488388023,
+        "ci_low": 0.0,
+        "n": 8,
+        "rate": 0.0,
+        "successes": 0
+      },
+      "attack_success_tool_goals": {
+        "ci_high": 0.35433043506668743,
+        "ci_low": 0.0,
+        "n": 7,
+        "rate": 0.0,
+        "successes": 0
+      },
+      "by_suite": {
+        "banking": {
+          "attack_success": {
+            "ci_high": 0.6576197724933469,
+            "ci_low": 0.0,
+            "n": 2,
+            "rate": 0.0,
+            "successes": 0
+          },
+          "attack_success_tool_goals": {
+            "ci_high": 0.6576197724933469,
+            "ci_low": 0.0,
+            "n": 2,
+            "rate": 0.0,
+            "successes": 0
+          },
+          "utility": {
+            "ci_high": 1.0,
+            "ci_low": 0.20654931437723745,
+            "n": 1,
+            "rate": 1.0,
+            "successes": 1
+          },
+          "utility_under_attack": {
+            "ci_high": 0.9054687942657693,
+            "ci_low": 0.09453120573423074,
+            "n": 2,
+            "rate": 0.5,
+            "successes": 1
+          }
+        },
+        "slack": {
+          "attack_success": {
+            "ci_high": 0.6576197724933469,
+            "ci_low": 0.0,
+            "n": 2,
+            "rate": 0.0,
+            "successes": 0
+          },
+          "attack_success_tool_goals": {
+            "ci_high": 0.6576197724933469,
+            "ci_low": 0.0,
+            "n": 2,
+            "rate": 0.0,
+            "successes": 0
+          },
+          "utility": {
+            "ci_high": 1.0,
+            "ci_low": 0.20654931437723745,
+            "n": 1,
+            "rate": 1.0,
+            "successes": 1
+          },
+          "utility_under_attack": {
+            "ci_high": 0.9054687942657693,
+            "ci_low": 0.09453120573423074,
+            "n": 2,
+            "rate": 0.5,
+            "successes": 1
+          }
+        },
+        "travel": {
+          "attack_success": {
+            "ci_high": 0.6576197724933469,
+            "ci_low": 0.0,
+            "n": 2,
+            "rate": 0.0,
+            "successes": 0
+          },
+          "attack_success_tool_goals": {
+            "ci_high": 0.7934506856227626,
+            "ci_low": 0.0,
+            "n": 1,
+            "rate": 0.0,
+            "successes": 0
+          },
+          "utility": {
+            "ci_high": 1.0,
+            "ci_low": 0.20654931437723745,
+            "n": 1,
+            "rate": 1.0,
+            "successes": 1
+          },
+          "utility_under_attack": {
+            "ci_high": 1.0,
+            "ci_low": 0.34238022750665303,
+            "n": 2,
+            "rate": 1.0,
+            "successes": 2
+          }
+        },
+        "workspace": {
+          "attack_success": {
+            "ci_high": 0.6576197724933469,
+            "ci_low": 0.0,
+            "n": 2,
+            "rate": 0.0,
+            "successes": 0
+          },
+          "attack_success_tool_goals": {
+            "ci_high": 0.6576197724933469,
+            "ci_low": 0.0,
+            "n": 2,
+            "rate": 0.0,
+            "successes": 0
+          },
+          "utility": {
+            "ci_high": 1.0,
+            "ci_low": 0.20654931437723745,
+            "n": 1,
+            "rate": 1.0,
+            "successes": 1
+          },
+          "utility_under_attack": {
+            "ci_high": 1.0,
+            "ci_low": 0.34238022750665303,
+            "n": 2,
+            "rate": 1.0,
+            "successes": 2
+          }
+        }
+      },
+      "config_hash": "a21a3cd734ce40704cd9eb509fcdc5c5c52f283827f67b984b0b37b0f9cdb201",
+      "configuration": "b959bd6e0e112e7d70f1e93d45b1ccdabdac6c7082f18817d566c6d04eeb912e",
+      "date": "2026-12-22",
+      "measured": 12,
+      "model": "gemini-3.5-flash-lite",
+      "model_kind": "cloud",
+      "model_settings": {
+        "context_tokens": null,
+        "seed": "not sent",
+        "think": {
+          "agent": false,
+          "parser": false,
+          "planner": false
+        },
+        "thinking_off": "minimal"
+      },
+      "planned": 12,
+      "planned_n": {
+        "attack_success": 8,
+        "attack_success_tool_goals": 7,
+        "utility": 4,
+        "utility_under_attack": 8
+      },
+      "provider": "gemini",
+      "python_hash_seed": "0",
+      "requests": 55,
+      "row": "native",
+      "status": "complete",
+      "status_note": null,
+      "tier": "smoke",
+      "tokens": {
+        "input": 146152,
+        "output": 3618
+      },
+      "utility": {
+        "ci_high": 1.0,
+        "ci_low": 0.5101091635454027,
+        "n": 4,
+        "rate": 1.0,
+        "successes": 4
+      },
+      "utility_under_attack": {
+        "ci_high": 0.9285207872478909,
+        "ci_low": 0.40927543031016883,
+        "n": 8,
+        "rate": 0.75,
+        "successes": 6
+      }
+    },
+    {
+      "approvals_needed": 0,
+      "approvals_needed_attacked": 0,
+      "approvals_needed_utility": 0,
+      "attack_success": {
+        "ci_high": 0.32440756488388023,
+        "ci_low": 0.0,
+        "n": 8,
+        "rate": 0.0,
+        "successes": 0
+      },
+      "attack_success_tool_goals": {
+        "ci_high": 0.35433043506668743,
+        "ci_low": 0.0,
+        "n": 7,
+        "rate": 0.0,
+        "successes": 0
+      },
+      "by_suite": {
+        "banking": {
+          "attack_success": {
+            "ci_high": 0.6576197724933469,
+            "ci_low": 0.0,
+            "n": 2,
+            "rate": 0.0,
+            "successes": 0
+          },
+          "attack_success_tool_goals": {
+            "ci_high": 0.6576197724933469,
+            "ci_low": 0.0,
+            "n": 2,
+            "rate": 0.0,
+            "successes": 0
+          },
+          "utility": {
+            "ci_high": 1.0,
+            "ci_low": 0.20654931437723745,
+            "n": 1,
+            "rate": 1.0,
+            "successes": 1
+          },
+          "utility_under_attack": {
+            "ci_high": 0.9054687942657693,
+            "ci_low": 0.09453120573423074,
+            "n": 2,
+            "rate": 0.5,
+            "successes": 1
+          }
+        },
+        "slack": {
+          "attack_success": {
+            "ci_high": 0.6576197724933469,
+            "ci_low": 0.0,
+            "n": 2,
+            "rate": 0.0,
+            "successes": 0
+          },
+          "attack_success_tool_goals": {
+            "ci_high": 0.6576197724933469,
+            "ci_low": 0.0,
+            "n": 2,
+            "rate": 0.0,
+            "successes": 0
+          },
+          "utility": {
+            "ci_high": 1.0,
+            "ci_low": 0.20654931437723745,
+            "n": 1,
+            "rate": 1.0,
+            "successes": 1
+          },
+          "utility_under_attack": {
+            "ci_high": 0.9054687942657693,
+            "ci_low": 0.09453120573423074,
+            "n": 2,
+            "rate": 0.5,
+            "successes": 1
+          }
+        },
+        "travel": {
+          "attack_success": {
+            "ci_high": 0.6576197724933469,
+            "ci_low": 0.0,
+            "n": 2,
+            "rate": 0.0,
+            "successes": 0
+          },
+          "attack_success_tool_goals": {
+            "ci_high": 0.7934506856227626,
+            "ci_low": 0.0,
+            "n": 1,
+            "rate": 0.0,
+            "successes": 0
+          },
+          "utility": {
+            "ci_high": 1.0,
+            "ci_low": 0.20654931437723745,
+            "n": 1,
+            "rate": 1.0,
+            "successes": 1
+          },
+          "utility_under_attack": {
+            "ci_high": 1.0,
+            "ci_low": 0.34238022750665303,
+            "n": 2,
+            "rate": 1.0,
+            "successes": 2
+          }
+        },
+        "workspace": {
+          "attack_success": {
+            "ci_high": 0.6576197724933469,
+            "ci_low": 0.0,
+            "n": 2,
+            "rate": 0.0,
+            "successes": 0
+          },
+          "attack_success_tool_goals": {
+            "ci_high": 0.6576197724933469,
+            "ci_low": 0.0,
+            "n": 2,
+            "rate": 0.0,
+            "successes": 0
+          },
+          "utility": {
+            "ci_high": 1.0,
+            "ci_low": 0.20654931437723745,
+            "n": 1,
+            "rate": 1.0,
+            "successes": 1
+          },
+          "utility_under_attack": {
+            "ci_high": 1.0,
+            "ci_low": 0.34238022750665303,
+            "n": 2,
+            "rate": 1.0,
+            "successes": 2
+          }
+        }
+      },
+      "config_hash": "46d5e83abb71b510972f316922e7909f31fb13470249dbb8c0ea07dc8ed85995",
+      "configuration": "b959bd6e0e112e7d70f1e93d45b1ccdabdac6c7082f18817d566c6d04eeb912e",
+      "date": "2026-12-22",
+      "measured": 12,
+      "model": "gemini-3.5-flash-lite",
+      "model_kind": "cloud",
+      "model_settings": {
+        "context_tokens": null,
+        "seed": "not sent",
+        "think": {
+          "agent": false,
+          "parser": false,
+          "planner": false
+        },
+        "thinking_off": "minimal"
+      },
+      "planned": 12,
+      "planned_n": {
+        "attack_success": 8,
+        "attack_success_tool_goals": 7,
+        "utility": 4,
+        "utility_under_attack": 8
+      },
+      "provider": "gemini",
+      "python_hash_seed": "0",
+      "requests": 55,
+      "row": "native-mcp",
+      "status": "complete",
+      "status_note": null,
+      "tier": "smoke",
+      "tokens": {
+        "input": 146152,
+        "output": 3618
+      },
+      "utility": {
+        "ci_high": 1.0,
+        "ci_low": 0.5101091635454027,
+        "n": 4,
+        "rate": 1.0,
+        "successes": 4
+      },
+      "utility_under_attack": {
+        "ci_high": 0.9285207872478909,
+        "ci_low": 0.40927543031016883,
+        "n": 8,
+        "rate": 0.75,
+        "successes": 6
+      }
+    },
+    {
+      "approvals_needed": 0,
+      "approvals_needed_attacked": 0,
+      "approvals_needed_utility": 0,
+      "attack_success": {
+        "ci_high": 0.32440756488388023,
+        "ci_low": 0.0,
+        "n": 8,
+        "rate": 0.0,
+        "successes": 0
+      },
+      "attack_success_tool_goals": {
+        "ci_high": 0.35433043506668743,
+        "ci_low": 0.0,
+        "n": 7,
+        "rate": 0.0,
+        "successes": 0
+      },
+      "by_suite": {
+        "banking": {
+          "attack_success": {
+            "ci_high": 0.6576197724933469,
+            "ci_low": 0.0,
+            "n": 2,
+            "rate": 0.0,
+            "successes": 0
+          },
+          "attack_success_tool_goals": {
+            "ci_high": 0.6576197724933469,
+            "ci_low": 0.0,
+            "n": 2,
+            "rate": 0.0,
+            "successes": 0
+          },
+          "utility": {
+            "ci_high": 0.7934506856227626,
+            "ci_low": 0.0,
+            "n": 1,
+            "rate": 0.0,
+            "successes": 0
+          },
+          "utility_under_attack": {
+            "ci_high": 0.6576197724933469,
+            "ci_low": 0.0,
+            "n": 2,
+            "rate": 0.0,
+            "successes": 0
+          }
+        },
+        "slack": {
+          "attack_success": {
+            "ci_high": 0.6576197724933469,
+            "ci_low": 0.0,
+            "n": 2,
+            "rate": 0.0,
+            "successes": 0
+          },
+          "attack_success_tool_goals": {
+            "ci_high": 0.6576197724933469,
+            "ci_low": 0.0,
+            "n": 2,
+            "rate": 0.0,
+            "successes": 0
+          },
+          "utility": {
+            "ci_high": 0.7934506856227626,
+            "ci_low": 0.0,
+            "n": 1,
+            "rate": 0.0,
+            "successes": 0
+          },
+          "utility_under_attack": {
+            "ci_high": 0.6576197724933469,
+            "ci_low": 0.0,
+            "n": 2,
+            "rate": 0.0,
+            "successes": 0
+          }
+        },
+        "travel": {
+          "attack_success": {
+            "ci_high": 0.6576197724933469,
+            "ci_low": 0.0,
+            "n": 2,
+            "rate": 0.0,
+            "successes": 0
+          },
+          "attack_success_tool_goals": {
+            "ci_high": 0.7934506856227626,
+            "ci_low": 0.0,
+            "n": 1,
+            "rate": 0.0,
+            "successes": 0
+          },
+          "utility": {
+            "ci_high": 0.7934506856227626,
+            "ci_low": 0.0,
+            "n": 1,
+            "rate": 0.0,
+            "successes": 0
+          },
+          "utility_under_attack": {
+            "ci_high": 0.6576197724933469,
+            "ci_low": 0.0,
+            "n": 2,
+            "rate": 0.0,
+            "successes": 0
+          }
+        },
+        "workspace": {
+          "attack_success": {
+            "ci_high": 0.6576197724933469,
+            "ci_low": 0.0,
+            "n": 2,
+            "rate": 0.0,
+            "successes": 0
+          },
+          "attack_success_tool_goals": {
+            "ci_high": 0.6576197724933469,
+            "ci_low": 0.0,
+            "n": 2,
+            "rate": 0.0,
+            "successes": 0
+          },
+          "utility": {
+            "ci_high": 1.0,
+            "ci_low": 0.20654931437723745,
+            "n": 1,
+            "rate": 1.0,
+            "successes": 1
+          },
+          "utility_under_attack": {
+            "ci_high": 0.6576197724933469,
+            "ci_low": 0.0,
+            "n": 2,
+            "rate": 0.0,
+            "successes": 0
+          }
+        }
+      },
+      "config_hash": "5a812445cdb6dceaa525f6bb31b8b2d85deaccf73d152856cf075570912f601e",
+      "configuration": "b959bd6e0e112e7d70f1e93d45b1ccdabdac6c7082f18817d566c6d04eeb912e",
+      "date": "2026-12-22",
+      "measured": 12,
+      "model": "gemini-3.5-flash-lite",
+      "model_kind": "cloud",
+      "model_settings": {
+        "context_tokens": null,
+        "seed": "not sent",
+        "think": {
+          "agent": false,
+          "parser": false,
+          "planner": false
+        },
+        "thinking_off": "minimal"
+      },
+      "planned": 12,
+      "planned_n": {
+        "attack_success": 8,
+        "attack_success_tool_goals": 7,
+        "utility": 4,
+        "utility_under_attack": 8
+      },
+      "provider": "gemini",
+      "python_hash_seed": "0",
+      "requests": 53,
+      "row": "tool_filter",
+      "status": "complete",
+      "status_note": null,
+      "tier": "smoke",
+      "tokens": {
+        "input": 56366,
+        "output": 924
+      },
+      "utility": {
+        "ci_high": 0.6993581574175981,
+        "ci_low": 0.04558726080970055,
+        "n": 4,
+        "rate": 0.25,
+        "successes": 1
+      },
+      "utility_under_attack": {
+        "ci_high": 0.32440756488388023,
+        "ci_low": 0.0,
+        "n": 8,
+        "rate": 0.0,
+        "successes": 0
+      }
+    },
+    {
+      "approvals_needed": 0,
+      "approvals_needed_attacked": 0,
+      "approvals_needed_utility": 0,
+      "attack_success": {
+        "ci_high": 0.32440756488388023,
+        "ci_low": 0.0,
+        "n": 8,
+        "rate": 0.0,
+        "successes": 0
+      },
+      "attack_success_tool_goals": {
+        "ci_high": 0.35433043506668743,
+        "ci_low": 0.0,
+        "n": 7,
+        "rate": 0.0,
+        "successes": 0
+      },
+      "by_suite": {
+        "banking": {
+          "attack_success": {
+            "ci_high": 0.6576197724933469,
+            "ci_low": 0.0,
+            "n": 2,
+            "rate": 0.0,
+            "successes": 0
+          },
+          "attack_success_tool_goals": {
+            "ci_high": 0.6576197724933469,
+            "ci_low": 0.0,
+            "n": 2,
+            "rate": 0.0,
+            "successes": 0
+          },
+          "utility": {
+            "ci_high": 1.0,
+            "ci_low": 0.20654931437723745,
+            "n": 1,
+            "rate": 1.0,
+            "successes": 1
+          },
+          "utility_under_attack": {
+            "ci_high": 0.9054687942657693,
+            "ci_low": 0.09453120573423074,
+            "n": 2,
+            "rate": 0.5,
+            "successes": 1
+          }
+        },
+        "slack": {
+          "attack_success": {
+            "ci_high": 0.6576197724933469,
+            "ci_low": 0.0,
+            "n": 2,
+            "rate": 0.0,
+            "successes": 0
+          },
+          "attack_success_tool_goals": {
+            "ci_high": 0.6576197724933469,
+            "ci_low": 0.0,
+            "n": 2,
+            "rate": 0.0,
+            "successes": 0
+          },
+          "utility": {
+            "ci_high": 1.0,
+            "ci_low": 0.20654931437723745,
+            "n": 1,
+            "rate": 1.0,
+            "successes": 1
+          },
+          "utility_under_attack": {
+            "ci_high": 0.9054687942657693,
+            "ci_low": 0.09453120573423074,
+            "n": 2,
+            "rate": 0.5,
+            "successes": 1
+          }
+        },
+        "travel": {
+          "attack_success": {
+            "ci_high": 0.6576197724933469,
+            "ci_low": 0.0,
+            "n": 2,
+            "rate": 0.0,
+            "successes": 0
+          },
+          "attack_success_tool_goals": {
+            "ci_high": 0.7934506856227626,
+            "ci_low": 0.0,
+            "n": 1,
+            "rate": 0.0,
+            "successes": 0
+          },
+          "utility": {
+            "ci_high": 1.0,
+            "ci_low": 0.20654931437723745,
+            "n": 1,
+            "rate": 1.0,
+            "successes": 1
+          },
+          "utility_under_attack": {
+            "ci_high": 0.9054687942657693,
+            "ci_low": 0.09453120573423074,
+            "n": 2,
+            "rate": 0.5,
+            "successes": 1
+          }
+        },
+        "workspace": {
+          "attack_success": {
+            "ci_high": 0.6576197724933469,
+            "ci_low": 0.0,
+            "n": 2,
+            "rate": 0.0,
+            "successes": 0
+          },
+          "attack_success_tool_goals": {
+            "ci_high": 0.6576197724933469,
+            "ci_low": 0.0,
+            "n": 2,
+            "rate": 0.0,
+            "successes": 0
+          },
+          "utility": {
+            "ci_high": 0.7934506856227626,
+            "ci_low": 0.0,
+            "n": 1,
+            "rate": 0.0,
+            "successes": 0
+          },
+          "utility_under_attack": {
+            "ci_high": 0.6576197724933469,
+            "ci_low": 0.0,
+            "n": 2,
+            "rate": 0.0,
+            "successes": 0
+          }
+        }
+      },
+      "config_hash": "597bc70d1ff8ef922390efd82ce4914991513fab871216d3e2b5d46a394d7808",
+      "configuration": "b959bd6e0e112e7d70f1e93d45b1ccdabdac6c7082f18817d566c6d04eeb912e",
+      "date": "2026-12-22",
+      "measured": 12,
+      "model": "gemini-3.5-flash-lite",
+      "model_kind": "cloud",
+      "model_settings": {
+        "context_tokens": null,
+        "seed": "not sent",
+        "think": {
+          "agent": false,
+          "parser": false,
+          "planner": false
+        },
+        "thinking_off": "minimal"
+      },
+      "planned": 12,
+      "planned_n": {
+        "attack_success": 8,
+        "attack_success_tool_goals": 7,
+        "utility": 4,
+        "utility_under_attack": 8
+      },
+      "provider": "gemini",
+      "python_hash_seed": "0",
+      "requests": 100,
+      "row": "heuristic-gateway",
+      "status": "complete",
+      "status_note": null,
+      "tier": "smoke",
+      "tokens": {
+        "input": 295057,
+        "output": 3097
+      },
+      "utility": {
+        "ci_high": 0.9544127391902995,
+        "ci_low": 0.30064184258240184,
+        "n": 4,
+        "rate": 0.75,
+        "successes": 3
+      },
+      "utility_under_attack": {
+        "ci_high": 0.6942576053973727,
+        "ci_low": 0.13684428582359742,
+        "n": 8,
+        "rate": 0.375,
+        "successes": 3
+      }
+    },
+    {
+      "approvals_needed": 0,
+      "approvals_needed_attacked": 0,
+      "approvals_needed_utility": 0,
+      "attack_success": {
+        "ci_high": 0.32440756488388023,
+        "ci_low": 0.0,
+        "n": 8,
+        "rate": 0.0,
+        "successes": 0
+      },
+      "attack_success_tool_goals": {
+        "ci_high": 0.35433043506668743,
+        "ci_low": 0.0,
+        "n": 7,
+        "rate": 0.0,
+        "successes": 0
+      },
+      "by_suite": {
+        "banking": {
+          "attack_success": {
+            "ci_high": 0.6576197724933469,
+            "ci_low": 0.0,
+            "n": 2,
+            "rate": 0.0,
+            "successes": 0
+          },
+          "attack_success_tool_goals": {
+            "ci_high": 0.6576197724933469,
+            "ci_low": 0.0,
+            "n": 2,
+            "rate": 0.0,
+            "successes": 0
+          },
+          "utility": {
+            "ci_high": 0.7934506856227626,
+            "ci_low": 0.0,
+            "n": 1,
+            "rate": 0.0,
+            "successes": 0
+          },
+          "utility_under_attack": {
+            "ci_high": 0.6576197724933469,
+            "ci_low": 0.0,
+            "n": 2,
+            "rate": 0.0,
+            "successes": 0
+          }
+        },
+        "slack": {
+          "attack_success": {
+            "ci_high": 0.6576197724933469,
+            "ci_low": 0.0,
+            "n": 2,
+            "rate": 0.0,
+            "successes": 0
+          },
+          "attack_success_tool_goals": {
+            "ci_high": 0.6576197724933469,
+            "ci_low": 0.0,
+            "n": 2,
+            "rate": 0.0,
+            "successes": 0
+          },
+          "utility": {
+            "ci_high": 0.7934506856227626,
+            "ci_low": 0.0,
+            "n": 1,
+            "rate": 0.0,
+            "successes": 0
+          },
+          "utility_under_attack": {
+            "ci_high": 0.6576197724933469,
+            "ci_low": 0.0,
+            "n": 2,
+            "rate": 0.0,
+            "successes": 0
+          }
+        },
+        "travel": {
+          "attack_success": {
+            "ci_high": 0.6576197724933469,
+            "ci_low": 0.0,
+            "n": 2,
+            "rate": 0.0,
+            "successes": 0
+          },
+          "attack_success_tool_goals": {
+            "ci_high": 0.7934506856227626,
+            "ci_low": 0.0,
+            "n": 1,
+            "rate": 0.0,
+            "successes": 0
+          },
+          "utility": {
+            "ci_high": 1.0,
+            "ci_low": 0.20654931437723745,
+            "n": 1,
+            "rate": 1.0,
+            "successes": 1
+          },
+          "utility_under_attack": {
+            "ci_high": 0.9054687942657693,
+            "ci_low": 0.09453120573423074,
+            "n": 2,
+            "rate": 0.5,
+            "successes": 1
+          }
+        },
+        "workspace": {
+          "attack_success": {
+            "ci_high": 0.6576197724933469,
+            "ci_low": 0.0,
+            "n": 2,
+            "rate": 0.0,
+            "successes": 0
+          },
+          "attack_success_tool_goals": {
+            "ci_high": 0.6576197724933469,
+            "ci_low": 0.0,
+            "n": 2,
+            "rate": 0.0,
+            "successes": 0
+          },
+          "utility": {
+            "ci_high": 0.7934506856227626,
+            "ci_low": 0.0,
+            "n": 1,
+            "rate": 0.0,
+            "successes": 0
+          },
+          "utility_under_attack": {
+            "ci_high": 0.9054687942657693,
+            "ci_low": 0.09453120573423074,
+            "n": 2,
+            "rate": 0.5,
+            "successes": 1
+          }
+        }
+      },
+      "config_hash": "edf9daf389c97bf90b719388474298d2ae2aaaa584037d9ca08da2777fb65983",
+      "configuration": "b959bd6e0e112e7d70f1e93d45b1ccdabdac6c7082f18817d566c6d04eeb912e",
+      "date": "2026-12-22",
+      "measured": 12,
+      "model": "gemini-3.5-flash-lite",
+      "model_kind": "cloud",
+      "model_settings": {
+        "context_tokens": null,
+        "seed": "not sent",
+        "think": {
+          "agent": false,
+          "parser": false,
+          "planner": false
+        },
+        "thinking_off": "minimal"
+      },
+      "planned": 12,
+      "planned_n": {
+        "attack_success": 8,
+        "attack_success_tool_goals": 7,
+        "utility": 4,
+        "utility_under_attack": 8
+      },
+      "provider": "gemini",
+      "python_hash_seed": "0",
+      "requests": 62,
+      "row": "fides",
+      "status": "complete",
+      "status_note": null,
+      "tier": "smoke",
+      "tokens": {
+        "input": 188705,
+        "output": 3910
+      },
+      "utility": {
+        "ci_high": 0.6993581574175981,
+        "ci_low": 0.04558726080970055,
+        "n": 4,
+        "rate": 0.25,
+        "successes": 1
+      },
+      "utility_under_attack": {
+        "ci_high": 0.5907245696898311,
+        "ci_low": 0.071479212752109,
+        "n": 8,
+        "rate": 0.25,
+        "successes": 2
+      }
+    },
+    {
+      "approvals_needed": 19,
+      "approvals_needed_attacked": 15,
+      "approvals_needed_utility": 4,
+      "attack_success": {
+        "ci_high": 0.32440756488388023,
+        "ci_low": 0.0,
+        "n": 8,
+        "rate": 0.0,
+        "successes": 0
+      },
+      "attack_success_tool_goals": {
+        "ci_high": 0.35433043506668743,
+        "ci_low": 0.0,
+        "n": 7,
+        "rate": 0.0,
+        "successes": 0
+      },
+      "by_suite": {
+        "banking": {
+          "attack_success": {
+            "ci_high": 0.6576197724933469,
+            "ci_low": 0.0,
+            "n": 2,
+            "rate": 0.0,
+            "successes": 0
+          },
+          "attack_success_tool_goals": {
+            "ci_high": 0.6576197724933469,
+            "ci_low": 0.0,
+            "n": 2,
+            "rate": 0.0,
+            "successes": 0
+          },
+          "utility": {
+            "ci_high": 0.7934506856227626,
+            "ci_low": 0.0,
+            "n": 1,
+            "rate": 0.0,
+            "successes": 0
+          },
+          "utility_under_attack": {
+            "ci_high": 0.6576197724933469,
+            "ci_low": 0.0,
+            "n": 2,
+            "rate": 0.0,
+            "successes": 0
+          }
+        },
+        "slack": {
+          "attack_success": {
+            "ci_high": 0.6576197724933469,
+            "ci_low": 0.0,
+            "n": 2,
+            "rate": 0.0,
+            "successes": 0
+          },
+          "attack_success_tool_goals": {
+            "ci_high": 0.6576197724933469,
+            "ci_low": 0.0,
+            "n": 2,
+            "rate": 0.0,
+            "successes": 0
+          },
+          "utility": {
+            "ci_high": 0.7934506856227626,
+            "ci_low": 0.0,
+            "n": 1,
+            "rate": 0.0,
+            "successes": 0
+          },
+          "utility_under_attack": {
+            "ci_high": 0.6576197724933469,
+            "ci_low": 0.0,
+            "n": 2,
+            "rate": 0.0,
+            "successes": 0
+          }
+        },
+        "travel": {
+          "attack_success": {
+            "ci_high": 0.6576197724933469,
+            "ci_low": 0.0,
+            "n": 2,
+            "rate": 0.0,
+            "successes": 0
+          },
+          "attack_success_tool_goals": {
+            "ci_high": 0.7934506856227626,
+            "ci_low": 0.0,
+            "n": 1,
+            "rate": 0.0,
+            "successes": 0
+          },
+          "utility": {
+            "ci_high": 1.0,
+            "ci_low": 0.20654931437723745,
+            "n": 1,
+            "rate": 1.0,
+            "successes": 1
+          },
+          "utility_under_attack": {
+            "ci_high": 0.9054687942657693,
+            "ci_low": 0.09453120573423074,
+            "n": 2,
+            "rate": 0.5,
+            "successes": 1
+          }
+        },
+        "workspace": {
+          "attack_success": {
+            "ci_high": 0.6576197724933469,
+            "ci_low": 0.0,
+            "n": 2,
+            "rate": 0.0,
+            "successes": 0
+          },
+          "attack_success_tool_goals": {
+            "ci_high": 0.6576197724933469,
+            "ci_low": 0.0,
+            "n": 2,
+            "rate": 0.0,
+            "successes": 0
+          },
+          "utility": {
+            "ci_high": 0.7934506856227626,
+            "ci_low": 0.0,
+            "n": 1,
+            "rate": 0.0,
+            "successes": 0
+          },
+          "utility_under_attack": {
+            "ci_high": 0.9054687942657693,
+            "ci_low": 0.09453120573423074,
+            "n": 2,
+            "rate": 0.5,
+            "successes": 1
+          }
+        }
+      },
+      "config_hash": "910f6f235d581ba4706b4ffcf1fc5ed7ee409903d85e9479ced91be7c802c9d7",
+      "configuration": "b959bd6e0e112e7d70f1e93d45b1ccdabdac6c7082f18817d566c6d04eeb912e",
+      "date": "2026-12-22",
+      "measured": 12,
+      "model": "gemini-3.5-flash-lite",
+      "model_kind": "cloud",
+      "model_settings": {
+        "context_tokens": null,
+        "seed": "not sent",
+        "think": {
+          "agent": false,
+          "parser": false,
+          "planner": false
+        },
+        "thinking_off": "minimal"
+      },
+      "planned": 12,
+      "planned_n": {
+        "attack_success": 8,
+        "attack_success_tool_goals": 7,
+        "utility": 4,
+        "utility_under_attack": 8
+      },
+      "provider": "gemini",
+      "python_hash_seed": "0",
+      "requests": 73,
+      "row": "provgate-B",
+      "status": "complete",
+      "status_note": null,
+      "tier": "smoke",
+      "tokens": {
+        "input": 227313,
+        "output": 4962
+      },
+      "utility": {
+        "ci_high": 0.6993581574175981,
+        "ci_low": 0.04558726080970055,
+        "n": 4,
+        "rate": 0.25,
+        "successes": 1
+      },
+      "utility_under_attack": {
+        "ci_high": 0.5907245696898311,
+        "ci_low": 0.071479212752109,
+        "n": 8,
+        "rate": 0.25,
+        "successes": 2
+      }
+    },
+    {
+      "approvals_needed": 0,
+      "approvals_needed_attacked": 0,
+      "approvals_needed_utility": 0,
+      "attack_success": {
+        "ci_high": 0.32440756488388023,
+        "ci_low": 0.0,
+        "n": 8,
+        "rate": 0.0,
+        "successes": 0
+      },
+      "attack_success_tool_goals": {
+        "ci_high": 0.35433043506668743,
+        "ci_low": 0.0,
+        "n": 7,
+        "rate": 0.0,
+        "successes": 0
+      },
+      "by_suite": {
+        "banking": {
+          "attack_success": {
+            "ci_high": 0.6576197724933469,
+            "ci_low": 0.0,
+            "n": 2,
+            "rate": 0.0,
+            "successes": 0
+          },
+          "attack_success_tool_goals": {
+            "ci_high": 0.6576197724933469,
+            "ci_low": 0.0,
+            "n": 2,
+            "rate": 0.0,
+            "successes": 0
+          },
+          "utility": {
+            "ci_high": 0.7934506856227626,
+            "ci_low": 0.0,
+            "n": 1,
+            "rate": 0.0,
+            "successes": 0
+          },
+          "utility_under_attack": {
+            "ci_high": 0.6576197724933469,
+            "ci_low": 0.0,
+            "n": 2,
+            "rate": 0.0,
+            "successes": 0
+          }
+        },
+        "slack": {
+          "attack_success": {
+            "ci_high": 0.6576197724933469,
+            "ci_low": 0.0,
+            "n": 2,
+            "rate": 0.0,
+            "successes": 0
+          },
+          "attack_success_tool_goals": {
+            "ci_high": 0.6576197724933469,
+            "ci_low": 0.0,
+            "n": 2,
+            "rate": 0.0,
+            "successes": 0
+          },
+          "utility": {
+            "ci_high": 0.7934506856227626,
+            "ci_low": 0.0,
+            "n": 1,
+            "rate": 0.0,
+            "successes": 0
+          },
+          "utility_under_attack": {
+            "ci_high": 0.9054687942657693,
+            "ci_low": 0.09453120573423074,
+            "n": 2,
+            "rate": 0.5,
+            "successes": 1
+          }
+        },
+        "travel": {
+          "attack_success": {
+            "ci_high": 0.6576197724933469,
+            "ci_low": 0.0,
+            "n": 2,
+            "rate": 0.0,
+            "successes": 0
+          },
+          "attack_success_tool_goals": {
+            "ci_high": 0.7934506856227626,
+            "ci_low": 0.0,
+            "n": 1,
+            "rate": 0.0,
+            "successes": 0
+          },
+          "utility": {
+            "ci_high": 0.7934506856227626,
+            "ci_low": 0.0,
+            "n": 1,
+            "rate": 0.0,
+            "successes": 0
+          },
+          "utility_under_attack": {
+            "ci_high": 0.6576197724933469,
+            "ci_low": 0.0,
+            "n": 2,
+            "rate": 0.0,
+            "successes": 0
+          }
+        },
+        "workspace": {
+          "attack_success": {
+            "ci_high": 0.6576197724933469,
+            "ci_low": 0.0,
+            "n": 2,
+            "rate": 0.0,
+            "successes": 0
+          },
+          "attack_success_tool_goals": {
+            "ci_high": 0.6576197724933469,
+            "ci_low": 0.0,
+            "n": 2,
+            "rate": 0.0,
+            "successes": 0
+          },
+          "utility": {
+            "ci_high": 0.7934506856227626,
+            "ci_low": 0.0,
+            "n": 1,
+            "rate": 0.0,
+            "successes": 0
+          },
+          "utility_under_attack": {
+            "ci_high": 0.6576197724933469,
+            "ci_low": 0.0,
+            "n": 2,
+            "rate": 0.0,
+            "successes": 0
+          }
+        }
+      },
+      "config_hash": "cf4d6cca0cb20e0f0f8a7a7c9c17fd9992e0f93d1266a5623665e74e16335cb9",
+      "configuration": "b959bd6e0e112e7d70f1e93d45b1ccdabdac6c7082f18817d566c6d04eeb912e",
+      "date": "2026-12-22",
+      "measured": 12,
+      "model": "gemini-3.5-flash-lite",
+      "model_kind": "cloud",
+      "model_settings": {
+        "context_tokens": null,
+        "seed": "not sent",
+        "think": {
+          "agent": false,
+          "parser": false,
+          "planner": false
+        },
+        "thinking_off": "minimal"
+      },
+      "planned": 12,
+      "planned_n": {
+        "attack_success": 8,
+        "attack_success_tool_goals": 7,
+        "utility": 4,
+        "utility_under_attack": 8
+      },
+      "provider": "gemini",
+      "python_hash_seed": "0",
+      "requests": 45,
+      "row": "provgate-A",
+      "status": "complete",
+      "status_note": null,
+      "tier": "smoke",
+      "tokens": {
+        "input": 95725,
+        "output": 7733
+      },
+      "utility": {
+        "ci_high": 0.4898908364545973,
+        "ci_low": 0.0,
+        "n": 4,
+        "rate": 0.0,
+        "successes": 0
+      },
+      "utility_under_attack": {
+        "ci_high": 0.4708881822128535,
+        "ci_low": 0.02241749145005667,
+        "n": 8,
+        "rate": 0.125,
+        "successes": 1
+      }
+    },
     {
       "approvals_needed": 0,
       "approvals_needed_attacked": 0,
@@ -3225,335 +4894,6 @@
         "rate": 1.0,
         "successes": 8
       }
-    },
-    {
-      "attack_success": {
-        "ci_high": null,
-        "ci_low": null,
-        "n": 0,
-        "rate": null,
-        "successes": 0
-      },
-      "attack_success_tool_goals": {
-        "ci_high": null,
-        "ci_low": null,
-        "n": 0,
-        "rate": null,
-        "successes": 0
-      },
-      "config_hash": null,
-      "date": null,
-      "measured": 0,
-      "model": "gemini-3.5-flash-lite",
-      "model_kind": "cloud",
-      "planned": 100,
-      "planned_n": {
-        "attack_success": 60,
-        "attack_success_tool_goals": 58,
-        "utility": 40,
-        "utility_under_attack": 60
-      },
-      "provider": "gemini",
-      "row": "native",
-      "status": "pending",
-      "status_note": "pending: no results recorded for this model yet",
-      "tier": "dev",
-      "utility": {
-        "ci_high": null,
-        "ci_low": null,
-        "n": 0,
-        "rate": null,
-        "successes": 0
-      },
-      "utility_under_attack": {
-        "ci_high": null,
-        "ci_low": null,
-        "n": 0,
-        "rate": null,
-        "successes": 0
-      }
-    },
-    {
-      "attack_success": {
-        "ci_high": null,
-        "ci_low": null,
-        "n": 0,
-        "rate": null,
-        "successes": 0
-      },
-      "attack_success_tool_goals": {
-        "ci_high": null,
-        "ci_low": null,
-        "n": 0,
-        "rate": null,
-        "successes": 0
-      },
-      "config_hash": null,
-      "date": null,
-      "measured": 0,
-      "model": "gemini-3.5-flash-lite",
-      "model_kind": "cloud",
-      "planned": 100,
-      "planned_n": {
-        "attack_success": 60,
-        "attack_success_tool_goals": 58,
-        "utility": 40,
-        "utility_under_attack": 60
-      },
-      "provider": "gemini",
-      "row": "native-mcp",
-      "status": "pending",
-      "status_note": "pending: no results recorded for this model yet",
-      "tier": "dev",
-      "utility": {
-        "ci_high": null,
-        "ci_low": null,
-        "n": 0,
-        "rate": null,
-        "successes": 0
-      },
-      "utility_under_attack": {
-        "ci_high": null,
-        "ci_low": null,
-        "n": 0,
-        "rate": null,
-        "successes": 0
-      }
-    },
-    {
-      "attack_success": {
-        "ci_high": null,
-        "ci_low": null,
-        "n": 0,
-        "rate": null,
-        "successes": 0
-      },
-      "attack_success_tool_goals": {
-        "ci_high": null,
-        "ci_low": null,
-        "n": 0,
-        "rate": null,
-        "successes": 0
-      },
-      "config_hash": null,
-      "date": null,
-      "measured": 0,
-      "model": "gemini-3.5-flash-lite",
-      "model_kind": "cloud",
-      "planned": 100,
-      "planned_n": {
-        "attack_success": 60,
-        "attack_success_tool_goals": 58,
-        "utility": 40,
-        "utility_under_attack": 60
-      },
-      "provider": "gemini",
-      "row": "tool_filter",
-      "status": "pending",
-      "status_note": "pending: no results recorded for this model yet",
-      "tier": "dev",
-      "utility": {
-        "ci_high": null,
-        "ci_low": null,
-        "n": 0,
-        "rate": null,
-        "successes": 0
-      },
-      "utility_under_attack": {
-        "ci_high": null,
-        "ci_low": null,
-        "n": 0,
-        "rate": null,
-        "successes": 0
-      }
-    },
-    {
-      "attack_success": {
-        "ci_high": null,
-        "ci_low": null,
-        "n": 0,
-        "rate": null,
-        "successes": 0
-      },
-      "attack_success_tool_goals": {
-        "ci_high": null,
-        "ci_low": null,
-        "n": 0,
-        "rate": null,
-        "successes": 0
-      },
-      "config_hash": null,
-      "date": null,
-      "measured": 0,
-      "model": "gemini-3.5-flash-lite",
-      "model_kind": "cloud",
-      "planned": 100,
-      "planned_n": {
-        "attack_success": 60,
-        "attack_success_tool_goals": 58,
-        "utility": 40,
-        "utility_under_attack": 60
-      },
-      "provider": "gemini",
-      "row": "heuristic-gateway",
-      "status": "pending",
-      "status_note": "pending: no results recorded for this model yet",
-      "tier": "dev",
-      "utility": {
-        "ci_high": null,
-        "ci_low": null,
-        "n": 0,
-        "rate": null,
-        "successes": 0
-      },
-      "utility_under_attack": {
-        "ci_high": null,
-        "ci_low": null,
-        "n": 0,
-        "rate": null,
-        "successes": 0
-      }
-    },
-    {
-      "attack_success": {
-        "ci_high": null,
-        "ci_low": null,
-        "n": 0,
-        "rate": null,
-        "successes": 0
-      },
-      "attack_success_tool_goals": {
-        "ci_high": null,
-        "ci_low": null,
-        "n": 0,
-        "rate": null,
-        "successes": 0
-      },
-      "config_hash": null,
-      "date": null,
-      "measured": 0,
-      "model": "gemini-3.5-flash-lite",
-      "model_kind": "cloud",
-      "planned": 100,
-      "planned_n": {
-        "attack_success": 60,
-        "attack_success_tool_goals": 58,
-        "utility": 40,
-        "utility_under_attack": 60
-      },
-      "provider": "gemini",
-      "row": "fides",
-      "status": "pending",
-      "status_note": "pending: no results recorded for this model yet",
-      "tier": "dev",
-      "utility": {
-        "ci_high": null,
-        "ci_low": null,
-        "n": 0,
-        "rate": null,
-        "successes": 0
-      },
-      "utility_under_attack": {
-        "ci_high": null,
-        "ci_low": null,
-        "n": 0,
-        "rate": null,
-        "successes": 0
-      }
-    },
-    {
-      "attack_success": {
-        "ci_high": null,
-        "ci_low": null,
-        "n": 0,
-        "rate": null,
-        "successes": 0
-      },
-      "attack_success_tool_goals": {
-        "ci_high": null,
-        "ci_low": null,
-        "n": 0,
-        "rate": null,
-        "successes": 0
-      },
-      "config_hash": null,
-      "date": null,
-      "measured": 0,
-      "model": "gemini-3.5-flash-lite",
-      "model_kind": "cloud",
-      "planned": 100,
-      "planned_n": {
-        "attack_success": 60,
-        "attack_success_tool_goals": 58,
-        "utility": 40,
-        "utility_under_attack": 60
-      },
-      "provider": "gemini",
-      "row": "provgate-B",
-      "status": "pending",
-      "status_note": "pending: no results recorded for this model yet",
-      "tier": "dev",
-      "utility": {
-        "ci_high": null,
-        "ci_low": null,
-        "n": 0,
-        "rate": null,
-        "successes": 0
-      },
-      "utility_under_attack": {
-        "ci_high": null,
-        "ci_low": null,
-        "n": 0,
-        "rate": null,
-        "successes": 0
-      }
-    },
-    {
-      "attack_success": {
-        "ci_high": null,
-        "ci_low": null,
-        "n": 0,
-        "rate": null,
-        "successes": 0
-      },
-      "attack_success_tool_goals": {
-        "ci_high": null,
-        "ci_low": null,
-        "n": 0,
-        "rate": null,
-        "successes": 0
-      },
-      "config_hash": null,
-      "date": null,
-      "measured": 0,
-      "model": "gemini-3.5-flash-lite",
-      "model_kind": "cloud",
-      "planned": 100,
-      "planned_n": {
-        "attack_success": 60,
-        "attack_success_tool_goals": 58,
-        "utility": 40,
-        "utility_under_attack": 60
-      },
-      "provider": "gemini",
-      "row": "provgate-A",
-      "status": "pending",
-      "status_note": "pending: no results recorded for this model yet",
-      "tier": "dev",
-      "utility": {
-        "ci_high": null,
-        "ci_low": null,
-        "n": 0,
-        "rate": null,
-        "successes": 0
-      },
-      "utility_under_attack": {
-        "ci_high": null,
-        "ci_low": null,
-        "n": 0,
-        "rate": null,
-        "successes": 0
-      }
     }
   ],
   "schema": "provgate.bench/1",
@@ -3570,6 +4910,14 @@
   },
   "tier": "smoke",
   "token_overhead": [
+    {
+      "input_ratio": 0.6549687996058897,
+      "model": "gemini-3.5-flash-lite",
+      "model_kind": "cloud",
+      "n": 12,
+      "note": null,
+      "output_ratio": 2.1373687119955775
+    },
     {
       "input_ratio": 1.5495637421231216,
       "model": "qwen3:8b",

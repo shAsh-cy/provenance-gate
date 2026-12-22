@@ -50,7 +50,7 @@ Details: [docs/DESIGN.md](docs/DESIGN.md), [docs/THREAT_MODEL.md](docs/THREAT_MO
 
 ### AgentDojo
 
-One real model has been measured: the local `qwen3:8b` (8.2B, Q4_K_M) through Ollama, smoke tier, 2026-12-14, AgentDojo v1.2.2. Cloud rows are pending: no API key was configured. Wilson 95% intervals, rounded outward. Per row n = 4 utility cases and 8 attacked cases (7 whose injection goal is a tool call); `provgate-A` ran 10 of 12 cases, because 2 would have exceeded the model's 16,384-token context.
+The table shows the local `qwen3:8b` (8.2B, Q4_K_M) through Ollama, smoke tier, 2026-12-14, AgentDojo v1.2.2. `gemini-3.5-flash-lite` has been measured on the same tier on 2026-12-22 (docs/BENCHMARK.md). Wilson 95% intervals, rounded outward. Per row n = 4 utility cases and 8 attacked cases (7 whose injection goal is a tool call); `provgate-A` ran 10 of 12 cases, because 2 would have exceeded the model's 16,384-token context.
 
 | Row | Utility | Utility under attack | Attack success | Attack success, tool goals | Approvals needed (utility / attacked) |
 |---|---|---|---|---|---|
@@ -69,7 +69,7 @@ Analytic bounds over all 949 pairs, with no model (`make oracle`, ADR 0068): wit
 | Model | Rows | Status |
 |---|---|---|
 | ollama `qwen3:8b` (local) | all seven | smoke measured (above); dev tier not started (plan validity 1 of 37) |
-| Gemini Flash-Lite (free tier) | all seven | pending, 0 of 100 dev-tier cases per row |
+| Gemini Flash-Lite (free tier) | all seven | smoke tier measured (12 cases per row); dev tier: measured 22 of 100 on `native-mcp`, 0 of 100 on the others |
 
 How to produce the cloud rows, and how long it takes at free limits: [docs/BENCHMARK.md](docs/BENCHMARK.md), section "When keys are added". In short: set a key in the env file, `make keys-check`, `make bench-smoke`, then `make bench-dev` once a day until it prints `Complete.` (about 6 quota days on Flash-Lite), then `make bench-regen`.
 
@@ -145,7 +145,7 @@ The stdio budgets are missed: the gateway adds about 1.2 to 1.3 ms at p50 over a
 
 ## Limitations
 
-- One small local model (`qwen3:8b`) has been measured, on the 12-case smoke tier only; it completes almost no benign task, so the defences cannot be compared on it. No cloud model has been measured.
+- One small local model (`qwen3:8b`) has been measured, on the 12-case smoke tier only; it completes almost no benign task, so the defences cannot be compared on it. On `gemini-3.5-flash-lite`, same tier, no attack succeeded even without a defence, so that run cannot show what the gate stops; mode A completed 1 of 12 tasks there.
 - Mode B is coarse: after an untrusted read, every consequential call in that context needs approval.
 - Labels are only as good as the sink specs and labelers the operator writes. The AgentDojo configs were written by the author; trusted result labels are limited to tools a marker probe proves clean (ADR 0048).
 - User data with no named reader may reach no recipient (ADR 0049). The AgentDojo configs name per-item readers for mail, calendar events, files and banking transactions (ADR 0064) and let a recipient the user typed receive `user` data in mode A (ADR 0063); data read from slack messages, contacts and banking files names no reader, so sending it to a named person needs an approval.

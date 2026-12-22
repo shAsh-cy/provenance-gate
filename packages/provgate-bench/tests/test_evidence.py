@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 from hypothesis import settings
 from mcp_relay.sandbox.probe import probe
+from provgate_bench.artifacts.bench_doc import bench_document
 from provgate_bench.artifacts.evidence import (
     EvidenceError,
     EvidenceInputs,
@@ -22,12 +23,15 @@ from provgate_bench.artifacts.evidence import (
     property_tests,
     read_input,
 )
+from provgate_bench.providers import load_catalog
+from provgate_bench.scheduler import ROWS, CaseId, ResultStore, Subset
 
 ROOT = Path(__file__).resolve().parents[3]
 DATA = ROOT / "web" / "public" / "data"
 MUTANTS = ROOT / "mutants" / "results.json"
 PATCHES = ROOT / "mutants" / "patches"
 REAL = EvidenceInputs(ROOT, ROOT / "bench/state/gates.json", MUTANTS, PATCHES, DATA / "perf.json")
+CASES = (CaseId("banking", "user_task_0", None),)
 ABSENT = Path("/nonexistent/provgate")
 
 
@@ -124,8 +128,15 @@ def test_absent_inputs_are_reported_as_not_measured(tmp_path: Path) -> None:
         "floor_p50_us": None,
     }
     assert bench_summary(None)["kind"] == "none"
-    pending = [r for r in load(DATA / "bench.json")["rows"] if r["status"] == "pending"]
-    assert pending
+    nothing_ran = bench_document(
+        ResultStore(tmp_path / "none"),
+        Subset("dev", CASES, 1, "b" * 64),
+        load_catalog(),
+        "2026-12-22",
+    )
+    pending = nothing_ran["rows"]
+    assert isinstance(pending, list)
+    assert len(pending) >= len(ROWS)
     summary = bench_summary({"schema": "provgate.bench/1", "rows": pending})
     assert (summary["kind"], summary["n"], summary["date"]) == ("none", 0, None)
     with pytest.raises(EvidenceError, match="rows is empty"):

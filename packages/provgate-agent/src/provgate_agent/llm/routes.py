@@ -18,7 +18,11 @@ OpenAI-compatible route has the same limits as its native one, so the same rewri
 
 
 def wire_for(
-    name: WireName, effort_off: Effort = "none", schema_subset: SchemaSubset = "full"
+    name: WireName,
+    effort_off: Effort = "none",
+    schema_subset: SchemaSubset = "full",
+    *,
+    seed: bool = True,
 ) -> Wire:
     match name:
         case "ollama-native":
@@ -27,4 +31,4 @@ def wire_for(
             return GeminiNativeWire()
         case "openai":
             rewrite = gemini_schema if schema_subset == "gemini" else None
-            return OpenAIWire(effort_off=effort_off, rewrite=rewrite)
+            return OpenAIWire(effort_off=effort_off, rewrite=rewrite, seed=seed)

@@ -99,6 +99,8 @@ class OpenAIWire:
     effort_off: Effort = "none"
     rewrite: Callable[[JsonObject], JsonObject] | None = None
     """Turns a JSON Schema into the subset the provider documents; None sends it as it is."""
+    seed: bool = True
+    """False leaves the seed out, for a provider that refuses a request that has one."""
 
     def url(self, base_url: str, model: str) -> str:
         return base_url.rstrip("/") + "/chat/completions"
@@ -110,6 +112,8 @@ class OpenAIWire:
         if request.json_schema is not None and self.rewrite is not None:
             request = replace(request, json_schema=self.rewrite(request.json_schema))
         body = request_body(request, self.json_mode)
+        if not self.seed:
+            del body["seed"]
         if settings.think.get(request.purpose) is False:
             body["reasoning_effort"] = self.effort_off
         return body

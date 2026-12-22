@@ -1,6 +1,6 @@
 # 0075: Plans and parser answers are requested under a JSON Schema the provider may enforce
 
-- Status: accepted for Ollama (measured 2026-12-22); the Gemini route is chosen by a live probe that has not been run
+- Status: accepted for Ollama (measured 2026-12-22); for Gemini the `openai` route, enforced in the live probe of 2026-12-22
 - Date: 2026-12-22
 
 ## Context

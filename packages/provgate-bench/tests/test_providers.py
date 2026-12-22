@@ -5,6 +5,8 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import pytest
+from provgate_agent.llm.wires import ModelSettings
+from provgate_agent.ports import LLMRequest
 from provgate_bench.providers import (
     ConfigError,
     Limits,
@@ -107,6 +109,18 @@ def test_ollama_url_prefers_the_environment() -> None:
     catalog = load_catalog()
     assert ollama_base_url(catalog, {}) == "http://127.0.0.1:11434"
     assert ollama_base_url(catalog, {"OLLAMA_BASE_URL": "http://host:1/"}) == "http://host:1"
+
+
+def test_gemini_gets_no_seed_on_the_openai_format_and_its_rows_say_so() -> None:
+    request = LLMRequest(model="m", messages=(), purpose="planner", seed=7)
+    gemini = load_catalog().provider("gemini")
+    assert "seed" not in gemini.wire().body(request, ModelSettings())
+    described = gemini.settings_json("gemini-3.5-flash-lite")["model_settings"]
+    assert isinstance(described, dict)
+    assert described["seed"] == "not sent"
+    other = gemini.model_copy(update={"seed": True})
+    assert other.wire().body(request, ModelSettings())["seed"] == 7
+    assert other.settings_json("no-settings") == {}
 
 
 def test_the_committed_gemini_provider_asks_for_minimal_thinking_and_can_change_route() -> None:

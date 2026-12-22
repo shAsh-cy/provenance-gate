@@ -316,6 +316,21 @@ def _subset(subset: Subset) -> JsonObject:
     }
 
 
+def progress(store: ResultStore, plan: Subset) -> list[JsonValue]:
+    """How far each row of the planned tier is: counts only, a rate would be read as a result."""
+    return [
+        {
+            "row": m.lane.row,
+            "model": m.lane.model.model,
+            "provider": m.lane.model.provider,
+            "tier": plan.tier,
+            "measured": len(m.cases),
+            "planned": len(plan.cases),
+        }
+        for m in measured_lanes(store, plan.tier)
+    ]
+
+
 def bench_document(
     store: ResultStore,
     subset: Subset,
@@ -333,6 +348,7 @@ def bench_document(
     for model in planned_columns(catalog):
         rows += [pending_row(r, model, pending_plan) for r in ROWS if (r, model) not in have]
     scripted = any(m.lane.model.kind == "scripted" for m in measured)
+    begun = progress(store, plan) if plan is not None and plan.tier != subset.tier else []
     return {
         "schema": "provgate.bench/1",
         "generated_at": generated_at,
@@ -342,6 +358,7 @@ def bench_document(
         "rows": rows,
         "comparisons": comparisons(measured),
         "token_overhead": overheads(measured),
+        **({"progress": begun} if begun else {}),
         "note": f"Scripted rows are {SCRIPTED_NOTE}." if scripted else None,
         "pooled_note": POOLED_NOTE,
     }
