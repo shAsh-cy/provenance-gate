@@ -7,6 +7,7 @@ import time
 
 import httpx
 import pytest
+from provgate_console import follower
 from provgate_console.hub import Hub
 from provgate_console.server import MAX_CONNECTIONS, BoundedProtocol
 
@@ -17,6 +18,18 @@ async def eventually(condition, seconds: float = 60) -> None:
     async with asyncio.timeout(seconds):
         while not condition():
             await asyncio.sleep(0.01)
+
+
+async def until_told(console, gateway, tab, dropped: int) -> list[dict]:
+    """The events up to one sent after the last count was due, so that a count that is
+    never sent is missing from the list and not waited for."""
+    follow = console.follower
+    await eventually(lambda: follow._dropped == dropped and follow._notice is None)
+    gateway.send({**RESET, "context_id": "end", "seq": 99})
+    events = [await tab.next()]
+    while events[-1].get("context_id") != "end":
+        events.append(await tab.next())
+    return events[:-1]
 
 
 async def test_gateway_down_at_start(start_console, gateway) -> None:
@@ -279,12 +292,74 @@ async def test_forged_and_malformed_events_are_dropped(
             + b'"}\n\n'
         )
         gateway.send({**RESET, "context_id": 'x\n\ndata: {"type":"link"}', "seq": 4})
-        event = await tab.next()
-        assert event["seq"] == 4
+        told = await until_told(console, gateway, tab, 6)
+        assert [event["type"] for event in told] == ["link", "context_reset", "link"]
+        assert told[1]["seq"] == 4
+        assert told[2]["gateway"]["dropped"] == 6
         session = (await client.get("/api/session")).json()
         assert session["gateway"]["dropped"] == 6
+        assert "curl" not in json.dumps([told[0], told[2], session])
     warnings = [r for r in caplog.records if "outside the contract" in r.getMessage()]
     assert len(warnings) == 1
+
+
+async def test_a_left_out_event_is_told_to_every_tab(start_console, gateway, caplog) -> None:
+    """A waiting request may be in it, so the page must not say that nothing waits."""
+    console = await start_console()
+    async with (
+        console.signed_in() as client,
+        console.tab(client) as one,
+        console.tab(client) as two,
+    ):
+        for tab in (one, two):
+            assert (await tab.until("connected"))["gateway"]["dropped"] == 0
+            await tab.next()
+        before = time.time()
+        gateway.send({"type": "approval_requested", "ts": 1.0, "seq": 1, "tool": "send"})
+        gateway.send({**RESET, "seq": 2})
+        for tab in (one, two):
+            event = await tab.next()
+            assert event["type"] == "link"
+            assert before <= event["ts"] <= time.time()
+            link = event["gateway"]
+            assert (link["state"], link["dropped"]) == ("connected", 1)
+            assert link["message"].endswith("does not show: 1.")
+            assert "waits for approval may be among them" in link["next_step"]
+            command = f"provgate approvals list --gateway 127.0.0.1:{gateway.port}"
+            assert f"`{command}`" in link["next_step"]
+            listing = f"PROVGATE_CONFIG=GATEWAY_CONFIG uv run {command}"
+            assert link["fix"] == listing
+        async with console.tab(client) as late:
+            before = time.time()
+            assert (await late.next())["gateway"] == link
+        assert listing in caplog.text
+        await gateway.stop()  # another state has its own text, and keeps the count
+        lost = (await one.until("unreachable"))["gateway"]
+        assert (lost["dropped"], "approvals list" in str(lost["fix"])) == (1, False)
+
+
+async def test_a_flood_of_bad_events_sends_few_links_and_the_last_count(
+    start_console, gateway, monkeypatch
+) -> None:
+    monkeypatch.setattr(follower, "DROPPED_NOTICE_SECONDS", 0.5)
+    console = await start_console(hub=Hub(max_events=8))
+    async with console.signed_in() as client, console.tab(client) as tab:
+        await tab.until("connected")
+        await tab.next()
+        started = time.monotonic()
+        for _ in range(20):
+            for _ in range(50):
+                gateway.send({"type": "decision"})
+            await asyncio.sleep(0.05)
+        gateway.send({**RESET, "seq": 7})
+        events = await until_told(console, gateway, tab, 1000)
+        counts = [e["gateway"]["dropped"] for e in events if e["type"] == "link"]
+        assert counts == sorted(set(counts))
+        assert counts[-1] == 1000
+        assert len(counts) <= (time.monotonic() - started) / 0.5 + 2
+        assert [e["seq"] for e in events if e["type"] == "context_reset"] == [
+            7
+        ]  # the good event was not pushed out
 
 
 async def test_an_endless_event_ends_the_connection(start_console, gateway) -> None:

@@ -43,6 +43,7 @@ from provgate import wire
 from provgate.audit.writer import AuditClosedError, AuditWriteError
 from provgate.errors import ErrorCode, ProvgateError
 from provgate.gateway.denials import APPROVABLE, denial
+from provgate.gateway.expiry import ExpiryWatch
 from provgate.gateway.modes import CARRIED, CallLabels, ControlLabels, upstream_meta
 from provgate.gateway.recipients import Endorsement, NoEndorsement, RecipientTable
 from provgate.gateway.recorder import DecisionRecord, DeclassifyRecord, Recorder
@@ -67,6 +68,7 @@ class PolicyStage:
         "_approvals",
         "_control",
         "_endorsement",
+        "_expiry",
         "_hasher",
         "_ids",
         "_policy",
@@ -84,6 +86,7 @@ class PolicyStage:
         control: ControlLabels,
         policy: PolicyEngine,
         approvals: ApprovalBroker,
+        expiry: ExpiryWatch,
         hasher: CallHasher,
         recorder: Recorder,
         ids: IdSource,
@@ -97,6 +100,7 @@ class PolicyStage:
         self._control = control
         self._policy = policy
         self._approvals = approvals
+        self._expiry = expiry
         self._hasher = hasher
         self._recorder = recorder
         self._ids = ids
@@ -210,6 +214,7 @@ class PolicyStage:
         except ProvgateError as exc:
             return denial(exc.code, decision_id, call.context_id)
         self._recorder.approval_requested(request)
+        self._expiry.watch()
         if request.auto_denied:
             refused = denial(code, decision_id, call.context_id)
             return refused.with_meta({wire.APPROVAL_AUTO_DENIED: request.approval_id})

@@ -130,6 +130,9 @@ def load_config(path: Path, command: Command) -> GatewayConfig:
 # ---- commands on a running gateway ---------------------------------------------------
 
 
+_OTHER_ADDRESS = "pass the gateway's own address with `--gateway HOST:PORT`"
+
+
 def _new_token(command: Command) -> str:
     add = command("client", "add", "operator", "--operator")
     return (
@@ -148,7 +151,7 @@ def _gateway_failure(exc: GatewayError, command: Command) -> Failure:
         case GatewayUnreachableError():
             return Failure(
                 f"no gateway answers on {exc.address}.",
-                f"start it with {serve}, or correct http.host and http.port in the config",
+                f"start it with {serve}, or {_OTHER_ADDRESS}",
             )
         case GatewayTimeoutError():
             return Failure(
@@ -166,7 +169,7 @@ def _gateway_failure(exc: GatewayError, command: Command) -> Failure:
             return Failure(
                 f"the program that answers on {exc.address} is not a Provenance Gate gateway of"
                 " this version.",
-                "stop that program, or set http.port in the config to the port the gateway uses",
+                f"stop that program, or {_OTHER_ADDRESS}",
             )
 
 
@@ -204,8 +207,7 @@ def _refused(exc: RequestRefusedError, command: Command) -> Failure:
         case status, code:
             return Failure(
                 f"the gateway on {exc.address} refused the request with HTTP {status} ({code}).",
-                "check that http.host and http.port in the config are the running gateway's,"
-                " and read what that gateway printed",
+                f"read what that gateway printed; if it is another program, {_OTHER_ADDRESS}",
             )
 
 

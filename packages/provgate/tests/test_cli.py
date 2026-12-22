@@ -108,6 +108,8 @@ class OperatorApprovals(FakeBroker):
     """Approvals as the CLI receives them from the gateway's operator routes:
     arguments redacted by the gateway's redactor (operator_api.approval_json)."""
 
+    address = "127.0.0.1:8787"
+
     def _redacted(self, request: ApprovalRequest) -> ApprovalRequest:
         arguments = Redactor([SECRET]).redact_json(request.arguments)
         assert isinstance(arguments, dict)
@@ -131,7 +133,11 @@ class FakeServices:
     audit: Audit = field(default_factory=Audit)
     contexts: Contexts = field(default_factory=Contexts)
     served: list[str] = field(default_factory=list)
+    asked: list[tuple[str, int]] = field(default_factory=list)
     state_path: Path = Path("/no-such-state-dir")
+
+    def use_gateway(self, host: str, port: int) -> None:
+        self.asked.append((host, port))
 
     def serve_stdio(self) -> int:
         self.served.append("stdio")
@@ -161,6 +167,47 @@ def test_serve_stdio_and_http(capsys: pytest.CaptureFixture[str]) -> None:
     assert _run(services, "serve", "--http", "0.0.0.0:8787") == 2
     assert _run(services, "serve", "--http", "8787") == 2
     assert "loopback" in capsys.readouterr().err
+
+
+ON_A_GATEWAY = [
+    ("approvals", "list"),
+    ("approvals", "approve", "a" * 32),
+    ("approvals", "deny", "a" * 32),
+    ("context", "reset", "client:a"),
+]
+
+
+@pytest.mark.parametrize("command", ON_A_GATEWAY)
+def test_the_gateway_to_ask_can_be_named(command: tuple[str, ...]) -> None:
+    services = FakeServices()
+    for value in ("127.0.0.1:9", "http://127.0.0.1:9", "[::1]:9", "localhost:9"):
+        _run(services, *command, "--gateway", value)
+    assert services.asked == [("127.0.0.1", 9), ("127.0.0.1", 9), ("::1", 9), ("localhost", 9)]
+    _run(services, *command)
+    assert len(services.asked) == 4
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "10.0.0.1:9",
+        "gw.example:9",
+        "https://gw.example:9",
+        "127.0.0.1@gw.example:9",
+        "gw.example#127.0.0.1:9",
+        "127.0.0.1",
+        "127.0.0.1:0",
+        "127.0.0.1:9/x",
+        "::1%@a:80",
+        "",
+    ],
+)
+def test_the_token_goes_to_this_host_only(value: str, capsys: pytest.CaptureFixture[str]) -> None:
+    services = FakeServices()
+    for command in ON_A_GATEWAY:
+        assert _run(services, *command, "--gateway", value) == 2
+        assert "error: --gateway takes" in capsys.readouterr().err
+    assert services.asked == []
 
 
 def test_pin_commands(capsys: pytest.CaptureFixture[str]) -> None:

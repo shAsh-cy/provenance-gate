@@ -2,6 +2,7 @@
 
 import asyncio
 import contextlib
+import json
 import os
 import re
 import shlex
@@ -359,7 +360,8 @@ def test_the_shown_commands_work(
         assert after.partition("/login")[0] != before.partition("/login")[0]
         with _signed_in(after) as client:
             _wait_for(client, "connected")
-            assert client.get("/api/approvals").json() == {"approvals": [], "dropped": 0}
+            listed = client.get("/api/approvals").json()
+            assert (listed["approvals"], listed["dropped"]) == ([], 0)
             assert "<title>console</title>" in client.get("/").text  # the same --web-dir
             assert client.get("/data/bench.json").status_code == 200
     finally:
@@ -381,6 +383,54 @@ def _wait_for(client: httpx.Client, state: str) -> dict:
             return link
         time.sleep(0.2)
     raise AssertionError(link)
+
+
+@pytest.mark.e2e
+@pytest.mark.parametrize("with_file", [False, True])
+async def test_a_left_out_request_reaches_the_page_with_a_command(
+    gateway, gateway_config, site_dir, tmp_path, token, with_file
+) -> None:
+    """The console process tells an open page; the command it shows asks the gateway."""
+    file = tmp_path / "to ken"
+    file.write_text(token)
+    file.chmod(0o600)
+    other = type(gateway)()
+    await other.start()
+    config = gateway_config.read_text() + f"http:\n  port: {other.port}\n"
+    gateway_config.write_text(config, encoding="utf-8")
+    base = f"http://127.0.0.1:{gateway.port}"
+    options = ["serve", "--port", "0", "--gateway", base, "--web-dir", str(site_dir)]
+    held = {"PROVGATE_TOKEN": token}
+    console = _start([*options, *(["--token-file", str(file)] if with_file else [])], held)
+
+    good = {"type": "context_reset", "ts": 1.0, "context_id": "c", "seq": 2}
+
+    def page() -> dict:
+        with _signed_in(_login_link(console)) as client:
+            _wait_for(client, "connected")
+            with client.stream("GET", "/api/events", timeout=60) as tab:
+                lines = (line for line in tab.iter_lines() if line.startswith("data: "))
+                events = map(json.loads, (line[6:] for line in lines))
+                assert next(events)["gateway"]["dropped"] == 0
+                loop.call_soon_threadsafe(gateway.send, {"type": "approval_requested", "seq": 1})
+                loop.call_soon_threadsafe(gateway.send, good)
+                told = next(e for e in events if e["type"] in ("link", "context_reset"))
+                return told["gateway"]
+
+    loop = asyncio.get_running_loop()
+    try:
+        link = await asyncio.to_thread(page)
+        assert link["dropped"] == 1
+        command = link["fix"].replace("GATEWAY_CONFIG", shlex.quote(str(gateway_config)))
+        shell = _shell(command, {} if with_file else held)
+        out, _ = await asyncio.to_thread(shell.communicate, timeout=60)
+        assert shell.returncode == 0
+        assert gateway.approvals[0]["approval_id"] in out
+    finally:
+        await other.stop()
+        console.kill()
+        console.communicate()
+    assert not other.requests  # the config's port is another program's
 
 
 @pytest.mark.e2e

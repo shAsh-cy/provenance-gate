@@ -157,6 +157,15 @@ class ApprovalBroker(Protocol):
 
     def pending(self) -> list[ApprovalRequest]: ...
 
+    def take_expired(self) -> list[ApprovalRequest]:
+        """The requests that ran out, pending or approved and not used, or that were
+        dropped to make room. Each is returned once."""
+        ...
+
+    def seconds_to_expiry(self) -> float | None:
+        """Until the next held request runs out, 0 when one is due, None without one."""
+        ...
+
 
 # ---- pins ---------------------------------------------------------------------
 

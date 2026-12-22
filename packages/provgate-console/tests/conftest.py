@@ -7,6 +7,7 @@ key is in no response body and no log record.
 
 import asyncio
 import contextlib
+import contextvars
 import json
 import logging
 from collections.abc import AsyncIterator, Callable
@@ -184,6 +185,28 @@ class QuietServer(ConsoleServer):
         yield
 
 
+asked_by_test = contextvars.ContextVar("asked_by_test", default=False)
+
+
+class TestClient(httpx.AsyncClient):
+    """The test's own client. The console's client is the same library in the same
+    process, so what each logs is told apart by the context it logs from."""
+
+    __test__ = False
+
+    async def send(self, *args: Any, **kwargs: Any) -> httpx.Response:
+        mark = asked_by_test.set(True)
+        try:
+            return await super().send(*args, **kwargs)
+        finally:
+            asked_by_test.reset(mark)
+
+
+def mark_origin(record: logging.LogRecord) -> bool:
+    record.asked_by_test = asked_by_test.get()
+    return True
+
+
 @dataclass
 class Sent:
     """What the console under test sent, for the check at the end of each test."""
@@ -191,6 +214,15 @@ class Sent:
     heads: list[str] = field(default_factory=list)
     bodies: list[str] = field(default_factory=list)
     page_keys: set[str] = field(default_factory=set)
+
+    @staticmethod
+    def console_log(records: list[logging.LogRecord]) -> str:
+        """All that was logged, the console's client library included, except by TestClient."""
+        return "\n".join(
+            record.getMessage() + (record.exc_text or "")
+            for record in records
+            if not record.asked_by_test  # type: ignore[attr-defined]
+        )
 
 
 class TabReader:
@@ -248,7 +280,7 @@ class RunningConsole:
             if "event-stream" not in response.headers.get("content-type", ""):
                 self.seen.bodies.append((await response.aread()).decode("utf-8", "replace"))
 
-        return httpx.AsyncClient(
+        return TestClient(
             base_url=f"http://127.0.0.1:{self.listen.port}",
             headers={"host": self.listen.authority, **(headers or {})},
             trust_env=False,
@@ -312,19 +344,17 @@ def schemas() -> Schemas:
 def seen(caplog: pytest.LogCaptureFixture):
     """Collects what the console sent, for the two checks above."""
     caplog.set_level(logging.DEBUG)
+    caplog.handler.addFilter(mark_origin)
     sent = Sent()
     yield sent
+    caplog.handler.removeFilter(mark_origin)
+    records = caplog.get_records("call")
     assert TOKEN not in "\n".join(sent.heads + sent.bodies)
-    logged = "\n".join(
-        record.getMessage() + (record.exc_text or "") for record in caplog.get_records("call")
-    )
+    logged = "\n".join(record.getMessage() + (record.exc_text or "") for record in records)
     assert TOKEN not in logged
     for key in sent.page_keys:
         assert key not in "\n".join(sent.bodies)
-        # httpx logs the URLs this test asked for; everything else is the console's.
-        assert not [
-            r for r in caplog.get_records("call") if key in r.getMessage() and r.name != "httpx"
-        ]
+        assert key not in sent.console_log(records)
 
 
 @pytest.fixture

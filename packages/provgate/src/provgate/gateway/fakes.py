@@ -183,6 +183,19 @@ class FakeBroker:
     def pending(self) -> list[ApprovalRequest]:
         return [i for i in self.items.values() if i.status == "pending"]
 
+    def take_expired(self) -> list[ApprovalRequest]:
+        due = [i for i in self._live() if self.clock.now() >= i.expires_at]
+        for item in due:
+            self.items[item.approval_id] = replace(item, status="expired")
+        return due
+
+    def seconds_to_expiry(self) -> float | None:
+        left = [i.expires_at - self.clock.now() for i in self._live()]
+        return max(0.0, min(left)) if left else None
+
+    def _live(self) -> list[ApprovalRequest]:
+        return [i for i in self.items.values() if i.status in ("pending", "approved")]
+
     def _set(self, approval_id: str, status: str) -> ApprovalRequest:
         item = self.items[approval_id]
         if item.status != "pending":

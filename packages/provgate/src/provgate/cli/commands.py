@@ -67,10 +67,16 @@ from provgate.ports import ApprovalRequest, PinStatus
 EXIT_OK, EXIT_FAIL, EXIT_USAGE = 0, 1, 2
 
 
+ON_A_GATEWAY = ("approvals", "context")
+"""The command groups that send the operator token to a running gateway."""
+
+
 @dataclass(frozen=True, slots=True)
 class Runtime:
     factory: ServicesFactory
     config: Path | None
+    gateway: str | None = None
+    """The --gateway option of a command on a running gateway."""
 
     def services(self, *, writes: bool) -> Services:
         """The services of a command. One that changes something, or has the gateway do
@@ -92,15 +98,20 @@ class Runtime:
         if self.config is None:
             raise no_config()
         try:
-            return self.factory(self.config)
+            services = self.factory(self.config)
         except CONFIG_FAILURES as exc:
             raise config_failure(self.config, exc, self.command) from exc
+        if self.gateway is not None:
+            services.use_gateway(*_parse_gateway(self.gateway))
+        return services
 
     def command(self, *words: str) -> str:
-        """A ``provgate`` command line for the same config, ready to paste."""
+        """A ``provgate`` command line for the same config and gateway, ready to paste."""
         named = self.config is None or os.environ.get(CONFIG_ENV) == str(self.config)
         config = [] if named else ["--config", str(self.config)]
-        return shlex.join(["provgate", *config, *words])
+        asks = self.gateway is not None and words[0] in ON_A_GATEWAY
+        gateway = ["--gateway", str(self.gateway)] if asks else []
+        return shlex.join(["provgate", *config, *words, *gateway])
 
 
 type Handler = Callable[[argparse.Namespace, Runtime], int]
@@ -162,18 +173,30 @@ MAX_PORT = 65535
 
 def _parse_listen(value: str, runtime: Runtime) -> tuple[str, int]:
     step = f"use `{runtime.command('serve', '--http', '127.0.0.1:8787')}`"
+    return _loopback(value, "--http", "the gateway binds loopback addresses only.", step)
+
+
+def _parse_gateway(value: str) -> tuple[str, int]:
+    """Where to send the operator token. The operator routes have no TLS, so the
+    token goes to this host only. The form the console takes, a URL, is accepted too."""
+    refusal = "--gateway takes a loopback address only, since the token is sent in clear."
+    step = "pass the address the gateway was started with, as in `--gateway 127.0.0.1:8787`"
+    return _loopback(value.removeprefix("http://"), "--gateway", refusal, step)
+
+
+def _loopback(value: str, option: str, refusal: str, step: str) -> tuple[str, int]:
     host, sep, port = value.rpartition(":")
     if not sep or not (port.isascii() and port.isdigit()):
-        raise UsageError("--http takes HOST:PORT.", step)
+        raise UsageError(f"{option} takes HOST:PORT.", step)
     if not 1 <= int(port[:6]) <= MAX_PORT:
-        raise UsageError(f"--http takes a port from 1 to {MAX_PORT}.", step)
+        raise UsageError(f"{option} takes a port from 1 to {MAX_PORT}.", step)
     host = host.strip("[]")
     try:
-        loopback = ipaddress.ip_address(host).is_loopback
+        loopback = "%" not in host and ipaddress.ip_address(host).is_loopback
     except ValueError:
         loopback = host == "localhost"
     if not loopback:
-        raise UsageError("the gateway binds loopback addresses only.", step)
+        raise UsageError(refusal, step)
     return host, int(port)
 
 
@@ -358,9 +381,10 @@ def _approval_details(request: ApprovalRequest) -> list[str]:
 
 
 def _approvals_list(_: argparse.Namespace, runtime: Runtime) -> int:
-    pending = runtime.services(writes=False).approvals.pending()
+    approvals = runtime.services(writes=False).approvals
+    pending = approvals.pending()
     if not pending:
-        _say("no pending approvals")
+        _say(f"no pending approvals on the gateway at {approvals.address}")
     for request in pending:
         _say(_approval_line(request), *_approval_details(request))
     return EXIT_OK
@@ -446,6 +470,22 @@ def _command(
     return parser
 
 
+def _gateway_command(
+    sub: argparse._SubParsersAction[argparse.ArgumentParser],
+    name: str,
+    text: str,
+    handler: Handler,
+    *positionals: str,
+) -> None:
+    """A command that asks a running gateway."""
+    _command(sub, name, text, handler, *positionals).add_argument(
+        "--gateway",
+        metavar="HOST:PORT",
+        help="the running gateway's loopback address, if it is not http.host:http.port of the"
+        " config, as after `serve --http`",
+    )
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="provgate", description="Information-flow-control gateway for MCP."
@@ -471,11 +511,11 @@ def build_parser() -> argparse.ArgumentParser:
     add.add_argument("--operator", action="store_true", help="token for events and approvals")
     _command(client, "remove", "revoke a client's token", _client_remove, "name")
     context = _group(sub, "context", "mode B context labels")
-    _command(context, "reset", "clear one context label", _context_reset, "context")
+    _gateway_command(context, "reset", "clear one context label", _context_reset, "context")
     approvals = _group(sub, "approvals", "pending approvals")
-    _command(approvals, "list", "list pending approvals", _approvals_list)
-    _command(approvals, "approve", "approve one exact call", _approvals_approve, "id")
-    _command(approvals, "deny", "deny a pending approval", _approvals_deny, "id")
+    _gateway_command(approvals, "list", "list pending approvals", _approvals_list)
+    _gateway_command(approvals, "approve", "approve one exact call", _approvals_approve, "id")
+    _gateway_command(approvals, "deny", "deny a pending approval", _approvals_deny, "id")
     audit = _group(sub, "audit", "the audit log")
     verify = _command(audit, "verify", "verify the hash chain and the keyed head", _audit_verify)
     verify.add_argument(
@@ -498,7 +538,9 @@ def _config_path(args: argparse.Namespace) -> Path | None:
 
 def run(argv: Sequence[str] | None, services: ServicesFactory | None) -> int:
     args = build_parser().parse_args(argv)
-    runtime = Runtime(services or default_factory, _config_path(args))
+    runtime = Runtime(
+        services or default_factory, _config_path(args), getattr(args, "gateway", None)
+    )
     handler: Handler = args.handler
     try:
         return handler(args, runtime)

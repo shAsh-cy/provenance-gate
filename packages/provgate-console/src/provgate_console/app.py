@@ -14,6 +14,7 @@ import logging
 import re
 import secrets
 import string
+import time
 from collections.abc import AsyncIterator, Callable, Iterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
@@ -194,6 +195,7 @@ class Console:
             {
                 "schema": API_SCHEMA,
                 "console_version": __version__,
+                "now": time.time(),
                 "csrf": session.csrf,
                 "gateway": self._follower.status_json(),
             }
@@ -217,7 +219,7 @@ class Console:
             raise self._as_api_error(error) from None
         if approvals.dropped:
             logger.warning("Left out %d approvals outside the contract.", approvals.dropped)
-        return _forwarded(approvals.to_json())
+        return _forwarded({**approvals.to_json(), "now": time.time()})
 
     async def approve(self, request: Request) -> Response:
         return _forwarded(await self._resolve(request, "approve"))

@@ -83,6 +83,9 @@ class Fixes:
     start_gateway: str
     new_token: str
     same_version: str
+    list_waiting: str
+    listing: str
+    """``list_waiting`` in short, for a sentence."""
     # What to fill in by hand before running any of them.
     fill_in: str | None
 
@@ -102,9 +105,24 @@ def fixes_for(gateway: GatewayAddress, launch: Launch) -> Fixes:
     return Fixes(
         start_gateway=start,
         new_token=_new_token(provgate, launch),
+        list_waiting=_with_token(launch, f"{provgate} {_listing(gateway)}"),
+        listing=f"provgate {_listing(gateway)}",
         same_version=f"uv sync --frozen && {start}",
         fill_in=None if known else _FILL_IN,
     )
+
+
+def _listing(gateway: GatewayAddress) -> str:
+    """Names this gateway: the port in its config file may be another program's, which
+    would then get the operator token."""
+    return f"approvals list --gateway {shlex.quote(gateway.netloc)}"
+
+
+def _with_token(launch: Launch, command: str) -> str:
+    """The command, given the token from the console's token file if it has one."""
+    if launch.token_file is None:
+        return command
+    return f'PROVGATE_TOKEN="$(cat {shlex.quote(launch.token_file)})" {command}'
 
 
 def _new_token(provgate: str, launch: Launch) -> str:

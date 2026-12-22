@@ -460,6 +460,10 @@ class OperatorClient:
         self._address = netloc(host, port)
         self._token = token
 
+    @property
+    def address(self) -> str:
+        return self._address
+
     def _send(self, method: str, path: str) -> JsonObject:
         if not self._token:
             raise TokenMissingError(self._address)
@@ -652,8 +656,10 @@ class ConfiguredServices:
 
     def __init__(self, loaded: Loaded) -> None:
         self._loaded = loaded
-        http = loaded.config.http
-        self._operator = OperatorClient(http.host, http.port, os.environ.get(OPERATOR_TOKEN_ENV))
+        self.use_gateway(loaded.config.http.host, loaded.config.http.port)
+
+    def use_gateway(self, host: str, port: int) -> None:
+        self._operator = OperatorClient(host, port, os.environ.get(OPERATOR_TOKEN_ENV))
 
     @property
     def state_path(self) -> Path:

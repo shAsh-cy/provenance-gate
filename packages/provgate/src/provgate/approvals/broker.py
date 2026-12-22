@@ -9,7 +9,8 @@ context id). Approvals expire after
 60-second window; further requests in that window are collapsed into one batch
 summary request per context whose ``batched`` count grows instead of new
 prompts. A batch summary never authorises a call. ``auto_deny`` (benchmark
-only) denies every request immediately and counts it. This module must not
+only) denies every request immediately and counts it. A request that runs out
+is handed out once by ``take_expired``. This module must not
 decide policy, write the audit log or call upstream servers.
 """
 
@@ -100,9 +101,10 @@ class ApprovalBrokerImpl:
     """Single-use, call-bound, expiring approvals with per-context rate limits.
 
     Bounds: at most ``max_pending`` held requests (oldest evicted, which makes
-    it unusable); a request is dropped ``ttl_seconds`` after it expires. Rate
-    windows: one per context that prompted in the last 60 s, at most
-    ``max_pending`` of them (least recently used evicted).
+    it unusable, so an open one counts as expired); a request is dropped
+    ``ttl_seconds`` after it expires. Rate windows: one per context that
+    prompted in the last 60 s, at most ``max_pending`` of them (least recently
+    used evicted).
     """
 
     def __init__(
@@ -115,6 +117,9 @@ class ApprovalBrokerImpl:
         self._by_call: dict[tuple[str, str], str] = {}
         self._batch_by_context: dict[str, str] = {}
         self._windows: OrderedDict[str, deque[float]] = OrderedDict()
+        self._expired: list[ApprovalRequest] = []
+        """Not yet taken. A request adds at most one beyond ``max_pending``, and the
+        gateway takes them after each."""
         self._prompts = 0
         self._batched = 0
         self._auto_denied = 0
@@ -160,6 +165,20 @@ class ApprovalBrokerImpl:
             if entry is not None and entry.request.status == "pending":
                 out.append(entry.request)
         return out
+
+    def take_expired(self) -> list[ApprovalRequest]:
+        now = self._clock.monotonic()
+        for entry in self._entries.values():  # in the order of their deadlines
+            if entry.deadline > now:
+                break
+            self._expire_if_due(entry)
+        taken, self._expired = self._expired, []
+        return taken
+
+    def seconds_to_expiry(self) -> float | None:
+        live = (e.deadline for e in self._entries.values() if e.request.status in _LIVE)
+        deadline = next(live, None)
+        return None if deadline is None else max(0.0, deadline - self._clock.monotonic())
 
     # ---- queries ---------------------------------------------------------------
 
@@ -222,11 +241,18 @@ class ApprovalBrokerImpl:
 
     def _refreshed(self, approval_id: str) -> _Entry | None:
         entry = self._entries.get(approval_id)
-        if entry is None:
-            return None
-        if entry.request.status in _LIVE and self._clock.monotonic() >= entry.deadline:
-            entry.request = replace(entry.request, status="expired")
+        if entry is not None:
+            self._expire_if_due(entry)
         return entry
+
+    def _expire_if_due(self, entry: _Entry) -> None:
+        if self._clock.monotonic() >= entry.deadline:
+            self._expire(entry)
+
+    def _expire(self, entry: _Entry) -> None:
+        if entry.request.status in _LIVE:
+            entry.request = replace(entry.request, status="expired")
+            self._expired.append(entry.request)
 
     def _live_for(self, call_hash: str, context_id: str) -> _Entry | None:
         approval_id = self._by_call.get((call_hash, context_id))
@@ -265,6 +291,7 @@ class ApprovalBrokerImpl:
 
     def _drop(self, approval_id: str) -> None:
         entry = self._entries.pop(approval_id)
+        self._expire(entry)
         request = entry.request
         key = (request.call_hash, request.context_id)
         if self._by_call.get(key) == approval_id:

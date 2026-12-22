@@ -36,6 +36,7 @@ from provgate.codecs.sep1913 import Sep1913Reader
 from provgate.config import GatewayConfig
 from provgate.gateway.contexts import ContextStore
 from provgate.gateway.events import EventBus
+from provgate.gateway.expiry import ExpiryWatch
 from provgate.gateway.http_guard import (
     DEFAULT_ORIGINS,
     BearerAuth,
@@ -115,6 +116,7 @@ class Gateway:
         self.config = config
         self.events = events
         self.recorder = Recorder(audit, events, redactor)
+        self._expiry = ExpiryWatch(approvals, self.recorder)
         self.pin_gate = PinGate(
             pins,
             identities,
@@ -139,6 +141,7 @@ class Gateway:
                 control=control,
                 policy=policy,
                 approvals=approvals,
+                expiry=self._expiry,
                 hasher=call_hasher,
                 recorder=self.recorder,
                 ids=ids,
@@ -162,6 +165,7 @@ class Gateway:
         self.operator_api = OperatorApi(
             bus=events,
             approvals=approvals,
+            expiry=self._expiry,
             contexts=self.context_control,
             recorder=self.recorder,
             redactor=redactor,
@@ -196,4 +200,5 @@ class Gateway:
         await relay.serve_stdio()
 
     def close(self) -> None:
+        self._expiry.close()
         self.events.close()

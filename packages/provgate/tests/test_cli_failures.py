@@ -317,6 +317,37 @@ def test_the_suggested_command_makes_approvals_list_work(
     assert main(["--config", str(gateway.config), "context", "reset", "client:x"]) == 0
 
 
+def test_a_named_gateway_is_asked_and_the_configs_port_is_not(
+    gateway: Site, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """After ``serve --http`` another program can hold the config's port."""
+    token = build_services(gateway.config).clients.add("ops", "operator")
+    monkeypatch.setenv("PROVGATE_TOKEN", token)
+    with socket.socket() as other:
+        other.bind(("127.0.0.1", 0))
+        other.listen()
+        other.setblocking(False)
+        port = other.getsockname()[1]
+        config = json.loads(gateway.config.read_text(encoding="utf-8"))
+        moved = gateway.config.with_name("moved.yaml")
+        moved.write_text(json.dumps({**config, "http": {"port": port}}), encoding="utf-8")
+        ask = ["--config", str(moved)]
+        named = ["--gateway", gateway.address]
+        deadline = time.monotonic() + 10  # new tokens are read at most once a second
+        while main([*ask, "approvals", "list", *named]) != 0 and time.monotonic() < deadline:
+            time.sleep(0.1)
+        out = capsys.readouterr().out
+        assert f"no pending approvals on the gateway at {gateway.address}" in out
+        assert main([*ask, "context", "reset", "client:x", *named]) == 0
+        for verb in ("approve", "deny"):
+            code = main([*ask, "approvals", verb, "a" * 32, *named])
+            problem, step = assert_explained(code, capsys.readouterr().err)
+            assert "no approval with this id" in problem
+            assert f"approvals list --gateway {gateway.address}`" in step
+        with pytest.raises(BlockingIOError):
+            other.accept()
+
+
 @pytest.mark.parametrize("token", ["pg_abc\n", "pg_abc def", "pg_\u00e9"])
 def test_a_token_that_cannot_be_sent_is_not_repeated(
     token: str, site: Site, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]

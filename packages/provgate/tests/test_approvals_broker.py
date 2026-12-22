@@ -207,6 +207,7 @@ def test_random_sequences_match_model(ttl: float, per_minute: int, sequence) -> 
     broker = ApprovalBrokerImpl(clock, ApprovalConfig(ttl_seconds=ttl, per_minute=per_minute))
     model = Model(ttl, per_minute)
     ids: list[str] = []
+    taken: list[str] = []
     for op in sequence:
         kind = op[0]
         if kind == "request":
@@ -229,6 +230,17 @@ def test_random_sequences_match_model(ttl: float, per_minute: int, sequence) -> 
             assert len(recent) <= per_minute, context
         expected_pending = {i for i, r in model.held.items() if model.live(r, now) == "pending"}
         assert {r.approval_id for r in broker.pending()} == expected_pending
+        ended = broker.take_expired()
+        assert all(r.status == "expired" for r in ended)
+        taken += [r.approval_id for r in ended]
+        expired = [i for i, r in model.held.items() if model.live(r, now) == "expired"]
+        assert sorted(taken) == sorted(expired)  # each one once, and no other
+        left = [
+            r.created + ttl - now
+            for r in model.held.values()
+            if model.live(r, now) in ("pending", "approved")
+        ]
+        assert broker.seconds_to_expiry() == (pytest.approx(min(left)) if left else None)
 
 
 # ---- examples ------------------------------------------------------------------------------
@@ -318,6 +330,8 @@ def test_pending_is_capped() -> None:
         ids.append(broker.request(call_hash, call, DENIED).approval_id)
     assert [r.approval_id for r in broker.pending()] == ids[2:]
     assert broker.stats().held == 3
+    assert [r.approval_id for r in broker.take_expired()] == ids[:2]  # no longer usable
+    assert broker.take_expired() == []
 
 
 def test_rate_windows_are_swept() -> None:

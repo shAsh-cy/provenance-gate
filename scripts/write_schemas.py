@@ -755,6 +755,10 @@ events = {
 }
 
 # ---- console API ----------------------------------------------------------------
+NOW = {
+    "type": "number",
+    "description": "The console's time when it sent this answer, in Unix seconds, so that a page can compare it with expires_at and need not trust the browser's clock.",
+}
 console = {
     "$schema": D,
     "$id": "https://provgate.local/schemas/console.schema.json",
@@ -769,6 +773,7 @@ console = {
             "properties": {
                 "schema": {"const": "provgate.console/1"},
                 "console_version": {"type": "string"},
+                "now": NOW,
                 "csrf": {"type": "string", "minLength": 32},
                 "gateway": {"$ref": "#/$defs/link"},
             },
@@ -807,13 +812,13 @@ console = {
                 },
                 "dropped": {
                     "type": "integer",
-                    "description": "Gateway events left out since the console started, because they did not fit events.schema.json.",
+                    "description": "Gateway events left out since the console started, because they did not fit events.schema.json. While it is not 0 and the state is connected, message, next_step and fix say how to look for a waiting request among them.",
                 },
             },
         },
         "link_event": {
             "type": "object",
-            "description": "On GET /api/events: sent to a new tab before any other event, then each time the gateway link changes state or schedules another attempt. Every other event on that stream is a gateway event (events.schema.json), unchanged. It has no seq, because seq is the gateway's.",
+            "description": "On GET /api/events: sent to a new tab before any other event, then each time the gateway link changes state or schedules another attempt, and when dropped changes (at most about once a second, the last count always). ts is the console's time at sending. Every other event on that stream is a gateway event (events.schema.json), unchanged. It has no seq, because seq is the gateway's.",
             "additionalProperties": False,
             "required": ["type", "ts", "gateway"],
             "properties": {
@@ -865,6 +870,7 @@ console = {
             "required": ["approvals"],
             "properties": {
                 "approvals": {"type": "array", "items": {"$ref": "#/$defs/approval"}},
+                "now": NOW,
                 "dropped": {
                     "type": "integer",
                     "description": "Approvals the console left out because they did not fit this schema.",

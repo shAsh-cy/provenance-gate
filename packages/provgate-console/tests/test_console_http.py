@@ -2,6 +2,8 @@
 
 import asyncio
 import json
+import logging
+import time
 
 import pytest
 from provgate_console import __version__
@@ -148,12 +150,14 @@ async def test_an_overwritten_cookie_is_repaired_by_a_new_link(start_console) ->
 
 
 async def test_session_payload(start_console, gateway, token) -> None:
+    before = time.time()
     console = await start_console()
     async with console.signed_in() as client:
         async with console.tab(client) as tab:
             await tab.until("connected")
         session = (await client.get("/api/session")).json()
     assert session["schema"] == "provgate.console/1"
+    assert before <= session["now"] <= time.time()
     url = f"http://127.0.0.1:{gateway.port}"
     assert session["gateway"] == {
         "state": "connected",
@@ -173,8 +177,14 @@ async def test_approvals_are_listed_and_resolved(start_console, gateway, schemas
     console = await start_console()
     gateway.approvals.append({**gateway.approvals[0], "approval_id": "a2"})
     async with console.signed_in() as client:
+        before = time.time()
         listed = await client.get("/api/approvals")
-        assert listed.json() == {"approvals": gateway.approvals, "dropped": 0}
+        assert before <= listed.json()["now"] <= time.time()
+        assert {**listed.json(), "now": 0} == {
+            "approvals": gateway.approvals,
+            "dropped": 0,
+            "now": 0,
+        }
         schemas.check("approvals", listed.json())
         for approval_id, action, status in (
             ("a1", "approve", "approved"),
@@ -438,3 +448,18 @@ async def test_forwarded_events_are_unchanged(start_console, gateway) -> None:
         async with console.tab(client) as late:
             assert (await late.next())["gateway"]["state"] == "connected"
             assert await late.next() == gateway.hello
+
+
+async def test_the_log_check_covers_the_consoles_own_client_library(start_console, caplog) -> None:
+    """What ``seen`` looks through leaves out this test's requests and nothing else."""
+    console = await start_console()
+    logging.getLogger("httpcore").setLevel(logging.DEBUG)  # the console had made it quiet
+    async with console.signed_in():
+        (key,) = console.seen.page_keys
+    records, log = caplog.get_records("call"), console.seen.console_log
+    assert key in "\n".join(r.getMessage() for r in records)
+    assert key not in log(records)
+    assert "/approvals" not in log(records)
+    logging.getLogger("httpx").info("sent %s", key)
+    assert key in log(records)
+    caplog.clear()

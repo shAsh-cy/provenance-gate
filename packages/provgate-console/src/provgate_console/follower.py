@@ -4,8 +4,9 @@ Responsibility: connect, check the gateway's ``hello``, publish its events to
 the hub, and reconnect with exponential backoff and jitter. A rejected token
 and a different schema version end the attempts, because retrying cannot fix
 them. Each change of the link's state is published to the tabs as a ``link``
-event and logged once with the command that fixes it. It must not log text
-received from the gateway.
+event and logged once with the command that fixes it. Events that do not fit the
+contract are left out, and tabs learn how many. It must not log text received
+from the gateway.
 """
 
 from __future__ import annotations
@@ -36,6 +37,8 @@ from provgate_console.sse import SseReader, frame
 
 HELLO_SECONDS = 10.0
 MAX_VERSION_CHARS = 64
+# A flood of bad events must not push good ones out of the tabs' buffers.
+DROPPED_NOTICE_SECONDS = 1.0
 logger = logging.getLogger("provgate_console")
 
 
@@ -82,6 +85,8 @@ class Follower:
         self._url = url
         self._dropped = 0
         self._warned = False
+        self._notice: asyncio.TimerHandle | None = None
+        self._noticed = 0
         self._task: asyncio.Task[None] | None = None
         self._status = (
             self._needs_person("token_missing", fixes.new_token)
@@ -90,7 +95,7 @@ class Follower:
         )
 
     def status_json(self) -> JsonObject:
-        return self._status.to_json(self._dropped)
+        return self._shown().to_json(self._dropped)
 
     def greeting(self) -> list[bytes]:
         """What a new tab needs before the events that follow."""
@@ -106,6 +111,8 @@ class Follower:
         self._task = asyncio.create_task(self._run(self._client))
 
     async def stop(self) -> None:
+        if self._notice is not None:
+            self._notice.cancel()
         if self._task is not None:
             self._task.cancel()
             await asyncio.wait([self._task])
@@ -160,6 +167,7 @@ class Follower:
                 self._hub.publish(self._accept(client, parse_object(data)))
             except GatewayAnswerError:
                 self._dropped += 1
+                self._tell_dropped()
                 self._warn_once()
             return
         event = parse_object(data)
@@ -195,6 +203,20 @@ class Follower:
         if not self._warned:
             self._warned = True
             logger.warning("Dropped a gateway event that is outside the contract.")
+            _log_steps(self._shown())
+
+    def _tell_dropped(self) -> None:
+        """Send the tabs the new count: at once, then at most once in each interval,
+        the last count included."""
+        if self._notice is None and self._noticed != self._dropped:
+            self._noticed = self._dropped
+            self._hub.publish(self._link_frame())
+            loop = asyncio.get_running_loop()
+            self._notice = loop.call_later(DROPPED_NOTICE_SECONDS, self._after_notice)
+
+    def _after_notice(self) -> None:
+        self._notice = None
+        self._tell_dropped()
 
     def _change(self, status: LinkStatus) -> None:
         before = self._status
@@ -206,6 +228,18 @@ class Follower:
 
     def _link_frame(self) -> bytes:
         return frame({"type": "link", "ts": time.time(), "gateway": self.status_json()})
+
+    def _shown(self) -> LinkStatus:
+        """The status, with what to do about events that were left out."""
+        if self._status.state != "connected" or self._dropped == 0:
+            return self._status
+        message = (
+            f"{self._status.message} Messages from it that the console cannot read "
+            f"and does not show: {self._dropped}."
+        )
+        step = _steps(_LOOK_FOR_WAITING % self._fixes.listing, self._fixes.fill_in)
+        fix = self._fixes.list_waiting
+        return replace(self._status, message=message, next_step=step, fix=fix)
 
     # ---- what each state says -----------------------------------------------------
 
@@ -251,12 +285,22 @@ _FOR_A_PERSON: dict[LinkState, tuple[str, str]] = {
 }
 
 
+_LOOK_FOR_WAITING = (
+    "A request that waits for approval may be among them. List all waiting requests with "
+    "`%s`, which reads the operator token from PROVGATE_TOKEN."
+)
+
+
 def _steps(*sentences: str | None) -> str:
     return " ".join(sentence for sentence in sentences if sentence)
 
 
 def _log_link(status: LinkStatus) -> None:
     logger.info(status.message)
+    _log_steps(status)
+
+
+def _log_steps(status: LinkStatus) -> None:
     if status.next_step is not None:
         logger.info(status.next_step)
     if status.fix is not None:

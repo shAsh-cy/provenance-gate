@@ -427,6 +427,7 @@ def test_fix_commands_repeat_the_start_and_name_what_is_unknown() -> None:
     flags = "serve --gateway 'http://[::1]:9000' --port 4400 --web-dir '/a b')"
     assert fixes.new_token.endswith(flags)
     assert "GATEWAY_CONFIG" in str(fixes.fill_in)
+    assert fixes.list_waiting == f"{provgate} approvals list --gateway '[::1]:9000'"
     known = fixes_for(gateway, Launch(arguments, config_in_environment=True))
     assert known.start_gateway == "uv run provgate serve --http '[::1]:9000'"
     assert "GATEWAY_CONFIG" not in known.new_token
@@ -438,6 +439,8 @@ def test_a_new_token_goes_to_the_token_file_when_there_is_one() -> None:
     assert """printf "%s\\n" "$T" >'/my dir/t'""" in fixes.new_token
     assert fixes.new_token.endswith("--token-file '/my dir/t')")
     assert "PROVGATE_TOKEN" not in fixes.new_token
+    listing = "PROVGATE_CONFIG=GATEWAY_CONFIG uv run provgate approvals list --gateway 127.0.0.1:1"
+    assert fixes.list_waiting == f"""PROVGATE_TOKEN="$(cat '/my dir/t')" {listing}"""
 
 
 def test_policy_is_the_static_site_policy_with_no_other_host() -> None:

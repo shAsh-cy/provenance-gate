@@ -146,6 +146,11 @@ class ClientAdmin(Protocol):
 
 
 class ApprovalAdmin(Protocol):
+    @property
+    def address(self) -> str:
+        """``host:port`` of the gateway that is asked."""
+        ...
+
     def pending(self) -> list[ApprovalRequest]: ...
 
     def approve(self, approval_id: str) -> ApprovalRequest: ...
@@ -185,6 +190,11 @@ class Services(Protocol):
 
     @property
     def contexts(self) -> ContextAdmin: ...
+
+    def use_gateway(self, host: str, port: int) -> None:
+        """Ask the gateway at this loopback address for ``approvals`` and ``contexts``,
+        not the one at the config's address."""
+        ...
 
     def serve_stdio(self) -> int: ...
 

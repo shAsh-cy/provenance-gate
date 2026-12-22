@@ -67,9 +67,11 @@ It imports nothing from the other packages (import-linter). `schemas/console.sch
 
 **Session.** `/login?code=...` makes a session, sets its cookie and redirects to `/#key=<page key>`. The key works only with the cookie of the same login. The page moves the key from the address to `localStorage` and sends it as `X-Provgate-Key` on every `/api` request, because browsers send a cookie to every port of its host (ADR 0078, Amended). `/api/events` is therefore read with a streaming `fetch`.
 
-**Events.** `GET /api/events` starts with a `link` event, then the gateway's `hello` when connected, then the gateway's events with the same content. A `link` event follows each change of the connection and each scheduled attempt. A tab that reads too slowly loses its oldest events; it sees this as a gap in `seq`. An event or approval that does not fit the shared schema is left out and counted in `dropped`.
+**Events.** `GET /api/events` starts with a `link` event, then the gateway's `hello` when connected, then the gateway's events with the same content. A `link` event follows each change of the connection and each scheduled attempt. A tab that reads too slowly loses its oldest events; it sees this as a gap in `seq`. An event or approval that does not fit the shared schema is left out and counted in `dropped`. When that count changes, tabs get a `link` event, at most about one a second and always one with the last count; it says that a waiting request may be among them and how to list all of them. `GET /api/session` and `GET /api/approvals` carry `now`, the console's time, to compare with `expires_at`.
 
 **Link states.** `connecting`, `connected`, `unreachable` (tries again after 0.5 s, doubling to 30 s, each delay cut by up to half at random), and three that need a person, after which the console stops trying: `token_missing`, `token_rejected` and `version_mismatch`. Each state carries `message` (what happened), `next_step` and, where a command helps, `fix`. The commands repeat the options the console was started with. The console cannot know the gateway's config file: unless `PROVGATE_CONFIG` is set, `fix` has the placeholder `GATEWAY_CONFIG` and `next_step` says what to put there. A program that answers but is not a gateway is `unreachable` too, with its own message and no `fix`. In every state other than `connected` the web app and its data files still work.
+
+**Expiry.** One timer in the gateway (`gateway/expiry.py`) waits for the earliest deadline. A request that runs out, waiting or approved and not used, gets one `approval_resolved` event with status `expired` and one audit record, also when nothing asks the gateway for anything. Answers run on the same event loop, so an answer that comes later gets 409. Requests are held in memory only: those open when the gateway stops are not announced, and after a restart `GET /approvals` does not list them, so a page has to read the list again after each `hello`. It has to do so after a gap in `seq` too: 1500 requests that run out at once are more events than the queue of a slow reader holds (256), and the oldest are lost. The audit record is written before the event: when the audit log cannot be written, the page is not told of the expiry either. The gateway logs an error and goes on with the next request, and the list no longer has the expired one.
 
 **Approvals.** A decision is sent to the gateway once and never repeated. If the answer is lost the page gets `gateway_unavailable`, if it makes no sense `gateway_bad_answer`, and the list of pending approvals shows what happened.
 
@@ -109,7 +111,7 @@ Every command looks at the modes and owners of `state_dir`, of every file and di
 | Map | Bound | Eviction |
 |---|---|---|
 | Mode B contexts | `contexts.max_contexts` (config), tombstones 4 times that, a 64 Kibit filter | LRU plus TTL into tombstones, then the filter; never back to BOTTOM without a reset (ADR 0050) |
-| Pending approvals | `max_pending` 1024 | oldest evicted; an expired entry is dropped one TTL (120 s default) after expiry |
+| Pending approvals | `max_pending` 1024 | oldest evicted, and announced as `expired` if still open; an expired entry is dropped one TTL (120 s default) after expiry |
 | Approval rate windows | 1024 contexts | LRU |
 | Policy decision cache | `policy.cache_size` (config) | LRU |
 | Compiled sink table | 1024 sinks | LRU |

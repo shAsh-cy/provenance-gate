@@ -8,7 +8,7 @@ enforced by ``BearerAuth``):
   event, and a ``heartbeat`` after each quiet interval (15 s by default).
   ``hello`` and ``heartbeat`` carry the latest bus ``seq`` without advancing
   it, so a gap between two data events' ``seq`` means dropped events.
-- ``GET /approvals``: pending approvals, arguments and flow reasons redacted
+- ``GET /approvals``: pending approvals, none past its time, arguments and flow reasons redacted
   of secrets.
 - ``POST /approvals/{id}/approve`` and ``POST /approvals/{id}/deny``.
 - ``POST /contexts/{id}/reset``: clear one mode B context.
@@ -37,6 +37,7 @@ from provgate.gateway.events import (
     Subscription,
     TooManySubscribersError,
 )
+from provgate.gateway.expiry import ExpiryWatch
 from provgate.gateway.http_guard import client_from_scope
 from provgate.gateway.recorder import Recorder, argument_fields, flow_json
 from provgate.ports import ApprovalBroker, ApprovalRequest
@@ -102,6 +103,7 @@ class OperatorApi:
         "_approvals",
         "_bus",
         "_contexts",
+        "_expiry",
         "_heartbeat",
         "_hello",
         "_peers",
@@ -114,6 +116,7 @@ class OperatorApi:
         *,
         bus: EventBus,
         approvals: ApprovalBroker,
+        expiry: ExpiryWatch,
         contexts: ContextControl,
         recorder: Recorder,
         redactor: Redactor,
@@ -123,6 +126,7 @@ class OperatorApi:
     ) -> None:
         self._bus = bus
         self._approvals = approvals
+        self._expiry = expiry
         self._contexts = contexts
         self._recorder = recorder
         self._redactor = redactor
@@ -174,6 +178,7 @@ class OperatorApi:
         }
 
     async def list_approvals(self, request: Request) -> Response:
+        self._expiry.announce()
         items: list[JsonValue] = [
             approval_json(r, self._redactor) for r in self._approvals.pending()
         ]
@@ -187,6 +192,7 @@ class OperatorApi:
 
     def _resolve(self, request: Request, action: Callable[[str], ApprovalRequest]) -> Response:
         approval_id = str(request.path_params["approval_id"])
+        self._expiry.announce()  # an answer that comes too late follows the expiry
         try:
             resolved = action(approval_id)
         except LookupError:
