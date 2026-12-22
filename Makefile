@@ -19,8 +19,8 @@ SOAK_SECS ?= 60
 .PHONY: help sync check-fast check full lint-py text-lint fmt typecheck imports hook-test test-fast \
         test-cov dup web-lint web-typecheck web-test web-build web-size web-smoke doctor \
         test-full e2e mutants perf lighthouse bench-replay pip-audit npm-audit audit-crash soak \
-        bench-smoke bench-dev bench-project bench-regen keys-check screenshots spike \
-        scripts-test mutants-check gate-status soak-short audits
+        bench-smoke bench-dev bench-project bench-regen keys-check keys-set screenshots spike \
+        scripts-test secret-scan mutants-check gate-status soak-short audits
 
 help: ## list targets
 	@awk 'BEGIN {FS = ":.*## "} /^[a-z][a-z0-9-]*:.*## / {printf "  %-16s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -31,8 +31,8 @@ sync: ## install Python and web dependencies from the lockfiles
 
 # ---- gates -------------------------------------------------------------------
 
-FAST := lint-py text-lint typecheck imports hook-test scripts-test mutants-check web-lint \
-        web-typecheck test-fast
+FAST := lint-py text-lint typecheck imports hook-test secret-scan scripts-test mutants-check \
+        web-lint web-typecheck test-fast
 
 check-fast: ## lint, types, imports, unit tests (< 60 s); the steps run in parallel
 	$(MAKE) --no-print-directory -j4 --output-sync=target $(FAST)
@@ -68,6 +68,9 @@ text-lint: ## public text: no em dashes, emoji, marketing words or tool mentions
 
 hook-test: ## the commit-msg hook rejects what it must
 	$(RUN) python scripts/test_commit_msg_hook.py
+
+secret-scan: ## key shapes and private key headers in tracked and untracked files (SCAN=history: all refs)
+	$(RUN) python scripts/secret_scan.py $(or $(SCAN),tree)
 
 scripts-test: ## unit tests of the build scripts (gate driver, worker count, property counts)
 	HYPOTHESIS_PROFILE=fast $(PYTEST) scripts/tests
@@ -172,6 +175,9 @@ npm-audit: ## known vulnerabilities in the web lockfile (reported, not fatal)
 
 keys-check: ## which providers are configured (key names only), Ollama reachability, quota left today
 	$(RUN) python -m provgate_bench.keys_check
+
+keys-set: ## PROVIDER=name: store that provider's key from a hidden prompt in the env file
+	@$(RUN) python -m provgate_bench.keys_set '$(PROVIDER)'
 
 bench-smoke: ## smoke tier on every row (MODEL=provider:model picks the column)
 	$(RUN) python -m provgate_bench.run --tier smoke $(MODEL_ARG)

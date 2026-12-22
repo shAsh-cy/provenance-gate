@@ -1,9 +1,11 @@
-"""Persistent spend ledger per provider, model and quota day, with atomic JSON writes.
+"""Persistent spend ledger per provider project, model and quota day, with atomic JSON writes.
 
 Responsibility: remember how many requests and tokens were sent to each
 provider and model on each quota day (the provider's reset rule decides the
 day), the requests of the last minute, and which provider and model pairs are
-marked exhausted for a day. Every change is written to disk atomically before
+marked exhausted for a day. Spend is counted per provider and project name
+(``project`` in ``configs/providers.toml``), never per API key, so rotating a
+key does not reset a count. Every change is written to disk atomically before
 the call returns, so a killed process loses nothing it has recorded. It must
 not decide whether a request may be sent (that is ``quota``) and must not read
 the clock other than through the injected Clock.
@@ -76,11 +78,11 @@ class _LedgerFile(BaseModel):
 
     schema_: str = Field(default=LEDGER_SCHEMA, alias="schema")
     spend: dict[str, dict[str, dict[str, DaySpend]]] = Field(default_factory=dict)
-    """provider -> model -> quota day -> spend."""
+    """account -> model -> quota day -> spend. See ``Ledger._account``."""
     recent: dict[str, dict[str, list[tuple[float, int]]]] = Field(default_factory=dict)
-    """provider -> model -> (epoch seconds, tokens) of requests in the last minute."""
+    """account -> model -> (epoch seconds, tokens) of requests in the last minute."""
     exhausted: dict[str, dict[str, str]] = Field(default_factory=dict)
-    """provider -> model -> quota day on which it was marked exhausted."""
+    """account -> model -> quota day on which it was marked exhausted."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -109,11 +111,16 @@ class Ledger:
         except (OSError, ValidationError) as exc:
             raise LedgerError(f"cannot read ledger {self._path.name}") from exc
 
+    def _account(self, provider: str) -> str:
+        """``provider/project``, or the provider's name alone when no project is configured."""
+        project = self._catalog.project(provider)
+        return f"{provider}/{project}" if project else provider
+
     def day(self, provider: str) -> str:
         return quota_day(self._clock.now(), self._catalog.zone(provider))
 
     def today(self, provider: str, model: str) -> DaySpend:
-        days = self._data.spend.get(provider, {}).get(model, {})
+        days = self._data.spend.get(self._account(provider), {}).get(model, {})
         return days.get(self.day(provider), DaySpend())
 
     def window(self, provider: str, model: str) -> Window:
@@ -124,30 +131,30 @@ class Ledger:
 
     def _recent(self, provider: str, model: str) -> list[tuple[float, int]]:
         cutoff = self._clock.now() - WINDOW_SECONDS
-        events = self._data.recent.get(provider, {}).get(model, [])
+        events = self._data.recent.get(self._account(provider), {}).get(model, [])
         return [(ts, tokens) for ts, tokens in events if ts > cutoff]
 
     def add(self, provider: str, model: str, usage: Usage) -> None:
-        days = self._data.spend.setdefault(provider, {}).setdefault(model, {})
+        days = self._data.spend.setdefault(self._account(provider), {}).setdefault(model, {})
         day = self.day(provider)
         days[day] = days.get(day, DaySpend()).plus(usage)
         recent = self._recent(provider, model)
         recent.append((self._clock.now(), usage.input_tokens + usage.output_tokens))
-        self._data.recent.setdefault(provider, {})[model] = recent
+        self._data.recent.setdefault(self._account(provider), {})[model] = recent
         self._save()
 
     def mark_exhausted(self, provider: str, model: str) -> None:
-        self._data.exhausted.setdefault(provider, {})[model] = self.day(provider)
+        self._data.exhausted.setdefault(self._account(provider), {})[model] = self.day(provider)
         self._save()
 
     def is_exhausted(self, provider: str, model: str) -> bool:
-        marked = self._data.exhausted.get(provider, {}).get(model)
+        marked = self._data.exhausted.get(self._account(provider), {}).get(model)
         return marked == self.day(provider)
 
     def spent(self) -> list[tuple[str, str]]:
-        """Every provider and model pair the ledger has seen, sorted."""
-        pairs = {(p, m) for p, models in self._data.spend.items() for m in models}
-        pairs |= {(p, m) for p, models in self._data.exhausted.items() for m in models}
+        """Every account and model pair the ledger has seen, sorted."""
+        pairs = {(a, m) for a, models in self._data.spend.items() for m in models}
+        pairs |= {(a, m) for a, models in self._data.exhausted.items() for m in models}
         return sorted(pairs)
 
     def _save(self) -> None:

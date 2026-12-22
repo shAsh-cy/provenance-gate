@@ -4,6 +4,10 @@
 # the name is recorded here; values are never committed. An empty value means
 # the provider is unavailable.
 #
+# project (optional) names the provider project the key belongs to. The quota
+# ledger counts per provider and project, never per key: a new key of the same
+# project keeps the count. Change it only when the key moves to another project.
+#
 # reset is the time zone whose midnight starts a new quota day.
 # use: "dev" (benchmark columns), "smoke" (smoke runs and small experiments
 # only) or "none" (never called).

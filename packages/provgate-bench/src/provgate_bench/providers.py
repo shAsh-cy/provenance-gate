@@ -67,6 +67,8 @@ class Provider(_Frozen):
     use: Literal["dev", "smoke", "none"]
     api: WireName = "openai"
     model_settings: dict[str, ModelConfig] = {}
+    project: str = ""
+    """The provider project the key belongs to; the ledger counts per provider and project."""
     note: str = ""
 
     def zone(self) -> ZoneInfo:
@@ -146,6 +148,10 @@ class Catalog:
 
     def enforced_limits(self, provider: str, model: str) -> Limits:
         return self.published_limits(provider, model).scaled(self.margin)
+
+    def project(self, provider: str) -> str:
+        """The configured project name; empty when none is set or the provider is unknown."""
+        return self.provider(provider).project if self.has_provider(provider) else ""
 
     def zone(self, provider: str) -> ZoneInfo:
         if self.has_provider(provider):

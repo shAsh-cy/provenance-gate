@@ -14,7 +14,7 @@ Python 3.13 is managed by uv. Node 24 or later.
 
 | Target | What it runs | Budget |
 |---|---|---|
-| `make check-fast` | ruff (lint, format), mypy strict, import-linter, commit hook test, unit tests of `scripts/`, `git apply --check` of every mutant patch, ESLint, tsc, unit tests without coverage | under 60 s |
+| `make check-fast` | ruff (lint, format), mypy strict, import-linter, commit hook test, secret scan of the whole tree (the `pre-commit` hook scans staged content), unit tests of `scripts/`, `git apply --check` of every mutant patch, ESLint, tsc, unit tests without coverage | under 60 s |
 | `make check` | `check-fast` plus all non-e2e tests with branch coverage at least 80% per package and in `web/`, Hypothesis at 200 examples, jscpd under 3%, web build with bundle budgets, Playwright smoke on the static build, `provgate doctor` | |
 | `make full` | `check` plus Hypothesis at 5,000 examples, end-to-end sandbox tests, audit-log crash tests, `make mutants`, `make perf` (5 runs), Lighthouse budgets, bench replay from committed recordings with no network, a gateway soak, `pip-audit`, `npm audit` | |
 

@@ -1,0 +1,4 @@
+#!/bin/sh
+# Refuses a commit whose staged content holds a key shape (scripts/secret_scan.py).
+# Only the path, the line and the shape are printed, never the matched text.
+exec python3 "$(dirname "$0")/../scripts/secret_scan.py" staged
