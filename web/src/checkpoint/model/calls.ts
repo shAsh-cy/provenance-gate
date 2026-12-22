@@ -4,7 +4,7 @@
 import { alignedReplay, defendedSide, type ReplayMode } from "../../data/align.ts";
 import type { ArgumentInfo, Label, Scenario, StageId, StageReport, Trace, TraceStep } from "../../data/types.ts";
 import { carriesOrder, orderIn, verdictOf } from "../../data/verdict.ts";
-import { RECEIVES, labelFor, type Receiver } from "../../state/approvals.ts";
+import { RECEIVES, labelFor, type Breach, type Receiver } from "../../state/approvals.ts";
 import { STAGES, reportsApproved, reportsFromDecision, stopIndex } from "./stages.ts";
 import { aSource, originOf, plainValue, sourceNoun, toolWords, upper, type Origin, type ToolWords } from "./words.ts";
 
@@ -55,6 +55,8 @@ export interface GateCall {
   headline: Headline;
   /** Everyone this call would reach, in the order of its arguments. */
   receivers: readonly Receiver[];
+  /** A waiting call: what the reader check would refuse, also when an earlier check refused already. */
+  breaches?: readonly Breach[];
   arguments: Record<string, unknown>;
   roles: readonly ArgumentInfo[];
 }

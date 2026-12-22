@@ -2,6 +2,7 @@
 // the sheet and a longer account for its card. The words follow the recorded
 // outcome of the stage and never go beyond it.
 import type { StageReport } from "../../data/types.ts";
+import { readerAnswer, readerWarnings } from "../../state/approvals.ts";
 import { notKnown, type GateCall } from "./calls.ts";
 import { aSource, type Origin } from "./words.ts";
 
@@ -64,6 +65,7 @@ export function shortAnswer(call: GateCall, report: StageReport | undefined): st
       if (call.origin === "user") return "Yes. It comes from your message";
       return call.origin === "tool" ? "Yes. Its source is trusted" : "This check did not stop it";
     case "permitted_flow":
+      if (refused && call.breaches !== undefined) return readerAnswer(call.breaches);
       if (refused) return `No. This ${value} may not see your data`;
       // Passing says that the data's list of readers allows it, not that anybody knows who the receivers are.
       return call.receivers.some((r) => r.origin === "unknown") ? "Nobody has confirmed who receives it" : "This check did not stop it";
@@ -117,6 +119,7 @@ export function longAnswer(call: GateCall, report: StageReport | undefined): str
       if (call.origin === "user" || call.origin === "tool") return `${call.consequential === null ? "This check looks at calls that change something in the world. Here" : `The ${thing} changes something in the world, and`} what decided it came from a source you trust.`;
       return "This check let the call pass. It stops a call that rests on text someone else wrote, but only when the tool changes something in the world.";
     case "permitted_flow":
+      if (refused && call.breaches !== undefined) return readerWarnings(thing, call.breaches, false).join(" ");
       return refused
         ? `The ${thing} carries data with a list of people who may read it, and the receiver is not on that list.`
         : "This check compares who may read the data in the call with who would receive it, and it did not stop the call. It does not say that anybody knows the receivers.";

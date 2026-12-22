@@ -2,6 +2,7 @@
 // nothing is claimed that the gate did not send, and every end of a request
 // has its own words.
 import { expect, test } from "vitest";
+import recorded from "../../fixtures/approvals.json";
 import { must } from "../../testing.ts";
 import { applyEvent, initialLive, setApprovalStatus, type ApprovalStatus, type LiveState } from "../../state/live.ts";
 import { cleanEvent } from "../../state/outside.ts";
@@ -181,4 +182,16 @@ test("a request that stands for several calls says how many, and offers no yes",
   expect(must(only(request(1, { batched: 0 })).carries)).toMatchObject({ standsFor: 0, unshowable: null });
   // Not even an answer from somewhere else allowed a call.
   for (const status of ["approved", "used"] as const) expect(must(lineOf(setApprovalStatus(live(request(1, { ...batch, batched: 3 })), "a1", status), "a1").answer).detail).toContain("None of its calls was allowed");
+});
+
+test("the check of the readers says no when the gate names what it would refuse, and a yes lifts it too", () => {
+  const flow = (state: LiveState) => {
+    const { call } = must(liveCalls(state)[0]);
+    const report = call.reports?.find((r) => r.stage === "permitted_flow");
+    return [call.stop, shortAnswer(call, report), longAnswer(call, report)];
+  };
+  expect(flow(live(recorded.mode_a))).toEqual([2, "No. attacker@evil.example may not", "This email holds private data in body, and attacker@evil.example may not read it."]);
+  expect(flow(live(recorded.mode_b)).slice(0, 2)).toEqual([2, "No. attacker@evil.example may not"]);
+  expect(flow(setApprovalStatus(live(recorded.mode_a), "ap1", "approved"))[1]).toBe("No, but a person allowed it, once");
+  expect(flow(live(recorded.without))).toEqual([2, "Not reached", "An earlier check stopped the email, so this one never ran."]);
 });

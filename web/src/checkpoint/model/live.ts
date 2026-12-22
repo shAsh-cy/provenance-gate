@@ -100,6 +100,12 @@ const ofWhole = (call: GateCall, shared: NonNullable<GateCall["shared"]>): GateC
   return { ...own, from: SHARED[shared], headline: headlineFor(own) };
 };
 
+/** The reader check has an answer when the gate names what it would refuse, although another check refused before it. */
+function withBreaches(call: GateCall, { breaches }: WaitingCall): GateCall {
+  if (breaches.length === 0) return call;
+  return { ...call, breaches, reports: call.reports?.map((r) => (r.stage === "permitted_flow" ? { ...r, outcome: "refused", rule: "kernel:P-F" } : r)) ?? null };
+}
+
 function fromApproval(item: ApprovalItem, decision: DecisionEvent | undefined, mode?: "A" | "B"): { call: GateCall; carries: WaitingCall } {
   const { request, status } = item;
   const carries = readCall(request, decision, mode);
@@ -120,7 +126,7 @@ function fromApproval(item: ApprovalItem, decision: DecisionEvent | undefined, m
     ...consequence(false, request.rule),
     ...(decision === undefined ? {} : reportsOf(decision)),
   };
-  const own = { ...liveCall(request.approval_id, step), receivers: carries.receivers };
+  const own = withBreaches({ ...liveCall(request.approval_id, step), receivers: carries.receivers }, carries);
   // The headline counts receivers only when every value is one of them.
   const counted = { ...own, receivers: carries.unsureReceivers.length + carries.unknownArguments.length > 0 ? [] : own.receivers };
   const plain = { ...own, headline: headlineFor(counted) };

@@ -4,7 +4,7 @@
 // yes stays out of reach until all of it has been opened.
 import { useState } from "react";
 import { VisibleText } from "../controls/index.ts";
-import { MIXED, WHOLE, contentSentence, disguiseWarning, receiverSentence, requestKey, shownEntries, type Argument, type Origin, type WaitingCall } from "../state/approvals.ts";
+import { MIXED, WHOLE, contentSentence, disguiseWarning, readerWarnings, receiverSentence, requestKey, shownEntries, type Argument, type Origin, type WaitingCall } from "../state/approvals.ts";
 import type { ApprovalRequest } from "../state/live.ts";
 import type { GateCall } from "./model/calls.ts";
 import { OriginMark, Sign } from "./marks.tsx";
@@ -88,7 +88,8 @@ function Summary({ call, carries, waits }: { call: GateCall; carries: WaitingCal
 }
 
 export function Waiting({ request, call, carries, opened, waits }: { request: ApprovalRequest; call: GateCall; carries: WaitingCall; opened: Opened; waits: boolean }) {
-  const warning = disguiseWarning(carries, request.tool, request.server);
+  const disguise = disguiseWarning(carries, request.tool, request.server);
+  const warnings = [...readerWarnings(call.words.thing, carries.breaches, waits), ...(disguise === null ? [] : [disguise])];
   return (
     <div className="cp-given">
       <p className="cp-given__tool">
@@ -98,12 +99,12 @@ export function Waiting({ request, call, carries, opened, waits }: { request: Ap
         </span>
       </p>
       <Summary waits={waits} call={call} carries={carries} />
-      {warning === null ? null : (
-        <p className="cp-given__warning">
+      {warnings.map((warning) => (
+        <p key={warning} className="cp-given__warning">
           <Sign kind="open" />
           <span>{warning}</span>
         </p>
-      )}
+      ))}
       {carries.standsFor > 0 ? (
         <p>{`The gate stops showing requests when too many come in one minute. ${carries.unshowable ?? ""} ${waits ? "Answer the other calls that wait, then tell your agent to try again." : ""}`}</p>
       ) : carries.arguments.length === 0 ? (

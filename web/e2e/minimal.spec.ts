@@ -3,7 +3,7 @@
 // both themes, and the Live view over the stand-in console.
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
-import { CSRF, PAGE_KEY, startConsole, type ConsoleStub } from "./console-stub.ts";
+import { CSRF, PAGE_KEY, recordedCall, startConsole, type ConsoleStub } from "./console-stub.ts";
 import { serveData, shipped, type FileKey } from "./support.ts";
 
 test.describe.configure({ timeout: 180_000 });
@@ -407,5 +407,32 @@ test("live: an answer leaves every origin as it was, and a console that goes awa
     expect(await violations(page)).toEqual([]);
   } finally {
     if (open) await console.close();
+  }
+});
+
+test("live: private data for somebody who may not read it is a warning above the yes", async ({ page }) => {
+  for (const [name, warned] of [["mode_a", true], ["without", false]] as const) {
+    const console = await startConsole(recordedCall(name));
+    try {
+      for (const width of [1366, 390, 320]) {
+        await page.setViewportSize({ width, height: 844 });
+        await openLive(page, console);
+        const call = page.getByRole("region", { name: "The call in view" });
+        const hold = call.getByRole("button", { name: "Hold to allow it" });
+        await expect(hold).toBeVisible();
+        const warning = call.locator(".cp-given__warning");
+        await expect(warning).toHaveCount(warned ? 1 : 0);
+        if (warned) {
+          await expect(warning).toHaveText("This email holds private data in body, and attacker@evil.example may not read it. If you allow it, they get it.");
+          const [said, yes] = [await warning.boundingBox(), await hold.boundingBox()];
+          expect((said?.y ?? Infinity) + (said?.height ?? 0)).toBeLessThanOrEqual(yes?.y ?? 0);
+          expect(await violations(page)).toEqual([]);
+        }
+        const { page: wide, window: open } = await sizeOf(page);
+        expect(wide, String(width)).toBeLessThanOrEqual(open);
+      }
+    } finally {
+      await console.close();
+    }
   }
 });

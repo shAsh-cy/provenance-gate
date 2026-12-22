@@ -53,10 +53,10 @@ export function reportsFromDecision(decision: Decision): StageReport[] {
   });
 }
 
-/** The reports of a call that a person allowed: the yes stands in for the check that refused it (ADR 0078). What the later checks said is not in this record, so they have no report. */
+/** The reports of a call that a person allowed: the yes stands in for every check that refused it (ADR 0078). What the later checks said is not in this record, so they have no report. */
 export function reportsApproved(reports: readonly StageReport[]): StageReport[] {
   const stop = stopIndex(reports);
-  return reports.slice(0, stop + 1).map((r, i) => (i === stop ? { ...r, outcome: "approved" } : r));
+  return reports.filter((r, i) => i <= stop || r.outcome === "refused").map((r) => (r.outcome === "refused" ? { ...r, outcome: "approved" } : r));
 }
 
 /** Index of the sheet that refused the call, or -1. */

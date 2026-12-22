@@ -50,6 +50,18 @@ export interface Receiver {
   origin: Origin;
 }
 
+/** Data in a waiting call that somebody who would get it may not read. The gate names it also when another check has refused the call, because a yes lifts both. */
+export interface Breach {
+  /** The arguments that hold the data, or the whole conversation, or what the agent had read when it chose the call. */
+  from: "arguments" | "conversation" | "choice";
+  /** The arguments, when the gate names them. */
+  names: readonly string[];
+  /** Who may not read it. Null when the tool names no receiver, so that anybody could read it. */
+  receivers: readonly string[] | null;
+  /** The label calls the data private. Otherwise it only names its readers. */
+  secret: boolean;
+}
+
 export interface WaitingCall {
   arguments: readonly Argument[];
   receivers: readonly Receiver[];
@@ -63,6 +75,8 @@ export interface WaitingCall {
   mixed: boolean;
   /** Arguments that neither their name nor the gate tells apart from a receiver. */
   unknownArguments: readonly string[];
+  /** What the reader check would refuse. */
+  breaches: readonly Breach[];
   /** How many calls a summary request stands for, 0 for a request about one exact call. */
   standsFor: number;
 }
@@ -109,11 +123,31 @@ export function followsWhole(request: Pick<ApprovalRequest, "path" | "content_ar
   return none && (request.path ?? []).some((p) => p.source === "context");
 }
 
+/** How the gateway words a step of the reader check (policy/kernel.py). */
+export const EXCLUDES = "readers exclude recipients: ";
+const OPEN = "open-world sink";
+
+function breachesOf(request: Pick<ApprovalRequest, "path">, whole: boolean): Breach[] {
+  const found = new Map<string, Breach>();
+  for (const { source, label, reason } of request.path ?? []) {
+    const open = reason.startsWith(OPEN);
+    if (!open && !reason.startsWith(EXCLUDES)) continue;
+    // In a conversation that is followed as a whole every label is the conversation's.
+    const from = whole || source === "context" ? "conversation" : source.startsWith("arg ") ? "arguments" : "choice";
+    const secret = label.confidentiality !== "public";
+    const key = JSON.stringify([from, secret, reason]);
+    const name = from === "arguments" ? argumentOf(source) : null;
+    const names = [...(found.get(key)?.names ?? []), ...(name === null ? [] : [visible(name)])];
+    found.set(key, { from, names: [...new Set(names)], receivers: open ? null : reason.slice(EXCLUDES.length).split(", "), secret });
+  }
+  return [...found.values()];
+}
+
 /** Read a request for a person: every argument with its value, shape and recorded origin. */
 export function readCall(request: ApprovalRequest, decision?: DecisionEvent, mode?: "A" | "B"): WaitingCall {
   const sent = request.sent ?? null;
   const standsFor = request.batched ?? 0;
-  const nothing = { arguments: [], receivers: [], unsureReceivers: [], unknownArguments: [], whole: false, mixed: false, standsFor };
+  const nothing = { arguments: [], receivers: [], unsureReceivers: [], unknownArguments: [], whole: false, mixed: false, breaches: [], standsFor };
   if (standsFor > 0) return { ...nothing, unshowable: standsFor === 1 ? "The gate does not say what was in it." : "The gate does not say what was in them." };
   if (sent === null) return { ...nothing, unshowable: "The gate sent no arguments with this request." };
   const written = request.content_args ?? [];
@@ -158,7 +192,7 @@ export function readCall(request: ApprovalRequest, decision?: DecisionEvent, mod
           : request.cut === true
             ? "The name of this tool or its server is too long to show here."
             : null;
-  return { arguments: all.sort((a, b) => rank(a) - rank(b)), receivers, unsureReceivers, unknownArguments, unshowable, whole, mixed, standsFor };
+  return { arguments: all.sort((a, b) => rank(a) - rank(b)), receivers, unsureReceivers, unknownArguments, unshowable, whole, mixed, breaches: breachesOf(request, whole), standsFor };
 }
 
 /** What is known about the origins when the gate follows the whole conversation. */
@@ -170,6 +204,40 @@ function listed(names: readonly string[]): string {
   const short = names.map((n) => (n.length > 40 ? `${n.slice(0, 39)}…` : n));
   const said = short.length > 4 ? [...short.slice(0, 3), `${String(short.length - 3)} more`] : short;
   return said.length < 2 ? said.join("") : `${said.slice(0, -1).join(", ")} and ${said.at(-1) ?? ""}`;
+}
+
+/** The gateway's word for a receiver that it could not read. */
+const UNREAD = "<unparsed>";
+const BREACHES = 3;
+
+function breachSentence({ from, names, receivers, secret }: Breach, thing: string, waits: boolean): string {
+  const data = secret ? "private data" : "data with named readers";
+  const who = receivers === null ? null : listed(receivers.map((r) => (r === UNREAD ? "a receiver that the gate could not read" : r)));
+  const then = (words: string) => (waits ? ` If you allow it, they ${words}.` : "");
+  if (from === "conversation")
+    return who === null
+      ? `This conversation holds ${data}, and anybody could read what this ${thing} sends. The gate cannot tell whether it carries some of that data.`
+      : `This conversation holds ${data} that ${who} may not read, and the gate cannot tell whether this ${thing} carries some of it.${then("may get it")}`;
+  if (from === "choice") {
+    const led = `${data.charAt(0).toUpperCase()}${data.slice(1)} led to this ${thing}, and`;
+    return who === null ? `${led} anybody could read what it sends.` : `${led} ${who} may not read that data.${then("may learn something about it")}`;
+  }
+  const holds = `This ${thing} holds ${data}${names.length === 0 ? "" : ` in ${listed(names)}`}, and`;
+  return who === null ? `${holds} anybody could read what it sends.` : `${holds} ${who} may not read it.${then("get it")}`;
+}
+
+/** Who would get data that they may not read, one sentence for each kind. */
+export function readerWarnings(thing: string, breaches: readonly Breach[], waits: boolean): string[] {
+  const more = breaches.length - BREACHES;
+  return [...breaches.slice(0, BREACHES).map((b) => breachSentence(b, thing, waits)), ...(more > 0 ? [`The gate gives ${String(more)} more ${more === 1 ? "reason" : "reasons"} of this kind.`] : [])];
+}
+
+/** The same as a short answer to "May they read it?". */
+export function readerAnswer(breaches: readonly Breach[]): string {
+  if (breaches.some((b) => b.receivers === null)) return "No. Anybody could read it";
+  const [one = UNREAD, ...others] = new Set(breaches.flatMap((b) => b.receivers ?? []));
+  if (others.length > 0) return `No. ${String(others.length + 1)} receivers may not`;
+  return one === UNREAD ? "No. The gate could not read who gets it" : `No. ${one.length > 28 ? `${one.slice(0, 27)}…` : one} may not`;
 }
 
 /** Who the call reaches, in one sentence, or null when no argument says it. It counts only what the names or the gate make sure. */

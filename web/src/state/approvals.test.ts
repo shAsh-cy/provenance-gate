@@ -2,8 +2,9 @@
 // recorded origin, and what cannot be shown exactly cannot be allowed here.
 import { expect, test } from "vitest";
 import { parseExact } from "../data/exactJson.ts";
+import recorded from "../fixtures/approvals.json";
 import { must } from "../testing.ts";
-import { answerWords, approveCommand, argumentOf, contentSentence, labelFor, readCall, receiverSentence, requestKey, shownEntries, waitingCalls, type Argument } from "./approvals.ts";
+import { answerWords, approveCommand, argumentOf, contentSentence, labelFor, readCall, readerAnswer, readerWarnings, receiverSentence, requestKey, shownEntries, waitingCalls, type Argument } from "./approvals.ts";
 import type { ApprovalItem, ApprovalRequest, ApprovalStatus } from "./live.ts";
 import { cleanEvent } from "./outside.ts";
 import { joined } from "./visible.ts";
@@ -157,4 +158,49 @@ test("one receiver is only claimed when the page knows what every argument is fo
   // The gate says that this argument is content, so it reaches nobody.
   expect(says({ to: "a@x.example", footer: "x" }, { content_labels: [{ arg: "footer", label: { integrity: "trusted_user", confidentiality: "user", readers: null }, origin: "user" }] })).toBe("This email would go to one receiver");
   expect(says({ forward: "b" })).toBeNull();
+});
+
+/** Requests that the real gateway made (its test harness, both modes), as they arrive. */
+const asked = (name: keyof typeof recorded): ApprovalRequest => {
+  const event = cleanEvent(parseExact(JSON.stringify(recorded[name])));
+  if (event?.type !== "approval_requested") throw new Error("not a request");
+  return event;
+};
+
+test("a person is told who would get data that they may not read, as far as the gate says it", () => {
+  const says = (name: keyof typeof recorded, thing = "email") => {
+    const { breaches } = readCall(asked(name));
+    return [...readerWarnings(thing, breaches, true), readerAnswer(breaches)];
+  };
+  const no = "No. attacker@evil.example may not";
+  expect(says("mode_a")).toEqual(["This email holds private data in body, and attacker@evil.example may not read it. If you allow it, they get it.", no]);
+  expect(says("mode_a_step")).toEqual(["Private data led to this email, and attacker@evil.example may not read that data. If you allow it, they may learn something about it.", no]);
+  expect(says("mode_a_open", "call")).toEqual(["This call holds private data in body, and anybody could read what it sends.", "No. Anybody could read it"]);
+  // In mode B the gate repeats the label of the conversation for every argument, and it is said once, of the conversation.
+  expect(says("mode_b")).toEqual(["This conversation holds private data that attacker@evil.example may not read, and the gate cannot tell whether this email carries some of it. If you allow it, they may get it.", no]);
+  expect(says("mode_b_open", "call")).toEqual(["This conversation holds private data, and anybody could read what this call sends. The gate cannot tell whether it carries some of that data.", "No. Anybody could read it"]);
+  expect(readCall(asked("without")).breaches).toEqual([]);
+  // Nothing is asked of a person any more once the call is over.
+  expect(readerWarnings("email", readCall(asked("mode_a")).breaches, false)).toEqual(["This email holds private data in body, and attacker@evil.example may not read it."]);
+});
+
+test("hostile and many receivers in the gate's reason are written out, cut and counted", () => {
+  const step = (arg: string, receivers: string[], more: object = {}) => ({ source: `arg $['${arg}']`, label: { ...label("trusted_tool"), confidentiality: "secret", ...more }, reason: `readers exclude recipients: ${receivers.join(", ")}` });
+  const call = (...path: object[]) => readCall(request({ to: "a@x.example", body: "x" }, { path })).breaches;
+  const says = (...path: object[]) => readerWarnings("email", call(...path), true);
+  expect(says(step("body", ["pr\u0456ya@x.example\u200b"]))[0]).toContain("pr\u0456[U+0456]ya@x.example[U+200B] may not read it");
+  const many = Array.from({ length: 900 }, (_, i) => `person${String(i)}@x.example`);
+  expect(says(step("body", many))).toEqual(["This email holds private data in body, and person0@x.example, person1@x.example, person2@x.example and 897 more may not read it. If you allow it, they get it."]);
+  expect(readerAnswer(call(step("body", many)))).toBe("No. 900 receivers may not");
+  const long = `${"a".repeat(400)}@x.example`;
+  expect(String(says(step("body", [long]))[0]).length).toBeLessThan(150);
+  expect(readerAnswer(call(step("body", [long]))).length).toBeLessThan(45);
+  // Each argument goes with its own receivers, and equal ones share a sentence.
+  expect(says(step("body", ["a@x.example"]), step("subject", ["a@x.example"]), step("note", ["b@x.example"], { confidentiality: "public" }))).toEqual([
+    "This email holds private data in body and subject, and a@x.example may not read it. If you allow it, they get it.",
+    "This email holds data with named readers in note, and b@x.example may not read it. If you allow it, they get it.",
+  ]);
+  expect(says(...["a", "b", "c", "d", "e"].map((n) => step(n, [`${n}@x.example`]))).at(-1)).toBe("The gate gives 2 more reasons of this kind.");
+  expect(says(step("body", ["<unparsed>"]))[0]).toContain("a receiver that the gate could not read may not read it");
+  expect(readerAnswer(call(step("body", ["<unparsed>"])))).toBe("No. The gate could not read who gets it");
 });

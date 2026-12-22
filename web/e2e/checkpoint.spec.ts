@@ -4,7 +4,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 import { serveData } from "./support.ts";
-import { CSRF, PAGE_KEY, startConsole } from "./console-stub.ts";
+import { CSRF, PAGE_KEY, recordedCall, startConsole } from "./console-stub.ts";
 
 const LAMP = "Move the lamp";
 
@@ -1020,6 +1020,33 @@ test("on a phone every question of the gate shows its answer, closed and open, f
             .toEqual([]);
         }
       }
+    }
+  }
+});
+
+test("live: private data for somebody who may not read it is a warning above the yes, and that check says no", async ({ page }) => {
+  for (const [name, warned] of [["mode_a", true], ["without", false]] as const) {
+    const console = await startConsole(recordedCall(name));
+    try {
+      for (const width of [1366, 390, 320]) {
+        await page.setViewportSize({ width, height: 844 });
+        await ready(page, console.login);
+        await page.locator("#cp-live").scrollIntoViewIfNeeded();
+        const live = page.locator("#cp-live ~ .cp-live-body");
+        const check = live.locator(".gate-label", { hasText: "May they read it?" });
+        await expect(check).toContainText(warned ? "No. attacker@evil.example may not" : "Not reached");
+        const warning = live.locator(".cp-given__warning");
+        await expect(warning).toHaveCount(warned ? 1 : 0);
+        if (warned) {
+          await expect(warning).toHaveText("This email holds private data in body, and attacker@evil.example may not read it. If you allow it, they get it.");
+          const [said, hold] = [await warning.boundingBox(), await live.getByRole("button", { name: "Hold to allow it" }).boundingBox()];
+          expect((said?.y ?? Infinity) + (said?.height ?? 0)).toBeLessThanOrEqual(width > 1000 ? Infinity : (hold?.y ?? 0));
+          expect(await violations(page)).toEqual([]);
+        }
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      }
+    } finally {
+      await console.close();
     }
   }
 });

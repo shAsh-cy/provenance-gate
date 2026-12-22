@@ -5,12 +5,15 @@
 // exactly as they came, for state/approvals.ts to read.
 import { ExactNumber } from "../data/exactJson.ts";
 import type { ContentLabel, FlowStep, GatewayEvent, GatewayLink, Label, StageId, StageOutcome, StageReport } from "../data/types.ts";
+import { EXCLUDES } from "./approvals.ts";
 import { hasHidden, visible } from "./visible.ts";
 
 const NAME = 120;
 const VALUE = 600;
 /** The tool and the server of a waiting call are shown whole, up to this. */
 const WHOLE_NAME = 2000;
+/** A reason that lists receivers is kept whole, so that they can be counted. */
+const RECEIVERS = 200_000;
 const COMMAND = 2000;
 const ITEMS = 40;
 const ID = /^[\w.:-]{1,200}$/;
@@ -56,7 +59,7 @@ function labelOf(value: unknown): Label {
 function pathOf(value: unknown): FlowStep[] {
   return (Array.isArray(value) ? value : []).flatMap((step: unknown) => {
     const from = fields(step);
-    return from === null ? [] : [{ source: path(from.source), label: labelOf(from.label), reason: text(from.reason, VALUE) }];
+    return from === null ? [] : [{ source: path(from.source), label: labelOf(from.label), reason: text(from.reason, path(from.reason).startsWith(EXCLUDES) ? RECEIVERS : VALUE) }];
   });
 }
 

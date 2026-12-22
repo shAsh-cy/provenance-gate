@@ -2,7 +2,7 @@
 // schemas/console.schema.json (ADR 0078) from one origin, with the same
 // headers as the static site. Like the real console it answers nothing without
 // the page key, and no approval without the session's CSRF token.
-import { createReadStream, existsSync } from "node:fs";
+import { createReadStream, existsSync, readFileSync } from "node:fs";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { extname, join, normalize } from "node:path";
@@ -156,3 +156,7 @@ export async function startConsole(...calls: Record<string, unknown>[]): Promise
       }),
   };
 }
+
+const RECORDED = JSON.parse(readFileSync(join(import.meta.dirname, "..", "src", "fixtures", "approvals.json"), "utf8")) as Record<"mode_a" | "without", Record<string, unknown>>;
+/** A request that the real gateway made, for the stub: without the fields of an event, and with time left. */
+export const recordedCall = (name: keyof typeof RECORDED) => Object.fromEntries(Object.entries(RECORDED[name]).filter(([field]) => !["type", "ts", "seq", "expires_at"].includes(field)));
