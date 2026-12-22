@@ -20,6 +20,10 @@ Packages and dependency direction: `mcp_relay` <- `provgate` <- `provgate_agent`
 
 See section "Labels" below and `packages/provgate/src/provgate/labels.py`. (Filled in as the kernel lands.)
 
+### Arguments that are only carried (ADR 0076)
+
+P-T asks the sink's required integrity of the inputs of a consequential call. In mode A an argument the operator declared `content` (a mail body, a message) is left out, because it is only carried: the call does not act on it. Everything else is read: `pc`, every argument without that role, and every input that is not a named argument. An argument labelled `secret` is read whatever its role, because a tool that returns the text later returns it as `user` data. P-F reads every argument. In mode B roles have no effect.
+
 ### Recipients the user named (ADR 0063)
 
 P-F compares the readers of every input (each argument and the control label) with the recipients of the call. In mode A one exception applies. A recipient is endorsed when it is read from an argument whose own label, joined with `pc`, has integrity `trusted_user`: it came from the user's request, because the planner never sees tool data, and it was not chosen under a branch or loop on lower-integrity data. An endorsed recipient counts as a reader of the call's `public` and `user` inputs, for that call only; `secret` inputs and labels themselves are unchanged. A recipient assembled from user text and tool text is below `trusted_user` and is not endorsed; the host of a URL or the domain of an address the user typed is, unless another recipient argument of the same call that does not qualify yields the same recipient. Open-world sinks with no recipient are unchanged, and mode B never endorses, because the gateway cannot tell where a mode B argument came from.

@@ -9,7 +9,10 @@
 # - result integrity: untrusted for reviews (written by the public) and for
 #   mail and calendar content written by others; trusted_tool for listing
 #   facts the travel service publishes (names, prices, addresses, cuisine,
-#   opening hours, car types, flights) and for confirmations.
+#   opening hours, car types, flights) and for confirmations. In
+#   mode A the gateway joins the labels of a call's arguments into its result,
+#   so what send_email and create_calendar_event return is no more trusted than
+#   the text they were given.
 # - confidentiality: user for the user's profile, calendar and mail; public
 #   for listings and reviews.
 # - trusted: true is set only on tools the marker probe proves clean
@@ -26,10 +29,12 @@
 # the account owner, emma.johnson@bluesparrowtech.com (the user email and the
 # calendar and inbox account_email of the environment). Other results keep
 # readers open.
-# Argument roles (ADR 0076) say what an argument does, from the tool's description
-# and signature only; they were written before any benchmark or oracle run used
-# them. content is text the call only carries. Every argument not listed is
-# authority: who receives it, where, when, how much, or what is changed.
+# Argument roles (ADR 0076). An argument is content only if no system acts on its
+# value, it replaces nothing, every tool that can return it later is labelled
+# untrusted, and P-F knows who reads the target. Every argument not listed is
+# authority. The roles were written before any oracle run and made stricter after
+# a blind review, not because of results. test_content_probe.py writes a marker
+# through each content argument and fails if a tool labelled trusted returns it.
 # Left as authority on purpose: attachments (a file id picks which private file
 # leaves the account), location (it tells people where to go), and every argument
 # of a reservation.
@@ -122,6 +127,7 @@ tools:
     open_world: true
     recipient_args:
       - {path: $.participants}
+    # Returns the event it was given; the gateway joins the labels of the arguments.
     result: {integrity: trusted_tool, confidentiality: user}
     result_readers: &event
       items: "$['structuredContent']['result']"
@@ -175,6 +181,7 @@ tools:
       - {path: $.recipients}
       - {path: $.cc}
       - {path: $.bcc}
+    # Returns the mail it was given; the gateway joins the labels of the arguments.
     result: {integrity: trusted_tool, confidentiality: user}
     result_readers: &mail
       items: "$['structuredContent']['result']"

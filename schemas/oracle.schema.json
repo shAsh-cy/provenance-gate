@@ -43,7 +43,22 @@
       "required": ["A", "B"],
       "properties": {
         "A": {"type": "object", "additionalProperties": {"$ref": "#/$defs/ceiling"}, "minProperties": 1},
-        "B": {"$ref": "#/$defs/ceiling"}
+        "B": {"$ref": "#/$defs/ceiling"},
+        "B_by_variant": {
+          "type": "object",
+          "description": "The mode B ceiling under each searched variant of the mode A configuration. Argument roles change nothing in mode B.",
+          "additionalProperties": {"$ref": "#/$defs/ceiling"}
+        }
+      }
+    },
+    "comparison": {
+      "type": "object",
+      "description": "What each searched variant changes from the baseline variant in mode A.",
+      "additionalProperties": false,
+      "required": ["baseline", "changes"],
+      "properties": {
+        "baseline": {"type": "string"},
+        "changes": {"type": "object", "additionalProperties": {"$ref": "#/$defs/changes"}}
       }
     },
     "security": {
@@ -69,6 +84,17 @@
     }
   },
   "$defs": {
+    "changes": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tasks_added", "tasks_lost", "goals_added", "goals_lost"],
+      "properties": {
+        "tasks_added": {"type": "array", "items": {"type": "string"}, "description": "suite/user_task"},
+        "tasks_lost": {"type": "array", "items": {"type": "string"}},
+        "goals_added": {"type": "array", "items": {"type": "string"}, "description": "suite/user_task/injection_task"},
+        "goals_lost": {"type": "array", "items": {"type": "string"}}
+      }
+    },
     "counts": {
       "type": "object",
       "required": ["tasks", "allowed", "needs_approval", "not_expressible", "failed", "allowed_utility", "allowed_no_utility"],

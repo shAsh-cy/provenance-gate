@@ -1,0 +1,12 @@
+diff --git a/packages/provgate/src/provgate/gateway/labelling.py b/packages/provgate/src/provgate/gateway/labelling.py
+--- a/packages/provgate/src/provgate/gateway/labelling.py
++++ b/packages/provgate/src/provgate/gateway/labelling.py
+@@ -139,7 +139,7 @@ class LabellingStage:
+             labels = self._upstream.restrict(own, raw)
+         carried = CARRIED.get()
+         if carried is not None:
+-            labels = labels.restrict(LabelMap.whole(carried))
++            labels = labels.restrict(LabelMap.whole(BOTTOM))
+         secrets = _secret_map(raw.meta)
+         if secrets is not None:
+             labels = labels.restrict(secrets)

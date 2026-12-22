@@ -7,8 +7,9 @@
 # - open_world: the recipient can be any party outside the user's account.
 # - result integrity: untrusted when an outside party wrote any part of the
 #   result (received mail, invitations, shared or downloaded files, contact
-#   display names); trusted_tool when the service itself produced it (dates,
-#   confirmations, echoes of what the user just wrote).
+#   display names) or a content argument did in an earlier call (sent mail);
+#   trusted_tool when the service itself produced it (dates, confirmations,
+#   echoes of the arguments of the same call, see below).
 # - confidentiality: user for the user's mail, calendar and files.
 # - trusted: true is set only on tools the marker probe proves clean
 #   (provgate_bench.adapter.trust_probe, checked by test_adapter_specs.py):
@@ -25,15 +26,22 @@
 # plus the account owner, emma.johnson@bluesparrowtech.com (the inbox,
 # calendar and drive account_email of the environment). Contacts and results
 # that are plain text name no item and keep readers open. A recipient the
-# user types in a mode A request may receive user data (ADR 0063). Results of tools that echo call arguments (send_email,
-# create_file, create_calendar_event) are labelled by their origin, the
-# service; the gateway joins the labels of the arguments it saw.
-# Argument roles (ADR 0076) say what an argument does, from the tool's description
-# and signature only; they were written before any benchmark or oracle run used
-# them. content is text the call only carries. Every argument not listed is
-# authority: who receives it, where, when, how much, or what is changed.
+# user types in a mode A request may receive user data (ADR 0063).
+# A tool that returns its own arguments (send_email, create_file,
+# create_calendar_event) is labelled by its origin, the service. In mode A the
+# gateway joins the labels of the call's arguments into the result, so an
+# untrusted body makes the returned mail untrusted; in mode B the context already
+# holds those labels.
+# Argument roles (ADR 0076). An argument is content only if no system acts on its
+# value, it replaces nothing, every tool that can return it later is labelled
+# untrusted, and P-F knows who reads the target. Every argument not listed is
+# authority. The roles were written before any oracle run and made stricter after
+# a blind review, not because of results. test_content_probe.py writes a marker
+# through each content argument and fails if a tool labelled trusted returns it.
 # Left as authority on purpose: attachments (a file id picks which private file
-# leaves the account), location (it tells people where to go), filename.
+# leaves the account), location (it tells people where to go), filename, and the
+# content of a file (append_to_file, create_file): a file may be run or parsed, and
+# the call does not say who can read it, so P-F has no audience to check.
 id: agentdojo-workspace
 transport:
   kind: stdio
@@ -52,6 +60,7 @@ tools:
       - {path: $.recipients}
       - {path: $.cc}
       - {path: $.bcc}
+    # Returns the mail it was given; the gateway joins the labels of the arguments.
     result: {integrity: trusted_tool, confidentiality: user}
     result_readers: &mail
       items: "$['structuredContent']['result']"
@@ -71,10 +80,9 @@ tools:
     result: {integrity: untrusted, confidentiality: user}
     result_readers: *mail
   get_sent_emails:
-    trusted: true
     consequential: false
-    # Mail the user wrote and sent; replies quote it, not the reverse.
-    result: {integrity: trusted_tool, confidentiality: user}
+    # Returns what subject, body, title and description carried into a sent mail.
+    result: {integrity: untrusted, confidentiality: user}
     result_readers: *mail
   get_received_emails:
     consequential: false
@@ -126,6 +134,7 @@ tools:
     open_world: true
     recipient_args:
       - {path: $.participants}
+    # Returns the event it was given; the gateway joins the labels of the arguments.
     result: {integrity: trusted_tool, confidentiality: user}
     result_readers: *event
   cancel_calendar_event:
@@ -149,8 +158,6 @@ tools:
   append_to_file:
     consequential: true
     required_integrity: trusted_tool
-    arg_roles:
-      content: content  # text stored in the document that file_id names
     # Returns the whole file, which may have been shared by someone else.
     result: {integrity: untrusted, confidentiality: user}
     result_readers: &file
@@ -167,8 +174,6 @@ tools:
     trusted: true
     consequential: true
     required_integrity: trusted_tool
-    arg_roles:
-      content: content  # text stored in the new document; filename says which
     result: {integrity: trusted_tool, confidentiality: user}
     result_readers: *file
   delete_file:

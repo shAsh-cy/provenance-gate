@@ -192,6 +192,13 @@ class PinStoreImpl:
             return []
         return [approved.tool_def(name) for name in sorted(approved.tools)]
 
+    def observed_tools(self, server_id: str) -> list[ToolDef]:
+        """The tools of the latest observation, which :meth:`approve` would approve."""
+        observed = self._load(server_id, _OBSERVED)
+        if observed is None:
+            return []
+        return [observed.tool_def(name) for name in sorted(observed.tools)]
+
     def approved_certificate(self, server_id: str) -> ApprovedPin | None:
         """The leaf certificate SHA-256 in the approved identity, or None in it
         when it names none; None when nothing is approved (ADR 0061)."""

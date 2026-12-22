@@ -9,7 +9,8 @@ Responsibility:
   beforehand; it can only add restrictions anyway).
 - ``LabellingStage``: compute the gateway's own label map with the tool's
   labeler, combine it with upstream labels (restrict only, unless the tool is
-  pinned and its server has ``trust_labels``), label redacted paths
+  pinned and its server has ``trust_labels``), restrict it in mode A with the
+  labels of the call's arguments, which the server may return, label redacted paths
   ``secret``, lower everything to ``untrusted`` if the tool is not pinned,
   replace upstream label keys in ``_meta`` with our encodings (fides-gateway
   convention and Agent Framework ``ifc``), join the result into the mode B
@@ -32,7 +33,7 @@ from provgate import wire
 from provgate.codecs.agent_framework import IFC_KEY
 from provgate.codecs.base import LabelCodec
 from provgate.codecs.sep1913 import META_KEY as SEP_META_KEY
-from provgate.gateway.modes import ControlLabels
+from provgate.gateway.modes import CARRIED, ControlLabels
 from provgate.gateway.recorder import Recorder
 from provgate.gateway.upstream_labels import UpstreamLabels, strip_keys
 from provgate.jsonpath import JsonPathError, format_path, parse
@@ -136,6 +137,9 @@ class LabellingStage:
             labels = self._upstream.trusting(own, raw)
         else:
             labels = self._upstream.restrict(own, raw)
+        carried = CARRIED.get()
+        if carried is not None:
+            labels = labels.restrict(LabelMap.whole(carried))
         secrets = _secret_map(raw.meta)
         if secrets is not None:
             labels = labels.restrict(secrets)

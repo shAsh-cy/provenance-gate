@@ -8,10 +8,11 @@ never import this module.
 from __future__ import annotations
 
 from collections.abc import Sequence
+from typing import Any
 
 from hypothesis import strategies as st
 
-from provgate.config import ArgRole
+from provgate.config import ArgRole, ToolSpec
 from provgate.jsonpath import Path
 from provgate.labelmap import LabelMap
 from provgate.labels import ANY, Confidentiality, Integrity, Label, Readers
@@ -44,6 +45,21 @@ def arg_roles(names: Sequence[str]) -> st.SearchStrategy[dict[str, ArgRole]]:
     content, declared authority, or not declared (which means authority, ADR 0076)."""
     roles: st.SearchStrategy[ArgRole] = st.sampled_from(["content", "content", "authority"])
     return st.dictionaries(st.sampled_from(list(names)), roles, max_size=len(names))
+
+
+def _with_audience(fields: dict[str, Any]) -> ToolSpec:
+    known = fields["recipient_args"] or fields["open_world"] or not fields["consequential"]
+    if not known:
+        roles = {n: role for n, role in fields["arg_roles"].items() if role != "content"}
+        fields = {**fields, "arg_roles": roles}
+    return ToolSpec(**fields)
+
+
+def tool_specs(**fields: st.SearchStrategy[Any]) -> st.SearchStrategy[ToolSpec]:
+    """Specs from strategies for ``consequential``, ``recipient_args``, ``open_world``,
+    ``arg_roles`` and any other field. A drawn ``content`` role is left out where the config
+    refuses it: a consequential tool that does not say who reads the call (ADR 0076)."""
+    return st.fixed_dictionaries(fields).map(_with_audience)
 
 
 json_scalars = st.one_of(

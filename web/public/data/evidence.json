@@ -13,13 +13,13 @@
     "floor_transport": "stdio"
   },
   "mutants": {
-    "caught": 17,
-    "total": 17
+    "caught": 23,
+    "total": 23
   },
   "property_tests": {
     "examples_per_property": 200,
-    "properties": 87,
-    "tests": 1254
+    "properties": 93,
+    "tests": 1322
   },
   "sandbox": [
     {

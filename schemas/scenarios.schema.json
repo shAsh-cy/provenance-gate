@@ -135,6 +135,10 @@
           "default": {
             "type": "boolean",
             "description": "The scenario shown when none is chosen; at most one."
+          },
+          "mode_b_note": {
+            "type": "string",
+            "description": "Text to show beside the right (mode B) run, such as that the user's own call is refused there too."
           }
         }
       }

@@ -19,7 +19,7 @@ from provgate.labelmap import LabelMap
 from provgate.labels import BOTTOM, Confidentiality, Integrity, Label, Readers, public
 from provgate.policy.cedar import CedarLayer, load_policies
 from provgate.policy.engine import PolicyEngineImpl
-from provgate.policy.kernel import Kernel
+from provgate.policy.kernel import Kernel, compile_sink
 from provgate.ports import Decision
 from provgate.secrets.redactor import Redactor
 
@@ -123,7 +123,12 @@ async def test_an_approved_call_reports_the_approval_and_names_its_content() -> 
     labels = meta(to=UNTRUSTED, body=UNTRUSTED)
     denied = await h.call("m", "send", {"to": "bob", "body": "x"}, meta=labels)
     approval = str(denied.meta[wire.APPROVAL_REQUEST])
-    assert approval_json(h.broker.items[approval], Redactor(()))["content_args"] == ["body"]
+    shown = approval_json(h.broker.items[approval], Redactor(()))
+    assert shown["content_args"] == ["body"]
+    carried = [{"arg": "body", "label": label_json(UNTRUSTED), "origin": "outside"}]
+    assert shown["content_labels"] == carried
+    sent_to = [{"arg": "to", "label": label_json(UNTRUSTED), "origin": "outside"}]
+    assert shown["authority_labels"] == sent_to
     h.broker.approve(approval)
     retry = {**labels, wire.APPROVAL_ID: approval}
     assert not (await h.call("m", "send", {"to": "bob", "body": "x"}, meta=retry)).is_error
@@ -135,6 +140,10 @@ async def test_an_approved_call_reports_the_approval_and_names_its_content() -> 
         events.append(event)
     (requested,) = [e for e in events if e["type"] == "approval_requested"]
     assert requested["content_args"] == ["body"]
+    assert requested["content_labels"] == carried
+    assert requested["authority_labels"] == sent_to
+    asked = next(e for e in events if e["type"] == "decision")
+    assert requested["decision_id"] == shown["decision_id"] == asked["decision_id"]
     found = outcomes([e for e in events if e["type"] == "decision"][-1])
     assert found == {
         "pin": "passed",
@@ -225,3 +234,153 @@ async def test_content_labels_may_be_nested_in_the_argument() -> None:
     moved = {**entries, "$['arguments']['to'][0]": UNTRUSTED}
     arguments = {"to": ["bob"], "body": {"text": "x", "title": "y"}}
     assert (await h.call("m", "send", arguments, meta=_labelled(moved))).is_error
+
+
+async def test_an_approval_shows_the_label_of_trusted_content_too() -> None:
+    """A private body is what the person approves, whoever wrote it."""
+    h = harness()
+    denied = await h.call(
+        "m", "send", {"to": "bob", "body": "x"}, meta=meta(to=UNTRUSTED, body=ALICE_ONLY)
+    )
+    shown = approval_json(h.broker.items[str(denied.meta[wire.APPROVAL_REQUEST])], Redactor(()))
+    assert shown["content_args"] == []
+    assert shown["content_labels"] == [
+        {"arg": "body", "label": label_json(ALICE_ONLY), "origin": "user"}
+    ]
+
+
+async def test_a_secret_used_as_an_argument_name_is_written_nowhere() -> None:
+    secret = "sk-argument-name-99"
+    engine = PolicyEngineImpl(
+        Kernel("A"), CedarLayer(load_policies(ROOT / "policies"), "A"), CONFIG.policy
+    )
+    h = build_harness(CONFIG, (secret,), policy=engine)
+    h.pin("m", [tool_def("send"), tool_def("post")])
+    subscription = h.events.subscribe()
+    arguments: JsonObject = {"to": "bob", "body": "x", secret: "x"}
+    labels = meta(to=BOTTOM, body=BOTTOM, **{secret: UNTRUSTED})
+    denied = await h.call("m", "send", arguments, meta=labels)
+    assert denied.is_error
+    allowed = await h.call("m", "send", arguments, meta=meta(to=BOTTOM, **{secret: BOTTOM}))
+    assert not allowed.is_error
+    events = []
+    while subscription.pending():
+        events.append(await subscription.next(0))
+    assert any(isinstance(e, dict) and e["type"] == "approval_requested" for e in events)
+    assert secret not in json.dumps(events)
+    assert secret not in json.dumps(h.audit.records)
+
+
+async def test_the_audit_record_names_the_sink_that_decided() -> None:
+    h = harness()
+    assert not (await h.call("m", "send", {"to": "bob"}, meta=meta(to=BOTTOM))).is_error
+    (record,) = [body for kind, body in h.audit.records if kind == "decision"]
+    spec = CONFIG.servers[0].tools["send"]
+    assert record["sink_digest"] == compile_sink(spec).digest
+    without = spec.model_copy(update={"arg_roles": {}})
+    assert record["sink_digest"] != compile_sink(without).digest
+
+
+NEAR_NAMES = ["Body", "BODY", "body ", "bodyguard", "bod", "b\u043edy", "body.x"]
+
+
+@pytest.mark.parametrize("name", NEAR_NAMES)
+async def test_a_name_close_to_a_content_argument_is_authority(name: str) -> None:
+    h = harness()
+    labels = meta(to=BOTTOM, body=UNTRUSTED, **{name: UNTRUSTED})
+    result = await h.call("m", "send", {"to": "bob", "body": "x", name: "x"}, meta=labels)
+    assert result.is_error
+    assert h.upstream.calls == []
+
+
+async def test_a_label_for_a_meta_the_call_does_not_have_explains_nothing() -> None:
+    """The root is untrusted; blaming a ``_meta`` that is not there must not clear it."""
+    entries = {
+        "$": UNTRUSTED,
+        "$['_meta']['note']": UNTRUSTED,
+        "$['arguments']['to']": BOTTOM,
+        "$['arguments']['body']": BOTTOM,
+    }
+    h = harness()
+    result = await h.call("m", "send", {"to": "bob", "body": "x"}, meta=_labelled(entries))
+    assert result.is_error
+    assert h.upstream.calls == []
+
+
+@pytest.mark.parametrize(
+    ("integrity", "origin"),
+    [
+        (Integrity.TRUSTED_USER, "user"),
+        (Integrity.TRUSTED_TOOL, "trusted_tool"),
+        (Integrity.UNTRUSTED, "outside"),
+    ],
+)
+async def test_the_origin_of_content_follows_its_integrity(
+    integrity: Integrity, origin: str
+) -> None:
+    h = harness()
+    labels = meta(to=UNTRUSTED, body=public(integrity))
+    denied = await h.call("m", "send", {"to": "bob", "body": "x"}, meta=labels)
+    shown = approval_json(h.broker.items[str(denied.meta[wire.APPROVAL_REQUEST])], Redactor(()))
+    (body,) = shown["content_labels"]
+    assert isinstance(body, dict)
+    assert body["origin"] == origin
+
+
+async def test_a_secret_used_as_a_reader_name_is_written_nowhere() -> None:
+    secret = "sk-reader-name-99"
+    engine = PolicyEngineImpl(
+        Kernel("A"), CedarLayer(load_policies(ROOT / "policies"), "A"), CONFIG.policy
+    )
+    h = build_harness(CONFIG, (secret,), policy=engine)
+    h.pin("m", [tool_def("send"), tool_def("post")])
+    subscription = h.events.subscribe()
+    private = Label(Integrity.TRUSTED_TOOL, Confidentiality.USER, Readers.of("bob", secret))
+    arguments: JsonObject = {"to": "bob", "body": "x"}
+    denied = await h.call("m", "send", arguments, meta=meta(private, to=UNTRUSTED, body=private))
+    assert denied.is_error
+    allowed = await h.call("m", "send", arguments, meta=meta(private, to=BOTTOM, body=private))
+    assert not allowed.is_error
+    typed = await h.call(
+        "m", "send", {"to": "eve", "body": "x"}, meta=meta(to=BOTTOM, body=private)
+    )
+    assert not typed.is_error, "the user typed the recipient, which writes a declassify record"
+    events = []
+    while subscription.pending():
+        event = await subscription.next(0)
+        VALIDATOR.validate(event)
+        events.append(event)
+    kinds = {e["type"] for e in events if isinstance(e, dict)}
+    assert {"decision", "label", "approval_requested"} <= kinds
+    assert "declassify" in h.audit.kinds()
+    approvals = [approval_json(item, Redactor((secret,))) for item in h.broker.items.values()]
+    for written in (events, h.audit.records, approvals):
+        assert secret not in json.dumps(written)
+        assert "bob" in json.dumps(written)
+
+
+async def test_an_approval_lists_every_named_argument_and_no_other_input() -> None:
+    """An argument nobody declared a role for is shown; the forwarded ``_meta`` is not one."""
+    h = harness()
+    entries = {
+        "$": UNTRUSTED,
+        "$['arguments']['to']": public(Integrity.TRUSTED_TOOL),
+        "$['arguments']['cc']": UNTRUSTED,
+        "$['arguments']['body']": BOTTOM,
+        "$['_meta']['note']": UNTRUSTED,
+    }
+    arguments: JsonObject = {"to": "bob", "cc": "eve", "body": "x"}
+    denied = await h.call("m", "send", arguments, meta={**_labelled(entries), "note": "n"})
+    shown = approval_json(h.broker.items[str(denied.meta[wire.APPROVAL_REQUEST])], Redactor(()))
+    origins = [(a["arg"], a["origin"]) for a in shown["authority_labels"]]
+    assert origins == [("cc", "outside"), ("to", "trusted_tool")]
+
+
+async def test_a_secret_argument_name_is_redacted_in_an_approval() -> None:
+    h = harness()
+    arguments: JsonObject = {"to": "bob", "sk-name-99": "x"}
+    denied = await h.call("m", "send", arguments, meta=_labelled({"$": UNTRUSTED}))
+    item = h.broker.items[str(denied.meta[wire.APPROVAL_REQUEST])]
+    shown = approval_json(item, Redactor(("sk-name-99",)))
+    assert "sk-name-99" not in json.dumps(shown["authority_labels"])
+    assert "[REDACTED]" in json.dumps(shown["authority_labels"])

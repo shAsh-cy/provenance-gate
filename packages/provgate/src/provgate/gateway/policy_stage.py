@@ -26,7 +26,8 @@ the decision, the recipient and the inputs whose readers it was added to.
 A forwarded call that the gateway cut off when it stopped gets an ``outcome``
 record after its decision.
 Untrusted ``content`` arguments (ADR 0076, mode A) are named in the decision
-record and in the approval request. It must never approve anything itself.
+record; the approval request shows the label of every ``content`` argument. It
+must never approve anything itself.
 """
 
 from __future__ import annotations
@@ -42,13 +43,18 @@ from provgate import wire
 from provgate.audit.writer import AuditClosedError, AuditWriteError
 from provgate.errors import ErrorCode, ProvgateError
 from provgate.gateway.denials import APPROVABLE, denial
-from provgate.gateway.modes import CallLabels, ControlLabels, upstream_meta
+from provgate.gateway.modes import CARRIED, CallLabels, ControlLabels, upstream_meta
 from provgate.gateway.recipients import Endorsement, NoEndorsement, RecipientTable
 from provgate.gateway.recorder import DecisionRecord, DeclassifyRecord, Recorder
 from provgate.gateway.seams import CallHasher, IdSource
 from provgate.gateway.stages import NOT_TIMED, PIN_MICROS, StageTimes
 from provgate.labelers.registry import LabelerRegistry
-from provgate.policy.kernel import declassifications, untrusted_content
+from provgate.policy.kernel import (
+    authority_labels,
+    content_labels,
+    declassifications,
+    untrusted_content,
+)
 from provgate.ports import ApprovalBroker, Decision, PolicyEngine, PolicyRequest
 
 _log = logging.getLogger(__name__)
@@ -119,7 +125,7 @@ class PolicyStage:
             used = {wire.APPROVAL_USED: approval_id}
         else:
             decision = self._policy.decide(request)
-        content = untrusted_content(request.spec, labels.checked)
+        content = untrusted_content(request.spec, labels.by_argument())
         self._recorder.decision(
             DecisionRecord(
                 decision_id=decision_id,
@@ -131,6 +137,7 @@ class PolicyStage:
                 arg_labels=labels.decided_on(),
                 call_hash=call_hash,
                 content_args=content,
+                sink_digest=self._recipients.digest(call),
                 approved=bool(used),
                 times=times,
             )
@@ -138,13 +145,28 @@ class PolicyStage:
         if decision.allowed and not used:
             self._declassified(call, request, decision_id, call_hash)
         if decision.allowed:
-            result = await call_next(forwarded)
+            result = await self._forward(forwarded, labels, call_next)
             if result.meta.get(wire.ERROR_CODE) == ErrorCode.OUTCOME_UNKNOWN.value:
                 self._outcome_unknown(call, decision_id, call_hash)
             ids: JsonObject = {wire.DECISION_ID: decision_id, wire.CONTEXT_ID: call.context_id}
             return result.with_meta({**ids, **used})
-        shown = replace(decision, content_args=content) if content else decision
-        return self._deny(call, shown, decision_id, call_hash)
+        by_argument = labels.by_argument()
+        decision = replace(
+            decision,
+            content_args=content,
+            content_labels=content_labels(request.spec, by_argument),
+            authority_labels=authority_labels(request.spec, by_argument),
+            decision_id=decision_id,
+        )
+        return self._deny(call, decision, decision_id, call_hash)
+
+    async def _forward(self, call: ToolCall, labels: CallLabels, call_next: CallNext) -> ToolResult:
+        """Send the call on; the labelling stage reads what its arguments carried."""
+        token = CARRIED.set(labels.carried())
+        try:
+            return await call_next(call)
+        finally:
+            CARRIED.reset(token)
 
     def _request(self, call: ToolCall, labels: CallLabels) -> PolicyRequest:
         return PolicyRequest(

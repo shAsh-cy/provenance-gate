@@ -66,8 +66,7 @@ TEXT = st.sampled_from(
 VALUES = st.one_of(TEXT, st.lists(TEXT, max_size=3), kst.json_values)
 ROLES = kst.arg_roles(("body", "note"))
 """Neither argument is ever a recipient; ``to``, ``url`` and ``cc`` may be."""
-SPECS = st.builds(
-    ToolSpec,
+SPECS = kst.tool_specs(
     consequential=st.booleans(),
     required_integrity=st.sampled_from([i.wire for i in Integrity]),
     recipient_args=st.lists(st.sampled_from(SELECTORS), max_size=3, unique=True).map(tuple),
@@ -94,8 +93,7 @@ TRUST_BIASED = st.sampled_from(
     [Integrity.TRUSTED_USER] * 4 + [Integrity.TRUSTED_TOOL, Integrity.UNTRUSTED]
 )
 BIASED_LABELS = st.builds(Label, TRUST_BIASED, kst.confidentialities, kst.readers)
-BIASED_SPECS = st.builds(
-    ToolSpec,
+BIASED_SPECS = kst.tool_specs(
     consequential=st.booleans(),
     required_integrity=st.sampled_from(["trusted_user"] * 4 + ["trusted_tool", "untrusted"]),
     recipient_args=st.lists(st.sampled_from(SELECTORS), max_size=2, unique=True).map(tuple),
@@ -210,8 +208,7 @@ def test_pc_takes_part_in_permitted_flow():
     assert (found, endorsed) == ((), ("bob",))
 
 
-ADDRESSED_SPECS = st.builds(
-    ToolSpec,
+ADDRESSED_SPECS = kst.tool_specs(
     consequential=st.booleans(),
     required_integrity=st.sampled_from([i.wire for i in Integrity]),
     recipient_args=st.sampled_from([SELECTORS[:1], SELECTORS[:2]]),

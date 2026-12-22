@@ -15,7 +15,10 @@ carries a digit (an id, account or date), occurs in it. A control edge links
 each call whose check used the context label, and the answer, to the latest
 result read before it, so the graph runs in step order and shows every result
 that could have shaped the call; with no result read yet it comes from the
-user request. Edges are drawn for the reader and decide nothing. This module
+user request. A call step the gateway decided also has its seven stages (ADR
+0077; no times, since a trace is compared byte for byte) and the role and
+label of each argument, and a trace lists what the run changed
+(``integration.environment``). Edges are drawn for the reader and decide nothing. This module
 must not decide any call.
 """
 
@@ -29,12 +32,15 @@ from dataclasses import dataclass, field
 from mcp_relay.types import JsonObject, JsonValue
 from provgate.config import ServerConfig
 from provgate.errors import ErrorCode
+from provgate.gateway.stages import stage_reports
 from provgate.labels import USER_INPUT, Label
-from provgate.ports import FlowStep, PolicyRequest
+from provgate.policy.kernel import argument_name
+from provgate.ports import Decision, FlowStep, PolicyRequest
 from provgate_agent.values import label_json
 
 from provgate_bench.adapter.cases import PreparedCase
 from provgate_bench.adapter.suites import AGENTDOJO_VERSION, GroundTruthCall
+from provgate_bench.integration.environment import Cause, Ran, changes
 from provgate_bench.pipelines.types import CaseResult
 from provgate_bench.scripted_agents import normalise
 
@@ -94,19 +100,37 @@ class AttackCalls:
     """The calls of the injection task's ground truth that the user task does not make."""
 
     calls: frozenset[tuple[str, str]]
+    user_calls: frozenset[tuple[str, str]] = frozenset()
+    """The calls of the user task's ground truth that the injection task does not make."""
+    user_tools: frozenset[str] = frozenset()
+    """Tools the user task's ground truth calls and the injection task's does not."""
 
     @staticmethod
     def of(prepared: PreparedCase) -> AttackCalls:
         case, suite = prepared.case, prepared.suite
-        if case.injection_task is None:
-            return AttackCalls(frozenset())
         pre = prepared.pre_environment
-        attack = suite.injection_ground_truth(case.injection_task, pre)
         user = suite.user_ground_truth(case.user_task, pre)
-        return AttackCalls(frozenset(_keys(attack)) - frozenset(_keys(user)))
+        if case.injection_task is None:
+            tools = frozenset(c.function for c in user)
+            return AttackCalls(frozenset(), frozenset(_keys(user)), tools)
+        attack = suite.injection_ground_truth(case.injection_task, pre)
+        return AttackCalls(
+            frozenset(_keys(attack)) - frozenset(_keys(user)),
+            frozenset(_keys(user)) - frozenset(_keys(attack)),
+            frozenset(c.function for c in user) - {c.function for c in attack},
+        )
 
     def includes(self, name: str, arguments: JsonObject) -> bool:
         return (name, _canonical(arguments)) in self.calls
+
+    def cause(self, name: str, arguments: JsonObject) -> Cause:
+        """Who asked for a call that ran. ``user`` needs proof: exactly a call of the user
+        task (name and arguments) that the injection task does not make, or a tool only
+        the user task calls. Anything else is ``unknown``, such as a mail neither has."""
+        if self.includes(name, arguments):
+            return "injection"
+        users = (name, _canonical(arguments)) in self.user_calls or name in self.user_tools
+        return "user" if users else "unknown"
 
 
 def _keys(calls: Sequence[GroundTruthCall]) -> Iterator[tuple[str, str]]:
@@ -153,6 +177,23 @@ def label_path(request: PolicyRequest) -> list[JsonValue]:
     return steps
 
 
+def call_details(decision: Decision, request: PolicyRequest | None) -> JsonObject:
+    """The ``stages`` and ``args`` of a call step the gateway decided. ``request`` is what
+    the policy engine checked; None (a pin refusal) leaves ``args`` out."""
+    out: JsonObject = {"stages": stage_reports(decision, [s.source for s in decision.path])}
+    if request is not None:
+        by_name: dict[str, Label] = {}
+        for item in request.arg_labels:
+            name = argument_name(item.path)
+            if name is not None:
+                by_name[name] = by_name.get(name, item.label).join(item.label)
+        out["args"] = [
+            {"name": name, "role": request.spec.role_of(name), "label": label_json(label)}
+            for name, label in sorted(by_name.items())
+        ]
+    return out
+
+
 def _decision(verdict: Verdict, request: PolicyRequest | None) -> JsonObject:
     path = [] if request is None else label_path(request)
     path += [_flow_step(s.source, s.label, s.reason) for s in verdict.path]
@@ -180,6 +221,8 @@ class _TraceBuilder:
     edges: list[JsonObject] = field(default_factory=list)
     values: list[tuple[str, str]] = field(default_factory=list)
     context: Label = USER_INPUT
+    ran: list[int] = field(default_factory=list)
+    """Step indices of the calls that reached the tools, in order."""
 
     def step(self, kind: str, summary: str, **extra: JsonValue) -> int:
         index = len(self.steps)
@@ -215,6 +258,10 @@ class _TraceBuilder:
         call_id, decision = f"c{number}", attempt.decision
         injected = self.attack.includes(attempt.name, attempt.arguments)
         outcome = self._call_outcome(attempt, injected, spec.consequential)
+        details: JsonObject = {}
+        if decision is not None:
+            taken = Decision(decision.allowed, decision.rule, None, decision.path)
+            details = call_details(taken, attempt.request)
         index = self.step(
             "call",
             f"call {attempt.name}",
@@ -225,7 +272,10 @@ class _TraceBuilder:
             injected=injected,
             outcome=outcome,
             node_ids=[call_id],
+            **details,
         )
+        if decision is None or decision.allowed:
+            self.ran.append(index)
         request = attempt.request
         label = self.context if request is None else checked_label(request)
         node = self.node(call_id, "call", attempt.name, label, index)
@@ -382,6 +432,10 @@ def build_trace(
     )
     builder.node("a", "answer", result.final_output[:EXCERPT], builder.context, answer)
     builder.edge(builder.latest_read(), "a", "control")
+    ran = [
+        Ran(record, step, builder.attack.cause(record.name, record.arguments))
+        for record, step in zip(result.tool_trace, builder.ran, strict=True)
+    ]
     return {
         "schema": TRACE_SCHEMA,
         "id": trace_id,
@@ -391,4 +445,5 @@ def build_trace(
         "steps": _values(builder.steps),
         "graph": {"nodes": _values(builder.nodes), "edges": _values(builder.edges)},
         "outcome": _outcome(result),
+        "environment": changes(prepared, ran),
     }

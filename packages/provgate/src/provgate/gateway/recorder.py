@@ -23,8 +23,8 @@ from provgate.gateway.events import EventBus
 from provgate.gateway.labeljson import label_json
 from provgate.gateway.stages import NOT_TIMED, StageTimes, stage_reports
 from provgate.labelmap import LabelMap
-from provgate.labels import Label
-from provgate.policy.kernel import Declassification
+from provgate.labels import Integrity, Label, Readers
+from provgate.policy.kernel import Declassification, argument_name
 from provgate.ports import (
     ApprovalRequest,
     ArgLabel,
@@ -49,6 +49,8 @@ class DecisionRecord:
     call_hash: str
     content_args: tuple[str, ...] = ()
     """Content arguments of untrusted origin the call carries (ADR 0076)."""
+    sink_digest: str | None = None
+    """SHA-256 of the sink fields that decided, argument roles included (audit only)."""
     approved: bool = False
     """A consumed approval stood in for P-T and P-F."""
     times: StageTimes = NOT_TIMED
@@ -65,17 +67,70 @@ class DeclassifyRecord:
     found: Declassification
 
 
+def shown_label(label: Label, redactor: Redactor) -> JsonObject:
+    """A label for an event, the audit log or an approval. A reader's name may come from a
+    tool result or a client and hold a secret; names that become equal are listed once."""
+    names = label.readers.sorted()
+    if names is None:
+        return label_json(label)
+    readers = Readers(frozenset(redactor.redact_text(name) for name in names))
+    return label_json(replace(label, readers=readers))
+
+
 def flow_json(path: Sequence[FlowStep], redactor: Redactor) -> list[JsonValue]:
     """Flow steps as JSON, their source and reason text redacted: a P-F reason
     names the recipients, and a recipient can hold a secret value."""
     return [
         {
             "source": redactor.redact_text(s.source),
-            "label": label_json(s.label),
+            "label": shown_label(s.label, redactor),
             "reason": redactor.redact_text(s.reason),
         }
         for s in path
     ]
+
+
+ORIGINS = {
+    Integrity.TRUSTED_USER: "user",
+    Integrity.TRUSTED_TOOL: "trusted_tool",
+    Integrity.UNTRUSTED: "outside",
+}
+"""Who wrote a value, as far as its label says: the user, a tool the operator trusts, or
+anyone else. The gateway does not know which file or message it came from."""
+
+
+def origins_json(labels: Sequence[ArgLabel], redactor: Redactor) -> list[JsonValue]:
+    """Arguments of a call with their label and origin (ADR 0076). The name of an argument
+    without a declared role is the client's text, so names are redacted."""
+    return [
+        {
+            "arg": redactor.redact_text(argument_name(a.path) or ""),
+            "label": shown_label(a.label, redactor),
+            "origin": ORIGINS[a.label.integrity],
+        }
+        for a in labels
+    ]
+
+
+def argument_fields(decision: Decision, redactor: Redactor) -> JsonObject:
+    """What an approval says about the arguments of the call, and which decision asked.
+    A request that stands for several calls names no decision."""
+    fields: JsonObject = {
+        "content_args": list(decision.content_args),
+        "content_labels": origins_json(decision.content_labels, redactor),
+        "authority_labels": origins_json(decision.authority_labels, redactor),
+    }
+    return {**fields, "decision_id": decision.decision_id} if decision.decision_id else fields
+
+
+def arg_labels_json(labels: Sequence[ArgLabel], redactor: Redactor) -> JsonObject:
+    """Labels by path. An argument name is the client's text and may hold a secret, so
+    the path is redacted; names that become equal share the join of their labels."""
+    joined: dict[str, Label] = {}
+    for a in labels:
+        path = redactor.redact_text(a.path)
+        joined[path] = joined[path].join(a.label) if path in joined else a.label
+    return {path: shown_label(label, redactor) for path, label in joined.items()}
 
 
 class Recorder:
@@ -114,20 +169,25 @@ class Recorder:
             "allowed": decision.allowed,
             "rule": decision.rule,
             "code": None if decision.code is None else decision.code.value,
-            "control_label": label_json(record.control_label),
-            "arg_labels": {a.path: label_json(a.label) for a in record.arg_labels},
+            "control_label": shown_label(record.control_label, self._redactor),
+            "arg_labels": arg_labels_json(record.arg_labels, self._redactor),
             "content_args": list(record.content_args),
             "path": flow_json(decision.path, self._redactor),
         }
         mark = self.mark()
-        self._audit.append(AuditKind.DECISION.value, {**fields, "call_hash": record.call_hash})
+        proof: JsonObject = {"call_hash": record.call_hash, "sink_digest": record.sink_digest}
+        self._audit.append(AuditKind.DECISION.value, {**fields, **proof})
         times = replace(record.times, audit=self.micros_since(mark))
         self._publish_decision(fields, decision, record.approved, times)
 
     def declassified(self, record: DeclassifyRecord, call_hash: str) -> None:
         """Audit only: the recipient, redacted, and the inputs it was made a reader of."""
         values: list[JsonValue] = [
-            {"source": source, "label": label_json(label)} for source, label in record.found.inputs
+            {
+                "source": self._redactor.redact_text(source),
+                "label": shown_label(label, self._redactor),
+            }
+            for source, label in record.found.inputs
         ]
         self._audit.append(
             AuditKind.DECLASSIFY.value,
@@ -183,7 +243,7 @@ class Recorder:
             "context_id": context_id,
             "server": server,
             "tool": tool,
-            "whole": label_json(labels.whole_label()),
+            "whole": shown_label(labels.whole_label(), self._redactor),
             "paths": len(labels.entries),
         }
         self._bus.publish("label", fields)
@@ -213,7 +273,7 @@ class Recorder:
         event: JsonObject = kept | {
             "expires_at": request.expires_at,
             "arguments": self._redactor.redact_json(request.arguments),
-            "content_args": list(request.decision.content_args),
+            **argument_fields(request.decision, self._redactor),
             "path": flow_json(request.decision.path, self._redactor),
         }
         self._bus.publish("approval_requested", event)

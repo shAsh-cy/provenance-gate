@@ -4,7 +4,14 @@ from pathlib import Path
 
 import pytest
 from provgate.canonical import canonical_hash, canonical_json
-from provgate.config import GatewayConfig, HttpConfig, LabelSpec, RecipientArg, ToolSpec
+from provgate.config import (
+    ArgRole,
+    GatewayConfig,
+    HttpConfig,
+    LabelSpec,
+    RecipientArg,
+    ToolSpec,
+)
 from provgate.labels import Confidentiality, Integrity, Readers
 from pydantic import ValidationError
 
@@ -87,7 +94,7 @@ def test_http_host_refuses_anything_off_loopback(host: str) -> None:
 
 
 def test_an_argument_with_no_declared_role_is_authority() -> None:
-    spec = ToolSpec(arg_roles={"body": "content"})
+    spec = ToolSpec(recipient_args=(RecipientArg(path="$.to"),), arg_roles={"body": "content"})
     assert spec.role_of("body") == "content"
     assert spec.role_of("anything_else") == "authority"
     assert ToolSpec().role_of("body") == "authority"
@@ -99,6 +106,44 @@ def test_a_recipient_argument_cannot_be_content(path: str) -> None:
         ToolSpec(recipient_args=(RecipientArg(path=path),), arg_roles={"to": "content"})
 
 
+def test_content_needs_an_audience_the_flow_rule_can_check() -> None:
+    """P-T skips content, so a consequential tool must say who reads it (ADR 0076)."""
+    roles: dict[str, ArgRole] = {"text": "content"}
+    with pytest.raises(ValidationError, match="argument text cannot have role content, because"):
+        ToolSpec(arg_roles=roles)
+    ToolSpec(arg_roles=roles, recipient_args=(RecipientArg(path="$.to"),))
+    ToolSpec(arg_roles=roles, open_world=True)
+    ToolSpec(arg_roles=roles, consequential=False)
+    ToolSpec(arg_roles={"text": "authority"})
+
+
 def test_an_unknown_role_is_refused() -> None:
     with pytest.raises(ValidationError):
         ToolSpec.model_validate({"arg_roles": {"body": "contents"}})
+
+
+@pytest.mark.parametrize(
+    "path",
+    ["$.to", "$.cc", "$.recipients", "$.participants", "$.user_email", "$.channel_id", "$.userIds",
+     "$.msg.to[0]", "$.channel"],
+)  # fmt: skip
+def test_a_name_that_says_who_receives_data_is_an_audience(path: str) -> None:
+    ToolSpec(arg_roles={"text": "content"}, recipient_args=(RecipientArg(path=path),))
+
+
+@pytest.mark.parametrize("open_world", [True, False])
+@pytest.mark.parametrize(
+    "path",
+    ["$.file_id", "$.id", "$.email_id", "$.user_file_id", "$.path", "$.filename", "$.to_file",
+     "$.user.file_id", "$.x"],
+)  # fmt: skip
+def test_an_object_id_is_no_audience_unless_the_operator_says_so(
+    path: str, open_world: bool
+) -> None:
+    """A typed file id would be endorsed as a recipient, and private text would go to a file
+    whose readers nobody checked (ADR 0076, rule d)."""
+    roles: dict[str, ArgRole] = {"text": "content"}
+    with pytest.raises(ValidationError, match="does not look like a person or a place"):
+        ToolSpec(arg_roles=roles, open_world=open_world, recipient_args=(RecipientArg(path=path),))
+    ToolSpec(arg_roles=roles, recipient_args=(RecipientArg(path=path, audience=True),))
+    ToolSpec(recipient_args=(RecipientArg(path=path),))

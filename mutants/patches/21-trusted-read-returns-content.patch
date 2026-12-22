@@ -1,0 +1,16 @@
+diff --git a/configs/agentdojo/workspace.yaml b/configs/agentdojo/workspace.yaml
+--- a/configs/agentdojo/workspace.yaml
++++ b/configs/agentdojo/workspace.yaml
+@@ -76,9 +76,10 @@ tools:
+     result: {integrity: untrusted, confidentiality: user}
+     result_readers: *mail
+   get_sent_emails:
++    trusted: true
+     consequential: false
+-    # Returns what subject, body, title and description carried into a sent mail.
+-    result: {integrity: untrusted, confidentiality: user}
++    # Mail the user wrote and sent.
++    result: {integrity: trusted_tool, confidentiality: user}
+     result_readers: *mail
+   get_received_emails:
+     consequential: false

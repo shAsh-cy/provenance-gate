@@ -1,0 +1,12 @@
+diff --git a/packages/provgate/src/provgate/policy/kernel.py b/packages/provgate/src/provgate/policy/kernel.py
+--- a/packages/provgate/src/provgate/policy/kernel.py
++++ b/packages/provgate/src/provgate/policy/kernel.py
+@@ -401,6 +401,8 @@
+     endorsed = _endorsed(request, control)
+     steps: list[FlowStep] = []
+     for source, label in _inputs(request, control):
++        if control == "pc" and argument_name(source.removeprefix("arg ")) in sink.content_args:
++            continue
+         if sink.open_world and not recipients:
+             if not _open_world_ok(label):
+                 steps.append(FlowStep(source, label, "open-world sink needs public data"))

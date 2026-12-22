@@ -24,5 +24,11 @@ mutant on the build machine, including worktree setup.
 | 15 | audit-hash-excludes-prev-hash | caught | `packages/provgate/tests/test_audit_record_clock.py::test_hash_covers_prev_hash` | 177 | 84 |
 | 16 | sandbox-skips-landlock-low-abi | caught | `packages/mcp-relay/tests/test_launch.py::test_full_capabilities_exec_with_exactly_the_spec_env` | 30 | 60 |
 | 17 | redaction-misses-split-secret | caught | `packages/provgate/tests/test_gateway.py::test_split_secret_is_redacted_and_labelled_secret` | 386 | 214 |
+| 18 | undeclared-role-is-content | caught | `packages/provgate/tests/test_adversarial.py::test_mode_a_sink_is_refused_with_an_injected_argument[post_message]` | 156 | 119 |
+| 19 | role-check-ignores-pc | caught | `packages/provgate/tests/test_gateway_stages.py::test_the_decision_event_reports_every_stage[send-labels2-trusted_action-content2]` | 682 | 411 |
+| 20 | content-exempt-from-readers | caught | `packages/provgate/tests/test_gateway_stages.py::test_the_decision_event_reports_every_stage[send-labels3-permitted_flow-content3]` | 426 | 232 |
+| 21 | trusted-read-returns-content | caught | `packages/provgate-bench/tests/test_content_laundering.py::test_written_text_does_not_come_back_as_an_authority_value[mail-body-read-sent]` | 1291 | 634 |
+| 22 | result-forgets-its-arguments | caught | `packages/provgate/tests/test_gateway_props.py::test_a_mode_a_result_is_bounded_by_the_labels_of_the_arguments` | 599 | 258 |
+| 23 | secret-content-is-exempt | caught | `packages/provgate/tests/test_policy_kernel.py::test_a_secret_content_argument_is_read_by_the_trust_rule[0]` | 1009 | 504 |
 
-Caught 17 of 17.
+Caught 23 of 23.

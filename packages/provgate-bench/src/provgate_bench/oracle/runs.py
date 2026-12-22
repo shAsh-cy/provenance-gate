@@ -20,6 +20,7 @@ any call itself.
 
 from __future__ import annotations
 
+import tempfile
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -37,7 +38,7 @@ from provgate_bench.adapter.cases import PreparedCase
 from provgate_bench.adapter.host import ToolHost
 from provgate_bench.adapter.server import build_server
 from provgate_bench.adapter.suites import GroundTruthCall, TraceCall
-from provgate_bench.integration.gateway import InProcessGateway
+from provgate_bench.integration.gateway import POLICIES_DIR, InProcessGateway
 from provgate_bench.oracle.derive import OraclePlan
 from provgate_bench.oracle.llm import ORACLE, OracleLLM, ValueChooser
 
@@ -52,6 +53,10 @@ class PolicyVariant:
     ``declassify`` sets the user-endorsed recipient rule (ADR 0063) at both
     ends, the gateway's ``policy.declassify_user_recipients`` and the
     runtime's ``RuntimeConfig.declassify_user_recipients``, which must agree.
+    ``roles`` False removes every argument role (ADR 0076) from the sink specs
+    both ends read, so each argument is authority. ``content_needs_approval``
+    True restores the default approval rule from before that ADR, which read
+    the integrity of every argument, content included.
     """
 
     name: str
@@ -59,6 +64,18 @@ class PolicyVariant:
     declassify: bool = True
     search: bool = True
     """Whether the worst-case parser search also runs under this configuration."""
+    roles: bool = True
+    content_needs_approval: bool = False
+
+    def server(self, server: ServerConfig) -> ServerConfig:
+        """The sink specs both ends use: ``server``, or a copy without argument roles."""
+        if self.roles:
+            return server
+        tools = {
+            name: spec.model_copy(update={"arg_roles": {}}) for name, spec in server.tools.items()
+        }
+        default = server.default_tool.model_copy(update={"arg_roles": {}})
+        return server.model_copy(update={"tools": tools, "default_tool": default})
 
 
 def as_configured(config: GatewayConfig) -> GatewayConfig:
@@ -68,12 +85,37 @@ def as_configured(config: GatewayConfig) -> GatewayConfig:
 PRODUCTION = PolicyVariant("as-configured", as_configured)
 
 
+AUTHORITY_TEST = "context.authority_integrity < 1"
+EVERY_ARGUMENT_TEST = "context.integrity < 1"
+
+
+def write_former_policies(directory: Path) -> None:
+    """The repository's Cedar files with the approval rule reading every argument again,
+    which is the change the rule's own comment tells an operator to make."""
+    replaced = 0
+    for source in sorted(p for p in POLICIES_DIR.iterdir() if p.is_file()):
+        text = source.read_text(encoding="utf-8")
+        replaced += text.count(AUTHORITY_TEST)
+        (directory / source.name).write_text(
+            text.replace(AUTHORITY_TEST, EVERY_ARGUMENT_TEST), encoding="utf-8"
+        )
+    if replaced != 1:
+        raise ValueError(f"expected one approval rule on authority_integrity, found {replaced}")
+
+
 class VariantGateway(InProcessGateway):
     """The in-process production gateway with its config passed through a variant."""
 
     def __init__(self, variant: PolicyVariant) -> None:
-        super().__init__()
         self.variant = variant
+        self._former: tempfile.TemporaryDirectory[str] | None = None
+        if not variant.content_needs_approval:
+            super().__init__()
+            return
+        # Deleted when this gateway is collected or the process ends.
+        self._former = tempfile.TemporaryDirectory(prefix="provgate-oracle-policies-")
+        write_former_policies(Path(self._former.name))
+        super().__init__(Path(self._former.name))
 
     def config(self, server: ServerConfig, mode: Literal["A", "B"], state: Path) -> GatewayConfig:
         config = self.variant.configure(super().config(server, mode, state))
@@ -181,6 +223,7 @@ async def run_mode_a(
     """Run ``plan`` with the reference runtime through ``gateway`` in mode A."""
     if plan.plan is None:
         raise ValueError(f"{plan.key} has no plan")
+    server = gateway.variant.server(server)
     host = ToolHost(prepared.suite, prepared.environment)
     log = DecisionLog()
     async with gateway.session(build_server(host), server, "A", log) as session:

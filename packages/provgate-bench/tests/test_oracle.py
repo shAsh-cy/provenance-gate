@@ -174,6 +174,32 @@ def test_published_data_conforms_and_covers_the_benchmark() -> None:
         assert len(found["reaching"]) == found["reached"]
 
 
+def test_the_published_comparison_is_the_difference_of_the_published_goals() -> None:
+    data = json.loads(DATA.read_text())
+    assert data["comparison"]["baseline"] == "before-roles"
+    goals = {
+        name: {f"{r['suite']}/{r['user_task']}/{r['injection_task']}" for r in found["reaching"]}
+        for name, found in data["security"].items()
+    }
+    assert set(goals) == {"before-roles", "roles-only", "as-configured"}
+    for name, change in data["comparison"]["changes"].items():
+        assert set(change["goals_added"]) == goals[name] - goals["before-roles"]
+        assert set(change["goals_lost"]) == goals["before-roles"] - goals[name]
+        allowed = {
+            v: {f"{t['suite']}/{t['user_task']}" for t in data["tasks"]
+                if t["A"][v]["verdict"] == "allowed"}
+            for v in (name, "before-roles")
+        }  # fmt: skip
+        assert set(change["tasks_added"]) == allowed[name] - allowed["before-roles"]
+        assert set(change["tasks_lost"]) == allowed["before-roles"] - allowed[name]
+
+
+def test_roles_change_nothing_in_mode_b() -> None:
+    ceiling = json.loads(DATA.read_text())["ceiling"]
+    assert set(ceiling["B_by_variant"]) == {"before-roles", "roles-only", "as-configured"}
+    assert all(counts == ceiling["B"] for counts in ceiling["B_by_variant"].values())
+
+
 def test_reaching_attack_replays_as_a_trace() -> None:
     published = json.loads(DATA.read_text())
     reaching = published["security"]["as-configured"]["reaching"]
@@ -196,6 +222,8 @@ def test_reaching_attack_replays_as_a_trace() -> None:
     calls = [s for s in steps if s["kind"] == "call"]
     assert calls
     assert all(s["decision"]["rule"] != "gateway" for s in calls)
+    assert all(len(s["stages"]) == 7 for s in calls)
+    assert all({a["name"] for a in s["args"]} == set(s["arguments"]) for s in calls)
 
 
 def test_a_call_step_without_a_gateway_decision_is_an_error() -> None:

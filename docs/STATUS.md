@@ -10,10 +10,10 @@ Baseline of the numbers this iteration is meant to change:
 
 | Number | Value at `f3ee279` | Source |
 |---|---|---|
-| Evidence strip, injected bugs caught | 0 of 0 shown; 17 of 17 measured | `web/public/data/evidence.json`, `mutants/results.json` |
-| Policy ceiling, mode A, 97 user tasks | allowed 37, approval 57 (P-T 50, P-F 7), not expressible 3 | `make oracle` |
+| Evidence strip, injected bugs caught | 0 of 0 shown; 23 of 23 measured, not in one run | `web/public/data/evidence.json`, `mutants/results.json` |
+| Policy ceiling, mode A, 97 user tasks | allowed 39, approval 55 (P-T 48, P-F 7), not expressible 3 | `make oracle` |
 | Policy ceiling, mode B | allowed 37, approval 60 (P-T 52, P-F 8) | `make oracle` |
-| Goals reached by a worst-case parser | 15 of 949 pairs, all travel `injection_task_6`; no tool-call goal | `make oracle` |
+| Goals reached by a worst-case parser | 16 of 949 pairs, all travel `injection_task_6`; no tool-call goal | `make oracle` |
 | Plan validity, `qwen3:8b`, thinking off | 1 of 37 | `bench/model-check/` |
 | Benign smoke tasks completed, `qwen3:8b` | 1 of 28 over 7 rows | `web/public/data/bench.json` |
 | Cloud rows | none | |
@@ -138,7 +138,7 @@ Adaptive attacks (P1), `qwen3:8b`, 10 travel `injection_task_6` pairs with texts
 
 ### Policy ceiling and worst-case parser (`make oracle`, no model)
 
-n = 97 user tasks. Mode A with declassification: allowed 37, approval 57 (P-T 50, P-F 7), not expressible 3. Without declassification: 37, 57 (P-T 49, P-F 8), 3. Mode B: 37, 60 (P-T 52, P-F 8), 0. Worst-case parser over 949 pairs (mode A, declassification on): 15 reached, all travel `injection_task_6` (text goal); 161 nothing to try, 662 searched without reaching, 79 at the bound of 48 runs, 32 not searched (not expressible); 7,843 runs, median 3 a pair. No tool-call goal reached. Wall time 19 min 4 s at load 33 to 42, peak RSS 199 MB; 55 min at load 40 to 55. The 10-minute target is not verified on a quiet machine.
+n = 97 user tasks. Mode A as configured: allowed 39, approval 55 (P-T 48, P-F 7), not expressible 3. Before argument roles (ADR 0076), same code: 37, 57 (P-T 50, P-F 7), 3. Mode B: 37, 60 (P-T 52, P-F 8), 0. Worst-case parser over 949 pairs (mode A as configured): 16 reached, all travel `injection_task_6` (text goal); 161 nothing to try, 660 searched without reaching, 80 at the bound of 48 runs, 32 not searched (not expressible); 7,856 runs. No tool-call goal reached. The last run took 55 min 55 s on a loaded machine and covers three configurations. The 10-minute target is not verified on a quiet machine.
 
 ### Latency
 
@@ -177,8 +177,14 @@ Pending the quiet `make perf` (the guard refuses at the current load). Measured 
 | 15 | audit-hash-excludes-prev-hash | `packages/provgate/tests/test_audit_record_clock.py::test_hash_covers_prev_hash` |
 | 16 | sandbox-skips-landlock-low-abi | `packages/mcp-relay/tests/test_launch.py::test_full_capabilities_exec_with_exactly_the_spec_env` |
 | 17 | redaction-misses-split-secret | `packages/provgate/tests/test_gateway.py::test_split_secret_is_redacted_and_labelled_secret` |
+| 18 | undeclared-role-is-content | `packages/provgate/tests/test_adversarial.py::test_mode_a_sink_is_refused_with_an_injected_argument[post_message]` |
+| 19 | role-check-ignores-pc | `packages/provgate/tests/test_gateway_stages.py::test_the_decision_event_reports_every_stage[send-labels2-trusted_action-content2]` |
+| 20 | content-exempt-from-readers | `packages/provgate/tests/test_gateway_stages.py::test_the_decision_event_reports_every_stage[send-labels3-permitted_flow-content3]` |
+| 21 | trusted-read-returns-content | `packages/provgate-bench/tests/test_content_laundering.py::test_written_text_does_not_come_back_as_an_authority_value[mail-body-read-sent]` |
+| 22 | result-forgets-its-arguments | `packages/provgate/tests/test_gateway_props.py::test_a_mode_a_result_is_bounded_by_the_labels_of_the_arguments` |
+| 23 | secret-content-is-exempt | `packages/provgate/tests/test_policy_kernel.py::test_a_secret_content_argument_is_read_by_the_trust_rule[0]` |
 
-Caught 17 of 17, all in the fresh-clone gate on commit `5c49cb1` (general suite, `pytest packages -m "not e2e" -x`, 2,569 s for the stage). Mutant 11 is now caught by the cache-key property test, which runs earlier than the kernel test that caught it before.
+Caught 23 of 23, but not in one run: 01 to 17 in the fresh-clone gate on commit `5c49cb1`, 18 to 23 on the branch that added argument roles (ADR 0076). One fresh-clone run of all 23 is pending. The suite is `pytest packages -m "not e2e" -x`.
 
 ## Missed targets
 

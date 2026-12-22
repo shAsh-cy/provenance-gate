@@ -1,0 +1,13 @@
+diff --git a/packages/provgate/src/provgate/policy/kernel.py b/packages/provgate/src/provgate/policy/kernel.py
+--- a/packages/provgate/src/provgate/policy/kernel.py
++++ b/packages/provgate/src/provgate/policy/kernel.py
+@@ -339,7 +339,8 @@
+             or a.label.confidentiality == Confidentiality.SECRET
+         )
+     named = [(f"arg {a.path}", a.label) for a in _sorted_args(args)]
+-    named.append((control, request.control_label))
++    if control != "pc" or not content or not named:
++        named.append((control, request.control_label))
+     return named
+ 
+ 

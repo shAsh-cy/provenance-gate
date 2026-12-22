@@ -63,6 +63,11 @@ class RecipientTable:
             return ()
         return extract_recipients(sink, call.arguments)
 
+    def digest(self, call: ToolCall) -> str | None:
+        """The digest of the sink the call is checked against, argument roles included."""
+        sink = self._sink(call)
+        return None if sink is None else sink.digest
+
     def endorsed(self, call: ToolCall, labels: CallLabels) -> tuple[str, ...]:
         """Recipients of ``call`` read from arguments the user wrote (mode A labels)."""
         sink = self._sink(call)

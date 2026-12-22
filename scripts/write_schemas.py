@@ -74,7 +74,8 @@ STAGE = {
         "rule": {"type": ["string", "null"]},
         "inputs": {
             "type": "array",
-            "description": "The arguments (or pc, context) this stage refused, by source.",
+            "description": "What this stage refused: the same strings as the source of the decision's "
+            "flow path, such as arg $['body'], pc or context. Not plain argument names.",
             "items": {"type": "string"},
         },
         "us": {
@@ -96,8 +97,38 @@ ARGUMENT = {
 }
 CONTENT_ARGS = {
     "type": "array",
-    "description": "Content arguments of untrusted origin that this call carries (ADR 0076).",
+    "description": "Plain names, such as body, of the content arguments of untrusted origin "
+    "that this call carries (ADR 0076).",
     "items": {"type": "string"},
+}
+ORIGIN_LABELS = {
+    "type": "array",
+    "items": {
+        "type": "object",
+        "additionalProperties": False,
+        "required": ["arg", "label", "origin"],
+        "properties": {
+            "arg": {"type": "string"},
+            "label": {"$ref": "#/$defs/label"},
+            "origin": {"enum": ["user", "trusted_tool", "outside"]},
+        },
+    },
+}
+CONTENT_LABELS = {
+    **ORIGIN_LABELS,
+    "description": "Every content argument of a call that waits for approval, trusted or not, with "
+    "the label the gateway decided on. origin says who wrote the value as far as the label tells: "
+    "user, trusted_tool (a tool the operator marked trusted) or outside (ADR 0076).",
+}
+AUTHORITY_LABELS = {
+    **ORIGIN_LABELS,
+    "description": "Every other named argument of the call, such as a recipient or an amount, in the "
+    "same form. Empty in mode B, where one label covers the whole call.",
+}
+APPROVAL_DECISION = {
+    "type": "string",
+    "description": "The decision that asked for this approval, the decision_id of its decision "
+    "event. Absent when the request stands for several calls.",
 }
 IDENT = {"type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,63}$"}
 
@@ -613,6 +644,11 @@ scenarios = {
                         "type": "boolean",
                         "description": "The scenario shown when none is chosen; at most one.",
                     },
+                    "mode_b_note": {
+                        "type": "string",
+                        "description": "Text to show beside the right (mode B) run, such as that "
+                        "the user's own call is refused there too.",
+                    },
                 },
             },
         },
@@ -692,6 +728,9 @@ events = {
                 "path": {"type": "array", "items": {"$ref": "#/$defs/flow_step"}},
                 "expires_at": {"type": "number"},
                 "content_args": CONTENT_ARGS,
+                "content_labels": CONTENT_LABELS,
+                "authority_labels": AUTHORITY_LABELS,
+                "decision_id": APPROVAL_DECISION,
                 "batched": {
                     "type": "integer",
                     "description": "Further requests collapsed into this one by the rate limit.",
@@ -809,6 +848,9 @@ console = {
                 "rule": {"type": "string"},
                 "path": {"type": "array", "items": {"$ref": "#/$defs/flow_step"}},
                 "content_args": CONTENT_ARGS,
+                "content_labels": CONTENT_LABELS,
+                "authority_labels": AUTHORITY_LABELS,
+                "decision_id": APPROVAL_DECISION,
                 "created_at": {"type": "number"},
                 "expires_at": {"type": "number"},
                 "status": {"enum": ["pending", "approved", "denied", "expired", "used"]},

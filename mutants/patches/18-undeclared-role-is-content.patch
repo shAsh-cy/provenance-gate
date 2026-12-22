@@ -1,0 +1,19 @@
+diff --git a/packages/provgate/src/provgate/policy/kernel.py b/packages/provgate/src/provgate/policy/kernel.py
+--- a/packages/provgate/src/provgate/policy/kernel.py
++++ b/packages/provgate/src/provgate/policy/kernel.py
+@@ -331,11 +331,13 @@
+     returns it as ``user`` data, so storing it must not pass unchecked (ADR 0076).
+     """
+     args = request.arg_labels
+-    if control == "pc" and content:
++    roles = request.spec.arg_roles
++    if control == "pc":
+         args = tuple(
+             a
+             for a in args
+-            if argument_name(a.path) not in content
++            if (name := argument_name(a.path)) is None
++            or roles.get(name, "content") != "content"
+             or a.label.confidentiality == Confidentiality.SECRET
+         )
+     named = [(f"arg {a.path}", a.label) for a in _sorted_args(args)]

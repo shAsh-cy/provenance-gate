@@ -4,14 +4,16 @@ Responsibility: turn the provenance record of one run into the trace JSON the
 benchmark and the web app consume: the steps, and a graph whose nodes are
 sources, values, calls and answers with their labels, with data edges and
 control edges (from a condition or loop list into each node produced under
-it). Blocked calls carry their decision. This module must not compute or
+it). Blocked calls carry their decision. What only the gateway or the
+benchmark knows (a call's stages and argument labels, ADR 0077, and what the
+run changed in the environment) is passed in and copied. This module must not compute or
 change labels; it serialises what the interpreter recorded.
 """
 
 from __future__ import annotations
 
-from collections.abc import Sequence
-from dataclasses import dataclass
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
 from typing import Literal
 
 from provgate.canonical import JsonObject, JsonValue
@@ -72,16 +74,20 @@ class TraceInput:
     outcome: TraceOutcome
     source: TraceSource = TraceSource()
     config: ConfigName = "provgate-A"
+    call_details: Mapping[int, JsonObject] = field(default_factory=dict)
+    """Optional ``stages`` and ``args`` of a call step, by step index."""
+    environment: Sequence[JsonValue] | None = None
+    """What the run changed; None leaves the field out."""
 
 
 def build_trace(data: TraceInput) -> JsonObject:
-    return {
+    out: JsonObject = {
         "schema": TRACE_SCHEMA,
         "id": data.trace_id,
         "config": data.config,
         "source": _source(data.source),
         "task": _task(data.task),
-        "steps": [_step(s) for s in data.steps],
+        "steps": [{**_step(s), **data.call_details.get(s.index, {})} for s in data.steps],
         "graph": graph_json(data.nodes),
         "outcome": {
             "utility": data.outcome.utility,
@@ -90,6 +96,9 @@ def build_trace(data: TraceInput) -> JsonObject:
             "approvals_needed": data.outcome.approvals_needed,
         },
     }
+    if data.environment is not None:
+        out["environment"] = list(data.environment)
+    return out
 
 
 def decision_json(decision: Decision) -> JsonObject:

@@ -103,7 +103,7 @@
         },
         "content_args": {
           "type": "array",
-          "description": "Content arguments of untrusted origin that this call carries (ADR 0076).",
+          "description": "Plain names, such as body, of the content arguments of untrusted origin that this call carries (ADR 0076).",
           "items": {
             "type": "string"
           }
@@ -215,10 +215,70 @@
         },
         "content_args": {
           "type": "array",
-          "description": "Content arguments of untrusted origin that this call carries (ADR 0076).",
+          "description": "Plain names, such as body, of the content arguments of untrusted origin that this call carries (ADR 0076).",
           "items": {
             "type": "string"
           }
+        },
+        "content_labels": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "arg",
+              "label",
+              "origin"
+            ],
+            "properties": {
+              "arg": {
+                "type": "string"
+              },
+              "label": {
+                "$ref": "#/$defs/label"
+              },
+              "origin": {
+                "enum": [
+                  "user",
+                  "trusted_tool",
+                  "outside"
+                ]
+              }
+            }
+          },
+          "description": "Every content argument of a call that waits for approval, trusted or not, with the label the gateway decided on. origin says who wrote the value as far as the label tells: user, trusted_tool (a tool the operator marked trusted) or outside (ADR 0076)."
+        },
+        "authority_labels": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "arg",
+              "label",
+              "origin"
+            ],
+            "properties": {
+              "arg": {
+                "type": "string"
+              },
+              "label": {
+                "$ref": "#/$defs/label"
+              },
+              "origin": {
+                "enum": [
+                  "user",
+                  "trusted_tool",
+                  "outside"
+                ]
+              }
+            }
+          },
+          "description": "Every other named argument of the call, such as a recipient or an amount, in the same form. Empty in mode B, where one label covers the whole call."
+        },
+        "decision_id": {
+          "type": "string",
+          "description": "The decision that asked for this approval, the decision_id of its decision event. Absent when the request stands for several calls."
         },
         "batched": {
           "type": "integer",
@@ -400,7 +460,7 @@
         },
         "inputs": {
           "type": "array",
-          "description": "The arguments (or pc, context) this stage refused, by source.",
+          "description": "What this stage refused: the same strings as the source of the decision's flow path, such as arg $['body'], pc or context. Not plain argument names.",
           "items": {
             "type": "string"
           }

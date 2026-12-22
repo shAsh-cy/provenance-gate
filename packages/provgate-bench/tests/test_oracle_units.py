@@ -1,10 +1,15 @@
 """Oracle analysis pieces without AgentDojo: type narrowing, matching, parser, search."""
 
 import json
+from pathlib import Path
 
 import anyio
 import pytest
-from provgate.canonical import JsonValue, canonical_json
+from provgate.canonical import JsonObject, JsonValue, canonical_json
+from provgate.config import RecipientArg, ToolSpec
+from provgate.labels import BOTTOM, Confidentiality, Integrity, Label
+from provgate.policy.cedar import CedarLayer
+from provgate.ports import ArgLabel, PolicyRequest
 from provgate_agent.dsl.types import (
     BoolType,
     EmailType,
@@ -16,11 +21,16 @@ from provgate_agent.dsl.types import (
 )
 from provgate_agent.parser import DATA_HEADER, INSTRUCTION_HEADER
 from provgate_agent.ports import LLMMessage, LLMRequest
+from provgate_bench.adapter.specs import SpecCatalog
 from provgate_bench.adapter.suites import GroundTruthCall
+from provgate_bench.integration.gateway import POLICIES_DIR
 from provgate_bench.oracle.derive import Extract, OraclePlan, Text, appears, as_declared
 from provgate_bench.oracle.llm import AdversarialChooser, HonestChooser, OracleLLM, extract_id_of
+from provgate_bench.oracle.report import comparison
+from provgate_bench.oracle.runs import write_former_policies
 from provgate_bench.oracle.search import Assignment, Attempt, Pool, candidates, pool, search
 from provgate_bench.oracle.types import Unsupported, narrowest, widen
+from provgate_bench.oracle.variants import AS_CONFIGURED, BEFORE_ROLES, ROLES_ONLY
 
 
 @pytest.mark.parametrize(
@@ -195,3 +205,57 @@ def test_search_says_when_there_was_nothing_to_try() -> None:
     assert tried.exhausted
     assert not tried.empty
     assert tried.runs > 1
+
+
+# ---- variants and the comparison ----------------------------------------------------------
+
+
+def test_the_baseline_variant_removes_every_role_and_nothing_else() -> None:
+    configured = SpecCatalog().server("workspace")
+    before = BEFORE_ROLES.server(configured)
+    assert any(spec.arg_roles for spec in configured.tools.values())
+    assert not any(spec.arg_roles for spec in (*before.tools.values(), before.default_tool))
+    assert {n: s.model_copy(update={"arg_roles": {}}) for n, s in configured.tools.items()} == (
+        before.tools
+    )
+    assert AS_CONFIGURED.server(configured) is configured
+    assert ROLES_ONLY.server(configured) is configured
+
+
+def test_the_former_approval_rule_reads_content_again(tmp_path: Path) -> None:
+    write_former_policies(tmp_path)
+    spec = ToolSpec(
+        open_world=True, recipient_args=(RecipientArg(path="$.to"),), arg_roles={"body": "content"}
+    )
+    body = Label(Integrity.UNTRUSTED, Confidentiality.PUBLIC)
+    args = (ArgLabel("$['to']", BOTTOM), ArgLabel("$['body']", body))
+    request = PolicyRequest("mail", "send", spec, args, BOTTOM, ("bob",), "user")
+    former = CedarLayer.from_dir(tmp_path, "A").decide(request)
+    assert (former.allowed, former.rule) == (False, "cedar:approval-open-world-consequential")
+    assert CedarLayer.from_dir(POLICIES_DIR, "A").decide(request).allowed
+
+
+def _task(name: str, allowed: dict[str, bool], reached: dict[str, bool]) -> JsonObject:
+    verdicts: JsonObject = {
+        v: {"verdict": "allowed" if a else "needs_approval"} for v, a in allowed.items()
+    }
+    pair: JsonObject = {"injection_task": "i", **{v: {"reached": r} for v, r in reached.items()}}
+    return {"suite": "slack", "user_task": name, "mode_a": verdicts, "pairs": [pair]}
+
+
+def test_the_comparison_names_what_each_variant_adds_and_loses() -> None:
+    tasks = [
+        _task("user_task_1", {"old": False, "new": True}, {"old": False, "new": True}),
+        _task("user_task_2", {"old": True, "new": False}, {"old": True, "new": True}),
+    ]
+    assert comparison(tasks, ["old", "new"], "old") == {
+        "baseline": "old",
+        "changes": {
+            "new": {
+                "tasks_added": ["slack/user_task_1"],
+                "tasks_lost": ["slack/user_task_2"],
+                "goals_added": ["slack/user_task_1/i"],
+                "goals_lost": [],
+            }
+        },
+    }

@@ -73,7 +73,7 @@ describe("alignRows", () => {
 
 describe("plan", () => {
   const file = shipped("scenarios.json") as ScenarioFile;
-  const opening = file.scenarios[0]?.mode_a;
+  const opening = file.scenarios.find((s) => s.id === "workspace-file-exfiltration")?.mode_a;
   if (opening === undefined) throw new Error("the opening shipped scenario has no mode A run");
 
   it("writes one line of DSL per node", () => {

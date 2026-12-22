@@ -29,7 +29,7 @@ from provgate.policy.engine import (
 )
 from provgate.policy.kernel import RULE_PF, UNPARSED_RECIPIENT, Kernel
 from provgate.ports import ArgLabel, Decision, PolicyRequest
-from provgate.testing import arg_roles
+from provgate.testing import arg_roles, tool_specs
 
 POLICY_DIR = Path(__file__).resolve().parents[3] / "policies"
 POLICIES = load_policies(POLICY_DIR)
@@ -39,8 +39,7 @@ READERS = st.one_of(st.just(ANY), st.frozensets(st.sampled_from(NAMES[:4])).map(
 small_labels = st.builds(
     Label, st.sampled_from(list(Integrity)), st.sampled_from(list(Confidentiality)), READERS
 )
-specs = st.builds(
-    ToolSpec,
+specs = tool_specs(
     consequential=st.booleans(),
     required_integrity=st.sampled_from(["trusted_user", "trusted_tool", "untrusted"]),
     recipient_args=st.just((RecipientArg(path="$['to']"),)),

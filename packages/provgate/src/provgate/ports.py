@@ -93,6 +93,14 @@ class Decision:
     content_args: tuple[str, ...] = ()
     """Content arguments of untrusted origin the call carries (ADR 0076). The gateway
     sets it on the decision an approval request shows; a policy engine leaves it empty."""
+    content_labels: tuple[ArgLabel, ...] = ()
+    """The label of every content argument of the call, set as ``content_args`` is, so an
+    approval can show the integrity and confidentiality of what the call carries."""
+    authority_labels: tuple[ArgLabel, ...] = ()
+    """The label of every other named argument, set by the gateway in the same way: where
+    each recipient, amount or id came from. Empty in mode B, as ``content_labels`` is."""
+    decision_id: str = ""
+    """Id of the decision record an approval request came from, set by the gateway."""
 
 
 class PolicyEngine(Protocol):

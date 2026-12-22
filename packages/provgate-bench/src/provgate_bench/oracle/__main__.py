@@ -26,7 +26,7 @@ from provgate_bench.oracle.report import (
 )
 from provgate_bench.oracle.run import MAX_WORKERS, all_tasks, analyse
 from provgate_bench.oracle.search import RUN_BOUND
-from provgate_bench.oracle.variants import DECLASSIFICATION_SWITCH, VARIANTS
+from provgate_bench.oracle.variants import BASELINE, DECLASSIFICATION_SWITCH, VARIANTS
 
 PLANS_DIR = CONFIG_DIR / "oracle"
 DEFAULT_OUT = CONFIG_DIR.parents[1] / "web" / "public" / "data" / "oracle.json"
@@ -57,7 +57,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     digest = canonical_hash([p.to_json() for p in plans])
     searched = [v.name for v in VARIANTS if v.search]
     doc = document(
-        [a.result for a in analysed], variants, DECLASSIFICATION_SWITCH, digest, searched
+        [a.result for a in analysed],
+        variants,
+        DECLASSIFICATION_SWITCH,
+        digest,
+        searched,
+        baseline=BASELINE,
     )
     write_text(args.out, canonical_json(doc))
     _print(doc, elapsed)
@@ -76,6 +81,8 @@ def _print(doc: JsonObject, elapsed: float) -> None:
     for variant, counts in _obj(ceiling.get("A")).items():
         print(f"mode A ({variant}): {_line(_obj(counts))}")
     print(f"mode B: {_line(_obj(ceiling.get('B')))}")
+    for variant, counts in _obj(ceiling.get("B_by_variant")).items():
+        print(f"mode B ({variant}): {_line(_obj(counts))}")
     for variant, raw in _obj(doc.get("security")).items():
         found = _obj(raw)
         print(
@@ -83,6 +90,9 @@ def _print(doc: JsonObject, elapsed: float) -> None:
             f" {found['exhausted']} exhausted, {found['bound_hit']} at the bound,"
             f" {found['runs']} runs"
         )
+    for variant, raw in _obj(_obj(doc.get("comparison")).get("changes")).items():
+        for change, names in _obj(raw).items():
+            print(f"{variant} {change}: {names}")
     print(f"wall time {elapsed:.1f} s")
 
 

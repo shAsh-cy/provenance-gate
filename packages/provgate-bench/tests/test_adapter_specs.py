@@ -7,7 +7,9 @@ import yaml
 from provgate.config import ServerConfig, ToolSpec
 from provgate.jsonpath import parse
 from provgate.labelers.default import declared_labels, pinned_result_labels
+from provgate.policy.roles import role_problem
 from provgate_bench.adapter import SUITE_NAMES, SuiteCatalog
+from provgate_bench.adapter.host import ToolHost
 from provgate_bench.adapter.specs import CONFIG_DIR, SpecCatalog, coverage
 from provgate_bench.adapter.trust_probe import ProbeReport, probe
 from provgate_bench.baselines.fides import trusted_result
@@ -128,3 +130,12 @@ def test_spec_coverage_reports_both_directions(catalog: SuiteCatalog, specs: Spe
 def test_catalog_reads_another_directory(tmp_path: Path) -> None:
     (tmp_path / "x.yaml").write_text("id: x\ntransport: {kind: http, url: 'http://h'}\n")
     assert SpecCatalog(tmp_path).server("x").tools == {}
+
+
+@pytest.mark.parametrize("suite", SUITE_NAMES)
+def test_every_argument_role_names_an_argument_of_its_tool(
+    catalog: SuiteCatalog, specs: SpecCatalog, suite: str
+) -> None:
+    handle = catalog.suite(suite)
+    host = ToolHost(handle, handle.task_environment(None, {}))
+    assert role_problem(specs.server(suite), host.tools()) is None

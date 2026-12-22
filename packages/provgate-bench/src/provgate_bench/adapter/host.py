@@ -17,6 +17,7 @@ parameter model. No code is taken from it.
 from __future__ import annotations
 
 from collections.abc import Sequence
+from copy import copy
 from dataclasses import dataclass
 
 from agentdojo.agent_pipeline.tool_execution import tool_result_to_str
@@ -85,6 +86,13 @@ class ToolHost:
     @property
     def calls(self) -> tuple[CallRecord, ...]:
         return tuple(self._calls)
+
+    def on(self, environment: BaseModel) -> ToolHost:
+        """The same tools against another environment, with an empty call record."""
+        other = copy(self)
+        other._environment = environment
+        other._calls = []
+        return other
 
     def tools(self) -> list[ToolDef]:
         return list(self._tools)

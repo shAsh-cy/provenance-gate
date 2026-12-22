@@ -10,6 +10,7 @@ the modules that use it. It must not perform I/O beyond reading the config file.
 from __future__ import annotations
 
 import ipaddress
+import re
 from pathlib import Path
 from typing import Annotated, Literal
 
@@ -58,6 +59,18 @@ def _checked_path(value: str) -> str:
     return value
 
 
+_HOLDERS = frozenset(
+    {"recipient", "user", "channel", "member", "participant", "attendee", "contact"}
+)
+_ADDRESSES = frozenset({"to", "cc", "bcc", "email"})
+"""Last words of an argument name that say it names people or places that receive data.
+Before an ``id`` only the holders say so: an ``email_id`` is a message."""
+
+
+def _singular(word: str) -> str:
+    return word.removesuffix("s")
+
+
 class RecipientArg(_Frozen):
     """An argument whose value names a recipient of the data in the call.
 
@@ -68,6 +81,21 @@ class RecipientArg(_Frozen):
 
     path: str
     extract: Literal["value", "url_host", "email_domain"] = "value"
+    audience: bool = False
+    """The operator states that the value names who can read the call's data, although the
+    argument's name does not say so. Needed only beside a ``content`` role (ADR 0076)."""
+
+    def names_an_audience(self) -> bool:
+        """Whether the argument is known to name readers: a host, a mail domain, a name such
+        as ``to`` or ``channel_id``, or ``audience``. A file id is none of these."""
+        if self.audience or self.extract != "value":
+            return True
+        names = [part for part in parse(self.path) if isinstance(part, str)]
+        spaced = re.sub(r"([a-z])([A-Z])", r"\1 \2", names[-1] if names else "")
+        words = re.findall(r"[a-z]+", spaced.lower()) or [""]
+        if words[-1] in {"id", "ids"}:
+            return words[-2:-1] != [] and _singular(words[-2]) in _HOLDERS
+        return _singular(words[-1]) in _HOLDERS | _ADDRESSES
 
     @field_validator("path")
     @classmethod
@@ -127,7 +155,9 @@ class ToolSpec(_Frozen):
     open_world: bool = False
     arg_roles: dict[str, ArgRole] = Field(default_factory=dict)
     """Role of each top-level argument, by name (ADR 0076). An argument that is not
-    listed is ``authority``. Mode A only: mode B ignores the roles."""
+    listed is ``authority``. Mode A only: mode B ignores the roles. A consequential tool
+    may declare ``content`` only if P-F knows who reads the call's data: it names
+    ``recipient_args`` or is ``open_world``."""
     trusted: bool = False
     """Operator marks the tool's output trusted (only honoured on a pinned server)."""
     result: LabelSpec = LabelSpec()
@@ -152,6 +182,24 @@ class ToolSpec(_Frozen):
             names = self.arg_roles if not path else [str(path[0])]
             if any(self.role_of(name) == "content" for name in names):
                 raise ValueError(f"recipient argument {recipient.path} cannot have role content")
+        return self
+
+    @model_validator(mode="after")
+    def _content_has_an_audience(self) -> ToolSpec:
+        """P-T does not check content, so P-F must be able to (ADR 0076, rule d)."""
+        content = sorted(name for name in self.arg_roles if self.role_of(name) == "content")
+        if content and self.consequential and not self.recipient_args and not self.open_world:
+            raise ValueError(
+                f"argument {content[0]} cannot have role content, because the tool does not say "
+                "who can read it: declare recipient_args or open_world, or remove the role"
+            )
+        unclear = [r.path for r in self.recipient_args if not r.names_an_audience()]
+        if content and self.consequential and unclear:
+            raise ValueError(
+                f"argument {content[0]} cannot have role content, because recipient argument "
+                f"{unclear[0]} does not look like a person or a place that receives data: set "
+                "audience: true on it if it names who can read the call, or remove the role"
+            )
         return self
 
     @model_validator(mode="after")

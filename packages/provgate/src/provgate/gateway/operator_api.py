@@ -38,7 +38,7 @@ from provgate.gateway.events import (
     TooManySubscribersError,
 )
 from provgate.gateway.http_guard import client_from_scope
-from provgate.gateway.recorder import Recorder, flow_json
+from provgate.gateway.recorder import Recorder, argument_fields, flow_json
 from provgate.ports import ApprovalBroker, ApprovalRequest
 from provgate.secrets.redactor import Redactor
 
@@ -81,7 +81,7 @@ def approval_json(request: ApprovalRequest, redactor: Redactor) -> JsonObject:
         "arguments": redactor.redact_json(request.arguments),
         "rule": request.decision.rule,
         "path": flow_json(request.decision.path, redactor),
-        "content_args": list(request.decision.content_args),
+        **argument_fields(request.decision, redactor),
         "created_at": request.created_at,
         "expires_at": request.expires_at,
         "status": request.status,

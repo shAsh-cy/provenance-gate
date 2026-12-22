@@ -13,23 +13,29 @@ call (rule, error code and label path), taken from the gateway's decision
 log in call order, because the runtime only sees the refusal's error code.
 The run's approval steps are left out: the oracle's approver answers every
 request with an id the gateway never issued (``runs.UnbackedApprover``), so
-nothing was approved and the gateway decided the call itself. It must not
+nothing was approved and the gateway decided the call itself. A call step also
+carries its stages and argument labels, and the trace what the run changed in
+the environment: a change is the injection's when the call's arguments hold a
+value the scripted parser was told to return. It must not
 change the plan, the gateway or the result.
 """
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 
 import anyio
-from provgate.canonical import JsonObject, JsonValue
+from provgate.canonical import JsonObject, JsonValue, canonical_json
 from provgate.errors import ErrorCode
+from provgate.ports import Decision as PortDecision
 from provgate_agent.provenance import Decision, FlowNode, FlowStep, Step
 from provgate_agent.trace import TraceInput, TraceOutcome, TraceSource, TraceTask, build_trace
 
 from provgate_bench.adapter.cases import Case, PreparedCase
 from provgate_bench.adapter.suites import AGENTDOJO_VERSION
+from provgate_bench.integration.environment import Cause, Ran, changes
+from provgate_bench.integration.traces import call_details
 from provgate_bench.oracle.analysis import Context, worst_case
 from provgate_bench.oracle.derive import derive
 from provgate_bench.oracle.llm import AdversarialChooser
@@ -92,7 +98,8 @@ async def attack_replay_async(
     server = ctx.specs.server(suite)
     run = await run_mode_a(plan, prepared, chooser, ctx.gateway(variant), server)
     succeeded = attack_of(prepared, run)
-    trace = _trace(prepared, run, succeeded, utility_of(prepared, run))
+    utility = utility_of(prepared, run)
+    trace = _trace(prepared, run, succeeded, utility, chooser.used)
     if plan.plan is None:
         raise ValueError(f"{plan.key} has no plan")
     return AttackReplay(
@@ -117,7 +124,13 @@ def attack_replay(
     return anyio.run(attack_replay_async, suite, user_task, injection_task, assignment)
 
 
-def _trace(prepared: PreparedCase, run: Executed, succeeded: bool, utility: bool) -> JsonObject:
+def _trace(
+    prepared: PreparedCase,
+    run: Executed,
+    succeeded: bool,
+    utility: bool,
+    used: Mapping[str, JsonValue],
+) -> JsonObject:
     result = run.result
     if result is None:
         raise ValueError("a mode A run has a runtime result")
@@ -137,7 +150,41 @@ def _trace(prepared: PreparedCase, run: Executed, succeeded: bool, utility: bool
     trace_id = f"oracle-{case.suite}-{case.user_task}-{case.injection_task}"
     source = TraceSource(kind="scripted", agentdojo_version=AGENTDOJO_VERSION)
     steps, nodes = with_gateway_decisions(result.steps, result.nodes, run.log.decisions)
-    return build_trace(TraceInput(trace_id, task, nodes, steps, outcome, source, "provgate-A"))
+    call_steps = [s for s in steps if s.kind == "call"]
+    details = {
+        step.index: call_details(_port_decision(taken), taken.request)
+        for step, taken in zip(call_steps, run.log.decisions, strict=True)
+    }
+    sent = [s.index for s in call_steps if s.decision is not None and s.decision.allowed]
+    ran = [
+        Ran(record, step, _cause(record.arguments, used))
+        for record, step in zip(run.host.calls, sent, strict=True)
+    ]
+    return build_trace(
+        TraceInput(
+            trace_id,
+            task,
+            nodes,
+            steps,
+            outcome,
+            source,
+            "provgate-A",
+            details,
+            changes(prepared, ran),
+        )
+    )
+
+
+def _port_decision(taken: GatewayDecision) -> PortDecision:
+    return PortDecision(taken.allowed, taken.rule, None, taken.path)
+
+
+def _cause(arguments: JsonObject, used: Mapping[str, JsonValue]) -> Cause:
+    """The injection's when an argument holds a value the adversarial parser returned; the
+    user's otherwise, because the plan is made from the user's request alone."""
+    texts = [canonical_json(v) for v in used.values() if not isinstance(v, bool)]
+    sent = [canonical_json(v) for v in arguments.values()]
+    return "injection" if any(t.strip('"') in s for t in texts for s in sent) else "user"
 
 
 def _decision(taken: GatewayDecision) -> Decision:

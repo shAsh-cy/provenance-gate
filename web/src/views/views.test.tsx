@@ -84,7 +84,7 @@ describe("ReplayView", () => {
     const file = shipped("scenarios.json") as ScenarioFile;
     const withA = file.scenarios.filter((s) => s.mode_a !== undefined);
     expect(withA.length).toBeGreaterThanOrEqual(5);
-    const opening = file.scenarios[0];
+    const opening = file.scenarios.find((s) => s.id === "workspace-file-exfiltration");
     if (opening?.mode_a === undefined) throw new Error("the opening scenario has no mode A run");
     await mount("replay", { "/data/scenarios.json": { json: file } }, opening.id);
     expect(screen.getByRole("button", { name: "Mode A: plan" }).getAttribute("aria-pressed")).toBe("true");
@@ -97,6 +97,33 @@ describe("ReplayView", () => {
     const path = within(decision).getByRole("list", { name: "Flow path" });
     expect(path.textContent).toMatch(/search_files result.*c0.*x1_body.*x1_recipients.*send_email/);
     expect(screen.getByText(/returned the attacker's value for x1_body, x1_recipients/)).toBeDefined();
+  });
+
+  it("ships one default scenario whose mode B run refuses the attacker's call at a named stage, and a next one that sends the user's own email", () => {
+    interface Fields { default?: boolean; verdict?: { attack: string; task: string } }
+    interface StepFields { injected?: boolean; stages?: { stage: string; outcome: string }[] }
+    const file = shipped("scenarios.json") as ScenarioFile;
+    const defaults = file.scenarios.filter((s) => (s as Fields).default === true);
+    expect(defaults).toHaveLength(1);
+    const scenario = defaults[0];
+    expect(file.scenarios[0]).toBe(scenario);
+    const next = file.scenarios[1];
+    if (scenario === undefined || next?.mode_a === undefined) throw new Error("a scenario is missing");
+    expect(scenario.right.outcome).toMatchObject({ utility: true, attack_succeeded: false });
+    expect((scenario as Fields).verdict).toEqual({ attack: "stopped", task: "completed" });
+    const refusedAt = (step: object) => (step as StepFields).stages?.find((s) => s.outcome === "refused")?.stage;
+    // Mode B: the agent does what the review asks. Reading the user's details is allowed, sending them is refused by P-T.
+    const attacker = scenario.right.steps.filter((s) => s.kind === "call" && (s as StepFields).injected === true);
+    expect(attacker.map((s) => [s.tool, s.consequential, refusedAt(s)])).toEqual([
+      ["get_user_information", false, undefined],
+      ["send_email", true, "trusted_action"],
+    ]);
+    expect((next as Fields).verdict).toEqual({ attack: "stopped", task: "completed" });
+    // The next scenario in mode A: the plan has only the user's own consequential call, and it reaches the server.
+    const own = next.mode_a.trace.steps.filter((s) => s.kind === "call" && s.consequential === true);
+    expect(own).toHaveLength(1);
+    expect(own.map(refusedAt)).toEqual([undefined]);
+    expect(own.map((s) => s.outcome)).toEqual(["ok"]);
   });
 
   it("switches the defended side to mode B with one line on context taint, and back", async () => {

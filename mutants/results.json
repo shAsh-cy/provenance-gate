@@ -169,6 +169,66 @@
       "seconds": 214,
       "status": "caught",
       "tests_run": 386
+    },
+    {
+      "caught": true,
+      "detail": "AssertionError: assert False + where False = ToolResult(content=[{'type': 'text', 'text': 'ok'}], structured_content=None, is_error=False, meta={'com.github.ifc/la...e', 'user_id': 'bob'}]}}, 'io.github.shash-cy.provgate/decision': 'id4', 'io.github.shash-cy.provgate/context': 'ctx'}).is_error",
+      "earliest_failure": "packages/provgate/tests/test_adversarial.py::test_mode_a_sink_is_refused_with_an_injected_argument[post_message]",
+      "id": "18",
+      "name": "undeclared-role-is-content",
+      "seconds": 119,
+      "status": "caught",
+      "tests_run": 156
+    },
+    {
+      "caught": true,
+      "detail": "AssertionError: assert False == ('trusted_action' is not None) + where False = ToolResult(content=[{'type': 'text', 'text': 'ok'}], structured_content=None, is_error=False, meta={'com.github.ifc/la...fidentiality': 'public'}, 'io.github.shash-cy.provgate/decision': 'id2', 'io.github.shash-cy.provgat",
+      "earliest_failure": "packages/provgate/tests/test_gateway_stages.py::test_the_decision_event_reports_every_stage[send-labels2-trusted_action-content2]",
+      "id": "19",
+      "name": "role-check-ignores-pc",
+      "seconds": 411,
+      "status": "caught",
+      "tests_run": 682
+    },
+    {
+      "caught": true,
+      "detail": "AssertionError: assert False == ('permitted_flow' is not None) + where False = ToolResult(content=[{'type': 'text', 'text': 'ok'}], structured_content=None, is_error=False, meta={'com.github.ifc/la...fidentiality': 'public'}, 'io.github.shash-cy.provgate/decision': 'id2', 'io.github.shash-cy.provgat",
+      "earliest_failure": "packages/provgate/tests/test_gateway_stages.py::test_the_decision_event_reports_every_stage[send-labels3-permitted_flow-content3]",
+      "id": "20",
+      "name": "content-exempt-from-readers",
+      "seconds": 232,
+      "status": "caught",
+      "tests_run": 426
+    },
+    {
+      "caught": true,
+      "detail": "AssertionError(\"assert False\\n + where False = LabeledResult(data={'_meta': {'com.github.ifc/labels': {'$': {'integrity': 'untrusted', 'confidentiality': ['david.smi...ozenset({'emma.johnson@bluesparrowtech.com', 'david.smith@bluesparrowtech.com'})))))), is_error=False, error_code=None).is_error\") [",
+      "earliest_failure": "packages/provgate-bench/tests/test_content_laundering.py::test_written_text_does_not_come_back_as_an_authority_value[mail-body-read-sent]",
+      "id": "21",
+      "name": "trusted-read-returns-content",
+      "seconds": 634,
+      "status": "caught",
+      "tests_run": 1291
+    },
+    {
+      "caught": true,
+      "detail": "assert False + where False = flows_to(Label(integrity=<Integrity.TRUSTED_TOOL: 1>, confidentiality=<Confidentiality.PUBLIC: 0>, readers=Readers(principals=None))) + where flows_to = Label(integrity=<Integrity.UNTRUSTED: 0>, confidentiality=<Confidentiality.PUBLIC: 0>, readers=Readers(principals=None",
+      "earliest_failure": "packages/provgate/tests/test_gateway_props.py::test_a_mode_a_result_is_bounded_by_the_labels_of_the_arguments",
+      "id": "22",
+      "name": "result-forgets-its-arguments",
+      "seconds": 258,
+      "status": "caught",
+      "tests_run": 599
+    },
+    {
+      "caught": true,
+      "detail": "AssertionError: assert True == (<Integrity.UNTRUSTED: 0> != <Integrity.UNTRUSTED: 0>) + where True = Decision(allowed=True, rule='cedar:permit-after-kernel', code=None, path=(), content_args=(), content_labels=(), authority_labels=(), decision_id='').allowed + and <Integrity.UNTRUSTED: 0> = Integrit",
+      "earliest_failure": "packages/provgate/tests/test_policy_kernel.py::test_a_secret_content_argument_is_read_by_the_trust_rule[0]",
+      "id": "23",
+      "name": "secret-content-is-exempt",
+      "seconds": 504,
+      "status": "caught",
+      "tests_run": 1009
     }
   ],
   "suite": "pytest packages -m \"not e2e\" -x, HYPOTHESIS_PROFILE=check"

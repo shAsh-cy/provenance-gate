@@ -35,6 +35,16 @@ APPROVAL_REQUIRED = "required"
 RULE_DEFAULT_DENY = "cedar:default-deny"
 RULE_ERROR = "cedar:error"
 RECIPIENTS_ATTR = "recipients"
+CONTEXT_ATTRIBUTES = (
+    "mode",
+    "integrity",
+    "authority_integrity",
+    "confidentiality",
+    "readers_any",
+    "recipients",
+    "approved",
+)
+"""Every attribute :func:`_context` sends. The operator's schema must declare each."""
 
 
 class CedarLoadError(ValueError):
@@ -59,6 +69,26 @@ class LoadedPolicies:
     policy_ids: tuple[str, ...]
     reads_recipients: bool = True
     """True when some policy's text mentions ``recipients`` (conservative: any mention)."""
+
+
+def _undeclared(schema: cedarpy.Schema) -> list[str]:
+    """Context attributes this gateway sends that ``schema`` does not declare."""
+    rule = 'permit (principal, action == Action::"call", resource) when {{ {0} == {0} }};'
+    return [
+        name
+        for name in CONTEXT_ATTRIBUTES
+        if not cedarpy.validate_policies(rule.format(f"context.{name}"), schema).validation_passed
+    ]
+
+
+def check_policy_dir(directory: Path) -> str | None:
+    """One sentence saying why the gateway cannot start with this policy directory, or
+    None when it can. ``provgate doctor`` and startup ask the same question."""
+    try:
+        load_policies(directory)
+    except CedarLoadError as exc:
+        return str(exc)
+    return None
 
 
 def _rekey(text: str, source: str) -> dict[str, dict[str, object]]:
@@ -88,7 +118,15 @@ def load_policies(directory: Path) -> LoadedPolicies:
     try:
         schema = cedarpy.Schema.from_str((directory / SCHEMA_FILE).read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
-        raise CedarLoadError(f"cannot load {SCHEMA_FILE}: {exc}") from exc
+        raise CedarLoadError(f"cannot load {directory / SCHEMA_FILE}: {exc}") from exc
+    missing = _undeclared(schema)
+    if missing:
+        # Without this check every call would be refused with cedar:error.
+        raise CedarLoadError(
+            f"{directory / SCHEMA_FILE} is from another version of provgate: it does not declare "
+            f"context.{missing[0]}, which every call sends, so replace it with the "
+            f"{SCHEMA_FILE} of this version"
+        )
     merged: dict[str, dict[str, object]] = {}
     for path in sorted(directory.glob("*.cedar")):
         text = path.read_text(encoding="utf-8")

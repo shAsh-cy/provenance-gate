@@ -3,6 +3,7 @@
 import asyncio
 import itertools
 
+import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 from mcp_relay.types import JsonObject, ToolCall, ToolResult
@@ -23,7 +24,7 @@ from provgate.gateway.upstream_labels import TOOL_CAP, MetaReader, UpstreamLabel
 from provgate.jsonpath import Path
 from provgate.labelers.registry import LabelerRegistry
 from provgate.labelmap import LabelMap
-from provgate.labels import BOTTOM, Integrity, Label
+from provgate.labels import BOTTOM, Confidentiality, Integrity, Label, Readers
 from provgate.secrets.redactor import Redactor
 from provgate.testing import label_maps, labels
 
@@ -221,5 +222,105 @@ def test_mode_a_root_label_bounds_every_argument(
     decoded = FidesCodec().decode(meta)
     assert decoded is not None
     root = dict(decoded.entries).get((), BOTTOM)
-    for arg in ModeA(FidesCodec()).labels_for(call).args:
+    labelled = ModeA(FidesCodec()).labels_for(call)
+    for arg in labelled.args:
         assert root.flows_to(arg.label)
+    # The policy reads ``decided_on``: what the root says must reach it there, lowered
+    # onto an argument or as an input of its own.
+    decided = [a.label.integrity for a in labelled.decided_on()]
+    if names:
+        assert min(decided) <= root.integrity
+    carried = labelled.carried()
+    for arg in labelled.decided_on():
+        assert carried is not None
+        assert arg.label.flows_to(carried)
+
+
+def _echo_config(mode: str) -> GatewayConfig:
+    """A trusted tool whose ``body`` is content, so untrusted text passes P-T."""
+    return GatewayConfig.model_validate(
+        {
+            "mode": mode,
+            "servers": [
+                {
+                    "id": "s",
+                    "transport": {"kind": "stdio", "command": "x"},
+                    "tools": {
+                        "note": {
+                            "trusted": True,
+                            "consequential": False,
+                            "result": {"integrity": "trusted_tool", "readers": None},
+                            "arg_roles": {"body": "content"},
+                        }
+                    },
+                }
+            ],
+        }
+    )
+
+
+def _result_labels(mode: str, args: dict[str, Label], pc: Label) -> LabelMap:
+    entries = {f"$['arguments']['{name}']": label for name, label in args.items()}
+    block = LabelMap.from_strings(entries, Label.join_all(args.values()))
+    meta: JsonObject = {**FidesCodec().encode(block), wire.PC_LABEL: label_json(pc)}
+
+    async def run() -> ToolResult:
+        h = build_harness(_echo_config(mode))
+        h.pin("s", [tool_def("note")])
+        return await h.call("s", "note", dict.fromkeys(args, "x"), meta=meta)
+
+    result = asyncio.run(run())
+    assert not result.is_error
+    decoded = FidesCodec().decode(result.meta)
+    assert decoded is not None
+    return decoded
+
+
+_named = st.dictionaries(st.sampled_from(["to", "body", "cc"]), labels, max_size=3)
+
+
+@given(_named, labels)
+def test_a_mode_a_result_is_bounded_by_the_labels_of_the_arguments(
+    args: dict[str, Label], pc: Label
+) -> None:
+    """The server may return what it was sent, so no part of a result is more trusted,
+    less confidential or more widely readable than any argument, content included."""
+    final = _result_labels("A", args, pc)
+    for path in {(), *(p for p, _ in final.entries)}:
+        for label in args.values():
+            assert label.flows_to(final.label_at(path))
+
+
+@given(_named, labels)
+def test_a_mode_b_result_ignores_the_labels_a_client_sent(
+    args: dict[str, Label], pc: Label
+) -> None:
+    """In mode B the context holds what was read; the result keeps the label of its tool."""
+    assert _result_labels("B", args, pc) == _result_labels("B", dict.fromkeys(args, BOTTOM), BOTTOM)
+
+
+def test_the_bound_of_one_call_does_not_reach_the_next() -> None:
+    low = Label(Integrity.UNTRUSTED, Confidentiality.SECRET, Readers.of("alice"))
+    assert _result_labels("A", {"body": low}, BOTTOM).whole_label() == low
+    after = _result_labels("A", {"body": BOTTOM}, BOTTOM).whole_label()
+    assert after.integrity == Integrity.TRUSTED_TOOL
+    assert after.confidentiality < Confidentiality.SECRET
+
+
+@pytest.mark.parametrize("arguments", [{}, {"body": "x"}])
+async def test_a_result_is_bounded_by_the_label_of_the_forwarded_meta(
+    arguments: JsonObject,
+) -> None:
+    """The server gets ``_meta`` too and may return it. The request's root says nothing."""
+    low = Label(Integrity.UNTRUSTED, Confidentiality.SECRET, Readers.of("alice"))
+    entries = {"$": BOTTOM, "$['_meta']['note']": low}
+    entries |= {f"$['arguments']['{name}']": BOTTOM for name in arguments}
+    block = FidesCodec().encode(LabelMap.from_strings(entries, BOTTOM))
+    h = build_harness(_echo_config("A"))
+    h.pin("s", [tool_def("note")])
+    meta: JsonObject = {**block, wire.PC_LABEL: label_json(BOTTOM), "note": "n"}
+    result = await h.call("s", "note", arguments, meta=meta)
+    assert not result.is_error
+    decoded = FidesCodec().decode(result.meta)
+    assert decoded is not None
+    assert low.flows_to(decoded.whole_label())

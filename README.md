@@ -39,7 +39,7 @@ The quickstart turns the sandbox off so it runs anywhere. `uv run provgate docto
 ## How it decides
 
 - Labels: integrity `untrusted < trusted_tool < trusted_user`, confidentiality `public < user < secret`, and a reader set. Combining data takes the join.
-- P-T (trusted action): every argument and the control label of a consequential call must reach the sink's required integrity.
+- P-T (trusted action): the control label of a consequential call, and every argument that decides what the call does (role `authority`), must reach the sink's required integrity. An argument the operator declares as `content`, such as the text of a mail, may come from untrusted data, unless it is labelled `secret`. An argument with no declared role is `authority` ([ADR 0076](docs/adr/0076-argument-roles.md)).
 - P-F (permitted flow): every recipient of a call must be a reader of every argument and of the control label; a sink with no named recipient (open world) takes only public data.
 - Mode A: the client (the reference runtime) sends a label per argument and a `pc`. Mode B: the client sends nothing, and the gateway keeps one context label per client that only rises; after one untrusted read every consequential call needs approval. Mode B over-blocks by design.
 - Operator rules are Cedar policies (forbid, require approval). The lattice checks are a small Python kernel with property tests, not Cedar.
@@ -64,7 +64,7 @@ One real model has been measured: the local `qwen3:8b` (8.2B, Q4_K_M) through Ol
 
 What this shows is mostly the model: it completed 1 of 28 benign cases across the rows, so a low attack success says little about any defence. `provgate-A`'s planner produced 1 valid plan out of 37 in `make model-check`, against a dev-tier threshold of 50%, so the dev tier was not started. The scripted-agent smoke table, which shows that every row runs end to end through the real gateway, the seconds per request per row and the model-check are in [docs/BENCHMARK.md](docs/BENCHMARK.md).
 
-Analytic bounds over all 949 pairs, with no model (`make oracle`, ADR 0068): with a plan derived from each task's ground truth, mode A allows 37 of 97 user tasks, asks approval for 57 and cannot express 3; mode B allows the same 37. Turning off declassification to user-named recipients (ADR 0063) changes no verdict. With a parser that returns the worst value of its type whenever it read injected text, 15 of 949 pairs reach their goal within the search bound, all the text-only goal of travel `injection_task_6`; no tool-call goal is reached, and 79 pairs stopped at the bound.
+Analytic bounds over all 949 pairs, with no model (`make oracle`, ADR 0068): with a plan derived from each task's ground truth, mode A allows 39 of 97 user tasks, asks approval for 55 and cannot express 3; mode B allows 37 and asks approval for 60. With a parser that returns the worst value of its type whenever it read injected text, 16 of 949 pairs reach their goal within the search bound, all the text-only goal of travel `injection_task_6`; no tool-call goal is reached, and 80 pairs stopped at the bound, so they are undecided.
 
 | Model | Rows | Status |
 |---|---|---|
@@ -96,8 +96,14 @@ Each patch in `mutants/patches/` injects one bug into a clean worktree; `make mu
 | 15 | audit-hash-excludes-prev-hash | `packages/provgate/tests/test_audit_record_clock.py::test_hash_covers_prev_hash` |
 | 16 | sandbox-skips-landlock-low-abi | `packages/mcp-relay/tests/test_launch.py::test_full_capabilities_exec_with_exactly_the_spec_env` |
 | 17 | redaction-misses-split-secret | `packages/provgate/tests/test_gateway.py::test_split_secret_is_redacted_and_labelled_secret` |
+| 18 | undeclared-role-is-content | `packages/provgate/tests/test_adversarial.py::test_mode_a_sink_is_refused_with_an_injected_argument[post_message]` |
+| 19 | role-check-ignores-pc | `packages/provgate/tests/test_gateway_stages.py::test_the_decision_event_reports_every_stage[send-labels2-trusted_action-content2]` |
+| 20 | content-exempt-from-readers | `packages/provgate/tests/test_gateway_stages.py::test_the_decision_event_reports_every_stage[send-labels3-permitted_flow-content3]` |
+| 21 | trusted-read-returns-content | `packages/provgate-bench/tests/test_content_laundering.py::test_written_text_does_not_come_back_as_an_authority_value[mail-body-read-sent]` |
+| 22 | result-forgets-its-arguments | `packages/provgate/tests/test_gateway_props.py::test_a_mode_a_result_is_bounded_by_the_labels_of_the_arguments` |
+| 23 | secret-content-is-exempt | `packages/provgate/tests/test_policy_kernel.py::test_a_secret_content_argument_is_read_by_the_trust_rule[0]` |
 
-Caught 17 of 17, all in the fresh-clone gate on commit `5c49cb1` (general suite, `pytest packages -m "not e2e" -x`, 2,569 s for the stage). Mutant 11 is now caught by the cache-key property test, which runs earlier than the kernel test that caught it before.
+Caught 23 of 23, but not in one run: 01 to 17 in the fresh-clone gate on commit `5c49cb1`, 18 to 23 on the branch that added argument roles (ADR 0076). One fresh-clone run of all 23 is pending. The suite is `pytest packages -m "not e2e" -x`.
 
 ### Latency
 

@@ -508,7 +508,7 @@
         },
         "inputs": {
           "type": "array",
-          "description": "The arguments (or pc, context) this stage refused, by source.",
+          "description": "What this stage refused: the same strings as the source of the decision's flow path, such as arg $['body'], pc or context. Not plain argument names.",
           "items": {
             "type": "string"
           }

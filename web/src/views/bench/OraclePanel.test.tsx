@@ -87,11 +87,11 @@ describe("OraclePanel", () => {
   it("shows the published counts of the shipped oracle.json", async () => {
     await open(fixtureFetch({ "/data/oracle.json": { json: shipped("oracle.json") } }));
     const label = screen.getByRole("img", { name: /Policy ceiling per mode/ }).getAttribute("aria-label");
-    expect(label).toContain("Mode A: 37 allowed, 57 needs approval, 3 not expressible of 97");
+    expect(label).toContain("Mode A: 39 allowed, 55 needs approval, 3 not expressible of 97");
     expect(label).toContain("Mode B: 37 allowed, 60 needs approval, 0 not expressible of 97");
     const table = screen.getByRole("table", { name: /Injection goals a worst-case parser reaches in mode A, of 949 pairs/ });
     const all = within(table).getByRole("row", { name: /^All suites/ });
-    expect(within(all).getAllByRole("cell")[1]?.textContent).toBe("15");
+    expect(within(all).getAllByRole("cell")[1]?.textContent).toBe("16");
     expect(screen.getByText(/upper bound on what a planner could get under the policy/)).toBeDefined();
     expect(screen.getByText("Pairs stopped at the search bound are not shown safe.")).toBeDefined();
   });

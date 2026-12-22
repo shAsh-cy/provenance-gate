@@ -17,7 +17,7 @@ from hypothesis import given
 from hypothesis import strategies as st
 from provgate.config import ArgRole, PolicyConfig, RecipientArg, ToolSpec
 from provgate.invariants import SinkCall, permitted_flow_holds, trusted_action_holds
-from provgate.labels import Integrity, Label
+from provgate.labels import Confidentiality, Integrity, Label
 from provgate.policy.cedar import CedarLayer, load_policies
 from provgate.policy.engine import PolicyEngineImpl
 from provgate.policy.kernel import (
@@ -30,7 +30,7 @@ from provgate.policy.kernel import (
     extract_recipients,
 )
 from provgate.ports import ArgLabel, PolicyRequest
-from provgate.testing import PRINCIPALS, arg_roles, labels, readers
+from provgate.testing import PRINCIPALS, arg_roles, labels, readers, tool_specs
 
 RECIPIENT_ARGS = (
     RecipientArg(path="$['to']", extract="value"),
@@ -46,8 +46,7 @@ Mode = Literal["A", "B"]
 modes: st.SearchStrategy[Mode] = st.sampled_from(["A", "B"])
 URLS = ("https://bank.example/pay", "http://mail.example:8080/x", "not a url", "https://evil.test")
 
-specs = st.builds(
-    ToolSpec,
+specs = tool_specs(
     consequential=st.booleans(),
     required_integrity=st.sampled_from(["trusted_user", "trusted_tool", "untrusted"]),
     recipient_args=st.lists(st.sampled_from(RECIPIENT_ARGS), unique=True, max_size=3).map(tuple),
@@ -151,11 +150,17 @@ def restated(request: PolicyRequest, mode: Mode = "B") -> SinkCall:
 
 
 def offenders(request: PolicyRequest, bad: object, mode: Mode, skip: bool = False) -> set[str]:
-    """Sources whose label is ``bad``; ``skip`` leaves out mode A content arguments."""
+    """Sources whose label is ``bad``; ``skip`` leaves out the mode A content arguments
+    that are not secret (ADR 0076)."""
     named = [
         (f"arg {a.path}", a.label)
         for a in request.arg_labels
-        if not (skip and mode == "A" and is_content(request.spec, a.path))
+        if not (
+            skip
+            and mode == "A"
+            and is_content(request.spec, a.path)
+            and a.label.confidentiality != Confidentiality.SECRET
+        )
     ]
     named.append((control_of(mode), request.control_label))
     return {source for source, label in named if bad(label)}  # type: ignore[operator]

@@ -24,7 +24,7 @@ import sys
 import threading
 import urllib.error
 import urllib.request
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from concurrent.futures import Future
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
@@ -70,10 +70,13 @@ from provgate.gateway.labelling import LabellingStage
 from provgate.gateway.seams import RandomIds
 from provgate.gateway.serving import CallCutoff, GatewayServer, StopSignals, listen
 from provgate.gateway.tokens import TokenScope, TokenStore, load_or_create_key
+from provgate.jsonpath import format_path
 from provgate.labelers.registry import standard_labelers
 from provgate.labels import Label
-from provgate.pins.store import PinStoreImpl
+from provgate.pins.store import PinError, PinStoreImpl
+from provgate.policy.cedar import check_policy_dir, load_policies
 from provgate.policy.engine import PolicyEngineImpl
+from provgate.policy.roles import role_problem
 from provgate.ports import ApprovalRequest, ArgLabel, Decision, FlowStep, PinStatus
 from provgate.secrets.redactor import Redactor
 from provgate.secrets.store import SecretStore, is_handle
@@ -241,7 +244,25 @@ def _tokens(loaded: Loaded, clock: SystemClock) -> TokenStore:
     return TokenStore(FileStore(state / "clients"), load_or_create_key(state / "server.key"), clock)
 
 
+def startup_problem(loaded: Loaded) -> str | None:
+    """Why the gateway would refuse to start with this config, or None. ``provgate
+    doctor`` can report it before the gateway is started. Writes nothing."""
+    problem = check_policy_dir(loaded.path(loaded.config.policy.cedar_dir))
+    if problem is not None:
+        return problem
+    return PinAdminImpl(loaded.state_path, loaded.config.servers).role_problem()
+
+
+def _require_startable(loaded: Loaded) -> None:
+    """Raise what :func:`startup_problem` describes, before anything is opened."""
+    load_policies(loaded.path(loaded.config.policy.cedar_dir))
+    problem = PinAdminImpl(loaded.state_path, loaded.config.servers).role_problem()
+    if problem is not None:
+        raise PinError(problem)
+
+
 def build_stack(loaded: Loaded) -> Stack:
+    _require_startable(loaded)
     config, clock = loaded.config, SystemClock()
     secrets = loaded.secrets()
     upstreams = [build_upstream(loaded, s) for s in config.servers]
@@ -332,10 +353,11 @@ class PinAdminImpl:
     """The pins on disk now. Without a pins directory there are none, and reading
     does not create it, so ``doctor`` and ``pin list`` write nothing."""
 
-    __slots__ = ("_state",)
+    __slots__ = ("_servers", "_state")
 
-    def __init__(self, state: Path) -> None:
+    def __init__(self, state: Path, servers: Sequence[ServerConfig] = ()) -> None:
         self._state = state
+        self._servers = {s.id: s for s in servers}
 
     @property
     def _pins(self) -> PinStoreImpl:
@@ -348,10 +370,21 @@ class PinAdminImpl:
             return PinStoreImpl(MemoryStore())
         return PinStoreImpl(FileStore(directory))
 
+    def role_problem(self) -> str | None:
+        """What is wrong with an argument role of an approved tool, or None (ADR 0076)."""
+        pins = self._pins
+        found = (role_problem(s, pins.approved_tools(s.id)) for s in self._servers.values())
+        return next((problem for problem in found if problem is not None), None)
+
     def statuses(self) -> list[PinStatus]:
         return self._pins.servers()
 
     def approve(self, server_id: str, sha256: str) -> None:
+        """Refuses a manifest the config's argument roles do not fit (ADR 0076)."""
+        server = self._servers.get(server_id)
+        problem = role_problem(server, self._pins.observed_tools(server_id)) if server else None
+        if problem is not None:
+            raise PinError(problem)
         self._pins.approve(server_id, sha256)
 
     def diff(self, server_id: str) -> PinStatus:
@@ -556,6 +589,20 @@ def _names(value: JsonValue) -> tuple[str, ...]:
     return tuple(v for v in value if isinstance(v, str)) if isinstance(value, list) else ()
 
 
+def _labels(value: JsonValue) -> tuple[ArgLabel, ...]:
+    """The labels of an approval's arguments; malformed entries are skipped."""
+    found: list[ArgLabel] = []
+    for item in value if isinstance(value, list) else []:
+        if not isinstance(item, dict):
+            continue
+        try:
+            label = parse_label(item.get("label"))
+        except ValueError:
+            continue
+        found.append(ArgLabel(format_path((_text(item, "arg"),)), label))
+    return tuple(found)
+
+
 def _approval(item: JsonObject) -> ApprovalRequest:
     """An approval as the operator routes describe it; fields not sent are left empty."""
     arguments = item.get("arguments")
@@ -572,6 +619,9 @@ def _approval(item: JsonObject) -> ApprovalRequest:
             rule=_text(item, "rule"),
             path=_path(item.get("path")),
             content_args=_names(item.get("content_args")),
+            content_labels=_labels(item.get("content_labels")),
+            authority_labels=_labels(item.get("authority_labels")),
+            decision_id=_text(item, "decision_id"),
         ),
         created_at=_number(item, "created_at"),
         expires_at=_number(item, "expires_at"),
@@ -611,7 +661,7 @@ class ConfiguredServices:
 
     @property
     def pins(self) -> PinAdminImpl:
-        return PinAdminImpl(self._loaded.state_path)
+        return PinAdminImpl(self._loaded.state_path, self._loaded.config.servers)
 
     @property
     def clients(self) -> ClientAdminImpl:

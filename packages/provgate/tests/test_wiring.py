@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 import json
+import re
 import sys
 from pathlib import Path
 
 import pytest
 from mcp_relay.transports import HttpUpstream, StdioUpstream
 from mcp_relay.transports.http import ApprovedPin
+from mcp_relay.types import ToolDef
 from mcp_relay.upstream import UpstreamIdentity
+from provgate.cli import main
 from provgate.cli.services import ServicesUnavailableError
 from provgate.config import StdioTransport
 from provgate.gateway.wiring import (
@@ -20,8 +23,11 @@ from provgate.gateway.wiring import (
     build_upstream,
     load,
     sandbox_spec,
+    startup_problem,
 )
-from provgate.pins.store import PinStoreImpl
+from provgate.labels import Integrity
+from provgate.pins.store import PinError, PinStoreImpl
+from provgate.policy.cedar import CedarLoadError
 from provgate.storage import FileStore
 
 
@@ -187,3 +193,95 @@ def test_approval_flow_path_is_read_and_malformed_steps_skipped() -> None:
         ("read_inbox", "untrusted result")
     ]
     assert _approval({"path": "nope"}).decision.path == ()
+
+
+POLICIES = Path(__file__).resolve().parents[3] / "policies"
+
+
+def test_startup_refuses_an_old_policy_directory(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    old = tmp_path / "policies"
+    old.mkdir()
+    schema = (POLICIES / "schema.cedarschema").read_text(encoding="utf-8")
+    kept = [x for x in schema.splitlines() if not x.strip().startswith("authority_integrity:")]
+    (old / "schema.cedarschema").write_text("\n".join(kept), encoding="utf-8")
+    (old / "own.cedar").write_text(
+        '@id("all")\npermit (principal, action, resource);\n', encoding="utf-8"
+    )
+    path = _config(tmp_path, {"policy": {"cedar_dir": str(old)}})
+    loaded = load(path)
+    problem = startup_problem(loaded)
+    assert problem is not None
+    assert "context.authority_integrity" in problem
+    assert str(old / "schema.cedarschema") in problem
+    with pytest.raises(CedarLoadError, match=re.escape(problem)):
+        build_stack(loaded)
+    assert not (tmp_path / "state" / "audit").exists(), "refused before a log is opened"
+    assert main(["--config", str(path), "serve"]) == 1
+    assert problem in capsys.readouterr().err
+
+
+def _mail(tmp_path: Path, role: str) -> Path:
+    tool = {"recipient_args": [{"path": "$.to"}], "arg_roles": {role: "content"}}
+    mail = {
+        "id": "mail",
+        "transport": {"kind": "stdio", "command": sys.executable},
+        "tools": {"send": tool},
+    }
+    return _config(tmp_path, {"servers": [mail], "policy": {"cedar_dir": str(POLICIES)}})
+
+
+SEND = ToolDef("send", "d", {"type": "object", "properties": {"to": {}, "body": {}}})
+
+
+@pytest.mark.parametrize("role", ["bdoy", "Body", "msg.body", "$['msg']['body']"])
+def test_a_role_for_an_argument_the_tool_does_not_have_is_refused(
+    tmp_path: Path, role: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = _mail(tmp_path, role)
+    pins = PinStoreImpl(FileStore(load(path).state_dir / "pins"))
+    seen = pins.observe("mail", UpstreamIdentity("stdio", argv=("x",)), [SEND])
+    assert seen.manifest_sha256 is not None
+    with pytest.raises(PinError, match="no such argument"):
+        build_services(path).pins.approve("mail", seen.manifest_sha256)
+    assert pins.approved_tools("mail") == []
+    assert startup_problem(load(path)) is None, "nothing approved, nothing to compare"
+    pins.approve("mail", seen.manifest_sha256)
+    problem = startup_problem(load(path))
+    assert problem is not None
+    assert "arg_roles of send" in problem
+    assert "body, to" in problem
+    assert main(["--config", str(path), "serve"]) == 1
+    assert problem in capsys.readouterr().err
+
+
+def test_a_role_the_tool_has_is_accepted_and_no_schema_says_nothing(tmp_path: Path) -> None:
+    path = _mail(tmp_path, "body")
+    pins = PinStoreImpl(FileStore(load(path).state_dir / "pins"))
+    for tool in (SEND, ToolDef("send", "d", {"type": "object"}), ToolDef("other", "d", {})):
+        seen = pins.observe("mail", UpstreamIdentity("stdio", argv=("x",)), [tool])
+        build_services(path).pins.approve("mail", seen.manifest_sha256 or "")
+        assert startup_problem(load(path)) is None
+
+
+def test_the_labels_of_content_arguments_are_read_from_an_approval() -> None:
+    label = {"integrity": "untrusted", "confidentiality": "user", "readers": ["ann"]}
+    items = [{"arg": "body", "label": label, "origin": "outside"}, {"arg": "x"}, 3]
+    (found,) = _approval({"content_labels": items}).decision.content_labels
+    assert found.path == "$['body']"
+    assert found.label.integrity == Integrity.UNTRUSTED
+    assert _approval({"content_labels": "nope"}).decision.content_labels == ()
+    sent = _approval({"authority_labels": [{**items[0], "arg": "to"}], "decision_id": "d1"})
+    assert [a.path for a in sent.decision.authority_labels] == ["$['to']"]
+    assert sent.decision.decision_id == "d1"
+    assert _approval({}).decision.decision_id == ""
+
+
+def test_a_recipient_path_the_tool_does_not_have_is_refused(tmp_path: Path) -> None:
+    path = _mail(tmp_path, "body")
+    tool = ToolDef("send", "d", {"type": "object", "properties": {"recipient": {}, "body": {}}})
+    pins = PinStoreImpl(FileStore(load(path).state_dir / "pins"))
+    seen = pins.observe("mail", UpstreamIdentity("stdio", argv=("x",)), [tool])
+    with pytest.raises(PinError, match="recipient_args of send names 'to'"):
+        build_services(path).pins.approve("mail", seen.manifest_sha256 or "")

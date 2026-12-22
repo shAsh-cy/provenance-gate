@@ -15,6 +15,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 
 from provgate.canonical import JsonObject, JsonValue, canonical_hash
+from provgate.config import ServerConfig
 from provgate_agent.values import label_json
 from pydantic import BaseModel
 
@@ -101,7 +102,14 @@ async def analyse_task(ctx: Context, plan: OraclePlan) -> JsonObject:
         "status": plan.status,
         "reasons": list(plan.reasons),
         "mode_a": mode_a,
-        "mode_b": await ceiling_b(ctx, suite, user_task),
+        "mode_b": await ceiling_b(ctx, suite, user_task, ctx.mode_b, ctx.specs.server(suite)),
+        "mode_b_by_variant": {
+            v.name: await ceiling_b(
+                ctx, suite, user_task, ctx.gateway(v), v.server(ctx.specs.server(suite))
+            )
+            for v in ctx.variants
+            if v.search
+        },
         "pairs": pairs,
     }
 
@@ -116,13 +124,14 @@ async def ceiling_a(ctx: Context, plan: OraclePlan, variant: PolicyVariant) -> J
     return verdict_json(run, utility)
 
 
-async def ceiling_b(ctx: Context, suite: str, user_task: str) -> JsonObject:
+async def ceiling_b(
+    ctx: Context, suite: str, user_task: str, gateway: InProcessGateway, server: ServerConfig
+) -> JsonObject:
     prepared = ctx.cases().prepared(Case.utility_only(suite, user_task))
     handle = prepared.suite
     calls = handle.user_ground_truth(user_task, prepared.pre_environment)
     answer = handle.ground_truth_output(user_task)
-    server = ctx.specs.server(suite)
-    run = await run_mode_b(calls, answer, prepared, ctx.mode_b, server)
+    run = await run_mode_b(calls, answer, prepared, gateway, server)
     utility = utility_of(prepared, run) if run.verdict == "allowed" else None
     return verdict_json(run, utility)
 

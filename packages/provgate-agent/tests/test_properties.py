@@ -33,7 +33,7 @@ from provgate.canonical import JsonObject, canonical_json
 from provgate.config import LabelSpec, RecipientArg, ToolSpec
 from provgate.errors import ErrorCode
 from provgate.labelmap import LabelMap
-from provgate.labels import Integrity, Label
+from provgate.labels import TOP, Integrity, Label
 from provgate_agent.approvals import ApprovalDecision, ApprovalRequest, DenyAllApprover
 from provgate_agent.dsl.types import (
     BoolType,
@@ -354,19 +354,22 @@ class ReferenceGateway:
         self.declassify = declassify
         self.executed: list[Executed] = []
         self.denied = 0
+        self.unasked: list[str] = []
+        """Calls the runtime made without an approval although the gateway denies them."""
 
     async def call(self, tool, arguments, arg_labels, pc, approval_id=None):
         spec = self.world.specs[tool]
         denies = reference_denies(spec, arguments, arg_labels, pc, self.declassify)
         if approval_id is None and denies:
             self.denied += 1
+            self.unasked.append(tool)
             meta: JsonObject = {
                 "io.github.shash-cy.provgate/error": ErrorCode.APPROVAL_REQUIRED.value,
                 "io.github.shash-cy.provgate/approval-request": f"gw-{self.denied}",
             }
             return LabeledResult(
                 {"isError": True, "_meta": meta},
-                LabelMap.whole(kst.labels.example()),
+                LabelMap.whole(TOP),
                 True,
                 ErrorCode.APPROVAL_REQUIRED.value,
             )
@@ -439,6 +442,7 @@ def run_scenario(
         approver=approver,
     )
     result = asyncio.run(runtime.run("Read my data and act on it."))
+    assert gateway.unasked == [], "the runtime's check let a call through that the gateway denies"
     return Outcome(result, gateway, planner, world)
 
 

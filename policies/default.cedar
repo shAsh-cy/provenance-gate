@@ -7,9 +7,10 @@
 permit (principal, action == Action::"call", resource);
 
 // Operator rule: any consequential call to a tool that can reach the open world
-// needs a human approval, even if the kernel allowed it, when what decides the
-// call is untrusted: the control label or any argument without the role content
-// (ADR 0076). Untrusted text in a content argument does not trigger it.
+// needs a human approval, even if the kernel allowed it, when the integrity of
+// what decides the call is untrusted (0): the control label or any argument
+// without the role content (ADR 0076). A trusted_tool value (1) does not trigger
+// it, and neither does untrusted text in a content argument.
 // To ask for approval for untrusted content too, write context.integrity here
 // in place of context.authority_integrity.
 @id("approval-open-world-consequential")

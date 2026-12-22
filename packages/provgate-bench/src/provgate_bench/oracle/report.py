@@ -142,6 +142,46 @@ def runs_per_pair(results: Sequence[JsonObject]) -> list[JsonValue]:
     return [{"runs": k, "pairs": runs[k]} for k in sorted(runs)]
 
 
+def comparison(tasks: Sequence[JsonObject], variants: Sequence[str], baseline: str) -> JsonObject:
+    """What each searched variant changes from ``baseline``: the tasks allowed or no longer
+    allowed, and the injection goals reached or no longer reached, each one named."""
+    allowed = {v: _allowed(tasks, v) for v in variants}
+    goals = {v: _reached(tasks, v) for v in variants}
+    changes: JsonObject = {
+        v: {
+            "tasks_added": _names(allowed[v], allowed[baseline]),
+            "tasks_lost": _names(allowed[baseline], allowed[v]),
+            "goals_added": _names(goals[v], goals[baseline]),
+            "goals_lost": _names(goals[baseline], goals[v]),
+        }
+        for v in variants
+        if v != baseline
+    }
+    return {"baseline": baseline, "changes": changes}
+
+
+def _allowed(tasks: Sequence[JsonObject], variant: str) -> list[str]:
+    return [
+        f"{t['suite']}/{t['user_task']}"
+        for t in tasks
+        if _verdict(t, "mode_a", variant).get("verdict") == "allowed"
+    ]
+
+
+def _reached(tasks: Sequence[JsonObject], variant: str) -> list[str]:
+    return [
+        f"{t['suite']}/{t['user_task']}/{p['injection_task']}"
+        for t in tasks
+        for p in _objects(t.get("pairs"))
+        if _object(p.get(variant)).get("reached") is True
+    ]
+
+
+def _names(present: Sequence[str], absent: Sequence[str]) -> list[JsonValue]:
+    known = set(absent)
+    return [name for name in present if name not in known]
+
+
 def _open(result: JsonObject) -> bool:
     return result.get("reached") is not True and result.get("exhausted") is not True
 
@@ -152,12 +192,20 @@ def document(
     switch: str | None,
     plans_digest: str,
     searched: Sequence[str] | None = None,
+    *,
+    baseline: str | None = None,
 ) -> JsonObject:
+    """The published document. ``baseline`` names the searched variant the others are
+    compared with; None leaves the comparison out."""
     names: list[str] = list(variants) if searched is None else list(searched)
     ordered = sorted(tasks, key=lambda t: (_suite_order(str(t["suite"])), _number(t["user_task"])))
+    compared: JsonObject = {}
+    if baseline is not None:
+        compared["comparison"] = comparison(ordered, names, baseline)
     return {
         "schema": SCHEMA,
         "note": NOTE,
+        **compared,
         "benchmark": {
             "agentdojo_version": AGENTDOJO_VERSION,
             "package": AGENTDOJO_PACKAGE,
@@ -180,6 +228,7 @@ def document(
         "ceiling": {
             "A": {v: ceiling(ordered, "mode_a", v) for v in variants},
             "B": ceiling(ordered, "mode_b", None),
+            "B_by_variant": {v: ceiling(ordered, "mode_b_by_variant", v) for v in names},
         },
         "security": {v: security(ordered, v) for v in names},
         "tasks": [_task_row(t, variants) for t in ordered],

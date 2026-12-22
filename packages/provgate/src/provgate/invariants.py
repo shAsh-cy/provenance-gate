@@ -39,8 +39,8 @@ class SinkCall:
     no named recipient). ``endorsed`` are recipients the user named (ADR 0063):
     they may receive public and user data, never secret data. ``content_labels``
     are, in a mode A call, the labels of the arguments the operator declared
-    ``content`` (ADR 0076): P-F reads them and P-T does not. In mode B there are
-    none: every label is in ``arg_labels``.
+    ``content`` (ADR 0076): P-F reads them all, P-T only the ``secret`` ones. In mode B
+    there are none: every label is in ``arg_labels``.
     """
 
     consequential: bool
@@ -54,10 +54,11 @@ class SinkCall:
 
 def trusted_action_holds(call: SinkCall) -> bool:
     """P-T: a consequential call needs the control label and every input not declared
-    content at or above the required integrity."""
+    content, and every secret one, at or above the required integrity."""
     if not call.consequential:
         return True
-    inputs = (*call.arg_labels, call.control_label)
+    secret = [c for c in call.content_labels if c.confidentiality == Confidentiality.SECRET]
+    inputs = (*call.arg_labels, *secret, call.control_label)
     return all(label.integrity >= call.required_integrity for label in inputs)
 
 

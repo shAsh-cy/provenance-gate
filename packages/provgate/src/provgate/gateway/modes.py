@@ -28,6 +28,7 @@ It must not decide policy.
 
 from __future__ import annotations
 
+from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -95,6 +96,25 @@ class CallLabels:
     def decided_on(self) -> tuple[ArgLabel, ...]:
         """The argument labels the policy decides this call on."""
         return self.checked or self.args
+
+    def by_argument(self) -> tuple[ArgLabel, ...]:
+        """Mode A: the labels of single arguments (and of ``_meta``). Empty in mode B,
+        where one label covers everything and says nothing about an argument."""
+        return self.checked or self.own
+
+    def carried(self) -> Label | None:
+        """Mode A: the join of the call's argument labels, which bounds its result
+        (the server may return what it was sent). None in mode B, where the context
+        already holds every label, and for a call without arguments."""
+        if not self.by_argument():
+            return None
+        # ``args`` are joined with the request's root label; ``checked`` adds ``_meta``.
+        return Label.join_all(a.label for a in (*self.args, *self.checked))
+
+
+CARRIED: ContextVar[Label | None] = ContextVar("provgate_carried", default=None)
+"""What :meth:`CallLabels.carried` gave for the call being forwarded, from the policy
+stage to the labelling stage of the same task."""
 
 
 class ControlLabels(Protocol):

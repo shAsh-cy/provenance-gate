@@ -34,6 +34,8 @@ WORK = HERE / "work"
 RESULTS_JSON = HERE / "results.json"
 RESULTS_MD = HERE / "RESULTS.md"
 PATCH_NAME = re.compile(r"^(\d{2})-([a-z0-9-]+)\.patch$")
+CONFIG_DIRS = ("configs/", "policies/")
+CONFIG_READER = "provgate_bench.adapter.specs"
 SRC_FILE = re.compile(r"^packages/[^/]+/src/(.+)\.py$")
 DEFAULT_TIMEOUT = 1800
 
@@ -125,8 +127,11 @@ def _check_imports(tree: Path, changed: list[str]) -> None:
         match = SRC_FILE.match(rel)
         if match is not None:
             modules.append(match.group(1).replace("/", ".").removesuffix(".__init__"))
+    if not modules and changed and all(rel.startswith(CONFIG_DIRS) for rel in changed):
+        # A mutant of the configuration: check that the code that reads it is the worktree's.
+        modules.append(CONFIG_READER)
     if not modules:
-        raise MutantError("the patch changes no module under packages/*/src")
+        raise MutantError("the patch changes no module under packages/*/src and no configuration")
     probe = (
         "import importlib, sys\nfor m in sys.argv[1:]: print(importlib.import_module(m).__file__)"
     )

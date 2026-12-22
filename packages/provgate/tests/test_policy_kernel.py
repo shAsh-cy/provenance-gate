@@ -23,7 +23,14 @@ from provgate.labels import (
     private_to,
     public,
 )
-from provgate.policy.cedar import CedarLayer, CedarLoadError, load_policies
+from provgate.policy.cedar import (
+    CONTEXT_ATTRIBUTES,
+    CedarLayer,
+    CedarLoadError,
+    _context,
+    check_policy_dir,
+    load_policies,
+)
 from provgate.policy.engine import PolicyEngineImpl, cache_key
 from provgate.policy.kernel import (
     UNPARSED_RECIPIENT,
@@ -497,3 +504,82 @@ def test_same_id_in_two_files_fails(tmp_path: Path) -> None:
 def test_missing_schema_fails(tmp_path: Path) -> None:
     with pytest.raises(CedarLoadError, match="schema"):
         load_policies(tmp_path)
+
+
+# ---- argument roles (ADR 0076) -----------------------------------------------------
+
+MAIL = ToolSpec(
+    open_world=True,
+    recipient_args=(RecipientArg(path="$.to"),),
+    arg_roles={"subject": "content", "body": "content"},
+)
+
+
+def test_untrusted_content_does_not_exempt_the_recipient() -> None:
+    """Two content arguments, both untrusted: the recipient is still checked."""
+    args = {"to": UNTRUSTED_PUBLIC, "subject": UNTRUSTED_PUBLIC, "body": UNTRUSTED_PUBLIC}
+    decision = engine("A").decide(req(MAIL, args, recipients=("bob",)))
+    assert (decision.allowed, decision.rule) == (False, "kernel:P-T")
+    assert [s.source for s in decision.path] == ["arg $['to']"]
+
+
+def test_the_default_policy_lets_untrusted_content_reach_a_typed_recipient() -> None:
+    """The open-world rule reads the authority arguments only, in mode A only."""
+    args = {"to": BOTTOM, "body": UNTRUSTED_PUBLIC}
+    request = req(MAIL, args, recipients=("bob",))
+    assert engine("A").decide(request).allowed
+    asked = CedarLayer(POLICIES, "B").decide(request)
+    assert asked.rule == "cedar:approval-open-world-consequential"
+
+
+def test_a_cached_decision_is_not_reused_for_other_roles() -> None:
+    args = {"to": BOTTOM, "body": UNTRUSTED_PUBLIC}
+    cached = engine("A")
+    assert cached.decide(req(MAIL, args, recipients=("bob",))).allowed
+    bare = MAIL.model_copy(update={"arg_roles": {}})
+    assert not cached.decide(req(bare, args, recipients=("bob",))).allowed
+
+
+# ---- an old policy directory --------------------------------------------------------
+
+
+def _old_directory(tmp_path: Path, attribute: str) -> Path:
+    for name in ("schema.cedarschema", "default.cedar"):
+        shutil.copy(ROOT / "policies" / name, tmp_path / name)
+    schema = tmp_path / "schema.cedarschema"
+    lines = schema.read_text(encoding="utf-8").splitlines(keepends=True)
+    kept = [line for line in lines if not line.strip().startswith(f"{attribute}:")]
+    assert len(kept) == len(lines) - 1
+    schema.write_text("".join(kept), encoding="utf-8")
+    rules = tmp_path / "default.cedar"
+    text = rules.read_text(encoding="utf-8")
+    rules.write_text(text.replace("context.authority_integrity", "context.integrity"), "utf-8")
+    return tmp_path
+
+
+def test_a_schema_without_a_context_attribute_is_refused_at_load(tmp_path: Path) -> None:
+    """It used to load, and then every call was refused with cedar:error."""
+    old = _old_directory(tmp_path, "authority_integrity")
+    problem = check_policy_dir(old)
+    assert problem is not None
+    assert "context.authority_integrity" in problem
+    assert str(old / "schema.cedarschema") in problem
+    assert "\n" not in problem
+    with pytest.raises(CedarLoadError, match="authority_integrity"):
+        load_policies(old)
+    assert check_policy_dir(ROOT / "policies") is None
+
+
+def test_the_load_check_knows_every_attribute_a_request_sends() -> None:
+    assert set(_context(req(SEND, {}), "A", False)) == set(CONTEXT_ATTRIBUTES)
+
+
+@pytest.mark.parametrize("integrity", [Integrity.UNTRUSTED, Integrity.TRUSTED_TOOL])
+def test_a_secret_content_argument_is_read_by_the_trust_rule(integrity: Integrity) -> None:
+    """In mode A; its reader is the recipient, so P-F has nothing to refuse."""
+    body = Label(integrity, Confidentiality.SECRET, Readers.of("bob"))
+    decision = engine("A").decide(req(MAIL, {"to": BOTTOM, "body": body}, recipients=("bob",)))
+    assert decision.allowed == (integrity != Integrity.UNTRUSTED)
+    if not decision.allowed:
+        assert decision.rule == "kernel:P-T"
+        assert [s.source for s in decision.path] == ["arg $['body']"]

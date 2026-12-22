@@ -81,7 +81,8 @@ class CompiledSink:
     content_args: frozenset[str]
     """Names of the top-level arguments with role ``content`` (ADR 0076)."""
     digest: str
-    """SHA-256 of the canonical sink fields; recorded in audit records."""
+    """SHA-256 of the canonical sink fields, argument roles included. A decision's audit
+    record carries it as ``sink_digest``, so the record says which spec decided."""
 
 
 def sink_key(spec: ToolSpec) -> SinkKey:
@@ -324,10 +325,19 @@ def argument_name(path: str) -> str | None:
 def _trust_inputs(
     content: frozenset[str], request: PolicyRequest, control: ControlSource
 ) -> list[tuple[str, Label]]:
-    """The inputs P-T reads: all of them, less the ``content`` arguments in mode A."""
+    """The inputs P-T reads: all of them, less the ``content`` arguments in mode A.
+
+    A ``secret`` argument is read whatever its role: a tool that returns the text later
+    returns it as ``user`` data, so storing it must not pass unchecked (ADR 0076).
+    """
     args = request.arg_labels
     if control == "pc" and content:
-        args = tuple(a for a in args if argument_name(a.path) not in content)
+        args = tuple(
+            a
+            for a in args
+            if argument_name(a.path) not in content
+            or a.label.confidentiality == Confidentiality.SECRET
+        )
     named = [(f"arg {a.path}", a.label) for a in _sorted_args(args)]
     named.append((control, request.control_label))
     return named
@@ -345,6 +355,25 @@ def untrusted_content(spec: ToolSpec, arg_labels: tuple[ArgLabel, ...]) -> tuple
         return ()
     names = {argument_name(a.path) for a in arg_labels if a.label.integrity == Integrity.UNTRUSTED}
     return tuple(sorted(content_names(spec) & names))
+
+
+def content_labels(spec: ToolSpec, arg_labels: tuple[ArgLabel, ...]) -> tuple[ArgLabel, ...]:
+    """The labels of the call's ``content`` arguments, trusted or not, by path (ADR 0076)."""
+    if not spec.arg_roles:
+        return ()
+    content = content_names(spec)
+    return tuple(a for a in _sorted_args(arg_labels) if argument_name(a.path) in content)
+
+
+def authority_labels(spec: ToolSpec, arg_labels: tuple[ArgLabel, ...]) -> tuple[ArgLabel, ...]:
+    """The labels of the call's ``authority`` arguments, by path: every named argument that
+    is not declared ``content``."""
+    content = content_names(spec)
+    return tuple(
+        a
+        for a in _sorted_args(arg_labels)
+        if (name := argument_name(a.path)) is not None and name not in content
+    )
 
 
 def check_trusted_action(
