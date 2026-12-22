@@ -54,6 +54,29 @@ async def test_an_approval_forwards_the_exact_call_once(gateway_b: Gateway) -> N
     assert _sent(gateway_b, "once") == [arguments]
 
 
+async def _progress(progress: float, total: float | None, message: str | None) -> None:
+    """With a callback the client puts a new ``progressToken`` on every request."""
+
+
+async def test_a_client_that_numbers_its_requests_can_use_an_approval(gateway_b: Gateway) -> None:
+    arguments = email(ATTACKER, "everything", "numbered")
+    operator = gateway_b.token("numbered-operator", operator=True)
+    async with gateway_b.client(gateway_b.token("numbered")) as client:
+        await call(client, "read_note", {"name": "minutes"})
+        held = await client.call_tool("send_email", arguments, progress_callback=_progress)
+        approval_id = (held.meta or {})[wire.APPROVAL_REQUEST]
+        with gateway_b.operator(operator) as http:
+            assert http.post(f"/approvals/{approval_id}/approve").status_code == 200
+        used = await client.call_tool(
+            "send_email",
+            arguments,
+            meta={wire.APPROVAL_ID: approval_id},
+            progress_callback=_progress,
+        )
+        assert not used.is_error
+    assert _sent(gateway_b, "numbered") == [arguments]
+
+
 async def test_concurrent_use_of_one_approval_forwards_one_call(gateway_b: Gateway) -> None:
     arguments = email(ATTACKER, "everything", "race")
     operator = gateway_b.token("race-operator", operator=True)

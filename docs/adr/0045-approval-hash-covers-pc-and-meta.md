@@ -18,7 +18,11 @@ The alternative for `_meta` was to forward only an allow-list of keys. That chan
 
 ## Consequences
 
-A client resending an approved call must send the same forwarded `_meta` and `pc` as the call that was denied; the reference runtime does. A client that adds a per-request key such as `progressToken` to a resend needs a new approval. Mode B is unaffected in practice: its control label is the context label, which the argument labels already equal.
+A client resending an approved call must send the same forwarded `_meta` and `pc` as the call that was denied; the reference runtime does. Mode B is unaffected in practice: its control label is the context label, which the argument labels already equal.
+
+## Amended 2026-12-22
+
+The hash also leaves out the keys that the relay never forwards: `progressToken` and the keys under `io.modelcontextprotocol/`. This record used to say that a resend with another `progressToken` needs a new approval. Common clients put a new one on every request, so on an open connection no approval could be used. The upstream server does not get these keys, so two calls that differ only in them are the same call to it. Every forwarded key is still in the hash.
 
 ## Overrides the build prompt?
 

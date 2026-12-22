@@ -281,6 +281,20 @@ async def test_approval_does_not_cover_different_forwarded_meta() -> None:
     assert all(c.tool != "send_email" for c in h.upstream.calls)
 
 
+async def test_approval_covers_a_repeat_with_other_keys_of_the_hop() -> None:
+    """A client numbers its requests in ``progressToken``; the upstream never gets it."""
+    h = _harness()
+    args: JsonObject = {"to": "bob", "body": "hi"}
+    hop: JsonObject = {"progressToken": 2, "io.modelcontextprotocol/clientInfo": {"n": 1}}
+    approval_id = await _tainted_denial(h, args, {"trace": "t1", **hop})
+    h.broker.approve(approval_id)
+    later: JsonObject = {"progressToken": 3, "io.modelcontextprotocol/clientInfo": {"n": 2}}
+    meta: JsonObject = {wire.APPROVAL_ID: approval_id, "trace": "t1", **later}
+    result = await h.call("mail", "send_email", args, meta=meta)
+    assert not result.is_error
+    assert h.broker.items[approval_id].status == "used"
+
+
 async def test_approval_does_not_cover_a_different_pc_in_mode_a() -> None:
     h = _harness(mode="A")
     low = label_json(Label(Integrity.UNTRUSTED, Confidentiality.PUBLIC))
