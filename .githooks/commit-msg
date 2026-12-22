@@ -4,19 +4,38 @@
 Rejects: a subject over 72 characters, an empty subject, a missing blank line
 between subject and body, co-author trailers, mentions of AI tools or AI
 assistance, "Generated with" lines, em dashes and emoji. Lines starting with
-'#' are git comments and are ignored.
+'#' are git comments and are ignored. A key shape (scripts/secret_scan.py) is
+rejected in every line, because git keeps '#' lines given with -m. The matched
+text is never printed. The diff that "git commit -v" appends is not part of
+the message and is not checked; text that only looks like it is checked.
 """
 
+import os
 import re
 import sys
+from pathlib import Path
 
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
+
+from secret_scan import scan_bytes
+
+# What "git commit -v" appends: the marker, comment lines, then a diff to the end.
+VERBOSE_DIFF = re.compile(rb"^(.) -{24} >8 -{24}\n(?:\1.*\n)+(?=diff --git )", re.M)
+DIFF_LINE = re.compile(
+    rb"[ +\-@\\].*|diff --git .*|index .*|(?:new|deleted) file mode .*|(?:old|new) mode .*"
+    rb"|(?:dis)?similarity index .*|(?:rename|copy) (?:from|to) .*|Binary files .*|"
+)
 MAX_SUBJECT = 72
 BANNED = [
     (re.compile(r"co-authored-by", re.I), "co-author trailer"),
     (re.compile(r"\bclaude\b", re.I), "mentions an AI tool"),
     (re.compile(r"\banthropic\b", re.I), "mentions an AI vendor"),
     (re.compile(r"generated (with|by)", re.I), "generated-with line"),
-    (re.compile(r"\b(ai|llm)[- ](assist|assisted|generated|written)", re.I), "AI assistance credit"),
+    (
+        re.compile(r"\b(ai|llm)[- ](assist|assisted|generated|written)", re.I),
+        "AI assistance credit",
+    ),
     (re.compile(r"\b(chatgpt|copilot|openai codex)\b", re.I), "mentions an AI tool"),
     (re.compile("—"), "em dash"),
     (
@@ -47,9 +66,23 @@ def check(text: str) -> list[str]:
     return errors
 
 
+def message(raw: bytes, editor: str | None) -> bytes:
+    """``raw`` without the diff of ``git commit -v``, which git cuts off as well.
+
+    git adds the diff only when it opens an editor. Without one (-m, -F, --no-edit,
+    merge) it sets GIT_EDITOR to ":" for this hook. In any doubt nothing is cut."""
+    cut = VERBOSE_DIFF.search(raw)
+    if cut is None or editor == ":":
+        return raw
+    diff = raw[cut.end() :].split(b"\n")
+    return raw[: cut.start()] if all(DIFF_LINE.fullmatch(line) for line in diff) else raw
+
+
 def main() -> int:
-    with open(sys.argv[1], encoding="utf-8") as handle:
-        errors = check(handle.read())
+    raw = message(Path(sys.argv[1]).read_bytes(), os.environ.get("GIT_EDITOR"))
+    errors = [f"line {found.line}: {found.shape}" for found in scan_bytes("message", raw)]
+    if not errors:
+        errors = check(raw.decode("utf-8"))
     for error in errors:
         print(f"commit-msg: {error}", file=sys.stderr)
     return 1 if errors else 0

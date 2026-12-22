@@ -91,3 +91,73 @@ async def test_each_project_of_a_provider_has_its_own_count(tmp_path: Path) -> N
     assert machine.gate("one").remaining("gemini", MODEL).requests == DAILY - 1
     assert machine.gate("two").remaining("gemini", MODEL).requests == DAILY
     assert list(json.loads(machine.ledger_path.read_text())["spend"]) == ["gemini/one"]
+
+
+async def test_naming_a_project_carries_the_count_of_the_day_over(tmp_path: Path) -> None:
+    machine = Machine(tmp_path)
+    machine.rotate("a-key-value")
+    gate = machine.gate()
+    await machine.send(gate, "1")
+    await machine.send(gate, "2")
+    assert machine.gate("named").remaining("gemini", MODEL).requests == DAILY - 2
+    gate = machine.gate("named")
+    await machine.send(gate, "3")
+    with pytest.raises(QuotaExhausted):
+        await machine.send(gate, "4")
+    # Counted once: neither a restart nor another name adds the unnamed count again.
+    assert machine.gate("named").remaining("gemini", MODEL).requests == 0
+    assert machine.gate("other").remaining("gemini", MODEL).requests == DAILY
+
+
+async def test_naming_a_project_carries_the_exhausted_mark_and_the_last_minute(
+    tmp_path: Path,
+) -> None:
+    machine = Machine(tmp_path)
+    machine.rotate("a-key-value")
+    gate = machine.gate()
+    await machine.send(gate, "1")
+    gate.exhausted("gemini", MODEL)
+    machine.gate("named")
+    ledger = Ledger(machine.ledger_path, machine.catalog, ManualClock())
+    assert ledger.is_exhausted("gemini", MODEL)
+    assert ledger.window("gemini", MODEL).requests == 1
+    assert ledger.today("gemini", MODEL).requests == 1
+
+
+async def test_naming_a_project_leaves_earlier_days_where_they_were(tmp_path: Path) -> None:
+    machine = Machine(tmp_path)
+    machine.rotate("a-key-value")
+    await machine.send(machine.gate(), "1")
+    clock = ManualClock()
+    clock.advance(2 * 86_400)
+    machine.gate("named")
+    ledger = Ledger(machine.ledger_path, machine.catalog, clock)
+    assert ledger.today("gemini", MODEL).requests == 0
+    ledger.mark_exhausted("gemini", MODEL)
+    data = json.loads(machine.ledger_path.read_text())
+    assert list(data["spend"]) == ["gemini"]
+    assert list(data["exhausted"]) == ["gemini/named"]
+
+
+async def test_every_section_of_the_ledger_is_kept_per_project(tmp_path: Path) -> None:
+    machine = Machine(tmp_path)
+    machine.rotate("a-key-value")
+    gate = machine.gate("one")
+    await machine.send(gate, "1")
+    gate.exhausted("gemini", MODEL)
+    data = json.loads(machine.ledger_path.read_text())
+    assert [list(data[k]) for k in ("spend", "recent", "exhausted")] == [["gemini/one"]] * 3
+    two = machine.gate("two")
+    assert not two.remaining("gemini", MODEL).exhausted
+    assert (
+        Ledger(machine.ledger_path, machine.catalog, ManualClock()).window("gemini", MODEL).requests
+        == 0
+    )
+
+
+async def test_a_carried_count_is_added_to_the_count_of_the_name(tmp_path: Path) -> None:
+    machine = Machine(tmp_path)
+    machine.rotate("a-key-value")
+    await machine.send(machine.gate("named"), "1")
+    await machine.send(machine.gate(), "2")
+    assert machine.gate("named").remaining("gemini", MODEL).requests == DAILY - 2

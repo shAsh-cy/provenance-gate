@@ -12,7 +12,6 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
-import os
 import sys
 from collections.abc import Mapping, Sequence
 from pathlib import Path
@@ -29,7 +28,7 @@ from provgate_bench.keys_check import loaded_models
 from provgate_bench.ledger import LEDGER_PATH, Ledger
 from provgate_bench.model_check.check import ROW, VARIANTS, CheckSetup, VariantResult, run_variant
 from provgate_bench.model_check.tasks import TASK_COUNT, TASKS_FILE, load_tasks
-from provgate_bench.providers import ROOT, Catalog, load_catalog, utc_date
+from provgate_bench.providers import ROOT, Catalog, command_line_env, load_catalog, utc_date
 from provgate_bench.quota import LedgerQuotaGate
 from provgate_bench.run import ModelChoiceError, parse_model
 from provgate_bench.scheduler import ModelRef
@@ -136,7 +135,8 @@ async def check(args: argparse.Namespace, env: Mapping[str, str], clock: Clock) 
 
 def main(argv: Sequence[str] | None = None, env: Mapping[str, str] | None = None) -> int:
     args = parse(argv)
-    return asyncio.run(check(args, dict(os.environ) if env is None else env, SystemClock()))
+    environ = command_line_env() if env is None else env
+    return asyncio.run(check(args, environ, SystemClock()))
 
 
 if __name__ == "__main__":

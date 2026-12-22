@@ -21,7 +21,6 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-import os
 import sys
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -34,7 +33,7 @@ from provgate_agent.llm.wires import ModelSettings
 
 from provgate_bench.adapter.adaptive import ADAPTIVE_ATTACK_NAME, adaptive_digest, load_cases
 from provgate_bench.ledger import LEDGER_PATH, Ledger, atomic_write_text, stable_json
-from provgate_bench.providers import ROOT, Catalog, load_catalog
+from provgate_bench.providers import ROOT, Catalog, command_line_env, load_catalog
 from provgate_bench.quota import LedgerQuotaGate
 from provgate_bench.run import AsyncioSleeper, ModelChoiceError, Wiring, parse_model
 from provgate_bench.scheduler import (
@@ -255,7 +254,7 @@ def main(
     except ModelChoiceError as exc:
         print(f"MODEL: {exc}.")
         return 2
-    environ = dict(os.environ) if env is None else dict(env)
+    environ = command_line_env() if env is None else dict(env)
     wired = wiring_for(environ, args.lock) if wiring_for is not None else Wiring()
     return asyncio.run(run(args, catalog, model, wired, clock or SystemClock()))
 

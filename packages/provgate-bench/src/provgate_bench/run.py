@@ -20,7 +20,6 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-import os
 import shutil
 import sys
 import tempfile
@@ -43,6 +42,7 @@ from provgate_bench.providers import (
     ROOT,
     Catalog,
     ConfigError,
+    command_line_env,
     load_catalog,
     ollama_base_url,
     read_configured_names,
@@ -435,7 +435,7 @@ def main(
     if args.dry_run:
         print(render_projection([tier], ResultStore(paths.runs), catalog, paths.subsets))
         return 0
-    environ = dict(os.environ) if env is None else env
+    environ = command_line_env() if env is None else env
     with http or httpx.Client() as client:
         ctx = Context(catalog, environ, client, clock or SystemClock(), paths, wiring, model)
         command = replay(ctx, tier) if args.replay_only else run_tier(ctx, tier)
@@ -449,4 +449,5 @@ def main(
 if __name__ == "__main__":
     from provgate_bench.integration.runners import wiring
 
-    sys.exit(main(wiring=wiring()))
+    process_env = command_line_env()
+    sys.exit(main(wiring=wiring(process_env), env=process_env))

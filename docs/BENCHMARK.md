@@ -281,7 +281,7 @@ Verdict: no sign of tuning. Reader sets come from generic item fields plus the e
 
 ## When keys are added
 
-1. Edit the env file named by `PROVGATE_ENV_FILE` (here `~/.config/provgate/env`) and set any of `GEMINI_API_KEY`, `OPENROUTER_API_KEY`, `GROQ_API_KEY`. Never commit this file. To use Ollama instead or as well, start it on the host and set `OLLAMA_BASE_URL` if it is not on `http://127.0.0.1:11434`.
+1. Run `make keys-set PROVIDER=gemini` (or `openrouter`, `groq`): it reads the key from a hidden prompt and writes it to the env file named by `PROVGATE_ENV_FILE` (`~/.config/provgate/env` when unset, for every `make` target here). Never commit this file. To use Ollama instead or as well, start it on the host and set `OLLAMA_BASE_URL` if it is not on `http://127.0.0.1:11434`.
 2. `make keys-check`: confirms which key names are configured (values are never printed), whether Ollama answers (at which address, and whether through the bridge of ADR 0065) and which of its models can call tools, the loaded model's context window and GPU share, and the quota left today. For the local model, start `make ollama-bridge` beforehand if Ollama is only on the Windows host, and run `make model-check MODEL=ollama:qwen3:8b` before its dev tier (ADR 0067).
 3. `make bench-smoke`: runs the smoke list on every row with the best available model (a configured cloud provider with quota, else Ollama, else scripted).
 4. `make bench-dev`, once a day, until it prints `Complete.` It pauses cleanly at the daily limit and continues where it stopped.

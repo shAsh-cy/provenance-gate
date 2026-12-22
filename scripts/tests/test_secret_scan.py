@@ -6,6 +6,7 @@ Every key-shaped value is built at runtime, so this file holds none.
 import contextlib
 import importlib.util
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -26,8 +27,15 @@ FAKES = {
     "groq-key": ["gs" + "k_" + BODY],
     "openrouter-key": ["sk" + "-or-" + "v1-" + BODY],
     "private-key-header": [
-        "-----BEGIN " + kind + "PRIVATE " + "KEY-----"
-        for kind in ("", "RSA ", "EC ", "OPENSSH ", "ENCRYPTED ")
+        "-----BEGIN " + kind + "PRIVATE " + "KEY" + end
+        for kind, end in (
+            ("", "-----"),
+            ("RSA ", "-----"),
+            ("EC ", "-----"),
+            ("OPENSSH ", "-----"),
+            ("ENCRYPTED ", "-----"),
+            ("PGP ", " BLOCK-----"),
+        )
     ],
 }
 CASES = [(shape, value) for shape, values in FAKES.items() for value in values]
@@ -62,9 +70,9 @@ class Repo:
         self.git("add", "-A")
         self.git("commit", "-q", "-m", message)
 
-    def scan(self, mode: str) -> tuple[int, str]:
+    def scan(self, mode: str, directory: str = ".") -> tuple[int, str]:
         self.capfd.readouterr()
-        with contextlib.chdir(self.path):
+        with contextlib.chdir(self.path / directory):
             code = secret_scan.main([mode])
         return code, "".join(self.capfd.readouterr())
 
@@ -110,6 +118,9 @@ def test_near_misses_are_clean(repo: Repo):
         "AI" + "za" + "a" * 29,
         "prefix gs" + "k_ and sk" + "-or- alone",
         "ta" + "sk-or-" + "something-with-a-long-slug-name",
+        "ri" + "sk-or-" + "reward-in-2024-markets",
+        "ri" + "sk-or-" + "Reward-In-The-Markets-Of-Today",
+        "ri" + "sk-or-" + "v1-" + "a" * 19,
         "-----BEGIN " + "PUBLIC " + "KEY-----",
         "GEMINI_API_KEY=",
     ]
@@ -186,14 +197,6 @@ def test_history_covers_deleted_files_other_branches_and_messages(repo: Repo):
     assert BODY not in out
 
 
-def test_a_key_in_a_path_is_not_printed(repo: Repo):
-    repo.write(f"{KEY_VALUE}.txt", KEY_VALUE)
-    code, out = repo.scan("tree")
-    assert code == 1
-    assert "[removed].txt:1: google-key" in out
-    assert KEY_VALUE not in out
-
-
 def test_a_scan_that_cannot_run_does_not_pass(tmp_path: Path, repo: Repo):
     repo.write("a.txt", "x")
     repo.commit()
@@ -221,3 +224,235 @@ def test_the_hook_refuses_staged_keys_and_accepts_clean_content(hooked: Repo):
     hooked.git("commit", "-q", "-m", "test: x")
     assert hooked.git("show", "HEAD:a.txt") == "clean"
     assert hooked.run("git", "commit", "-am", "test: y").returncode != 0
+
+
+OPENROUTER = FAKES["openrouter-key"][0]
+PREFIXES = {
+    "JSON escape": "\\u003d",
+    "percent escape": "%3d",
+    "literal hex escape": "\\x3d",
+    "NUL": "--token\0",
+    "colour code": "\x1b[32m",
+    "letter": "x",
+}
+
+
+@pytest.mark.parametrize("prefix", PREFIXES.values(), ids=PREFIXES)
+@pytest.mark.parametrize(("shape", "value"), CASES, ids=IDS)
+def test_a_key_is_found_whatever_comes_before_it(shape, value, prefix):
+    found = secret_scan.scan_bytes("f", f"a\n{prefix}{value}\0next".encode())
+    assert [(f.line, f.shape) for f in found] == [(2, shape)]
+
+
+@pytest.mark.parametrize("prefix", PREFIXES.values(), ids=PREFIXES)
+def test_the_hook_refuses_an_openrouter_key_after_any_prefix(hooked: Repo, prefix):
+    (hooked.path / "a.bin").write_bytes(f"{prefix}{OPENROUTER}\0".encode())
+    hooked.git("add", "a.bin")
+    assert hooked.run("git", "commit", "-m", "test: x").returncode != 0
+
+
+@pytest.mark.parametrize("encoding", ["utf-16-le", "utf-16-be", "utf-32-le", "utf-32-be"])
+@pytest.mark.parametrize(("shape", "value"), CASES, ids=IDS)
+def test_wide_encodings_are_read(shape, value, encoding):
+    found = secret_scan.scan_bytes("f", f"a\n\u4e2d{value}\u4e2d".encode(encoding))
+    assert [(f.line, f.shape) for f in found] == [(2, shape)]
+
+
+@pytest.mark.parametrize(
+    ("start", "length"),
+    [("AQ" + ".", 30), ("AI" + "za", 30), ("gs" + "k_", 20), ("sk" + "-or-", 20)],
+)
+@pytest.mark.parametrize("encoding", ["ascii", "utf-16-le"])
+def test_the_shortest_key_of_each_shape(start, length, encoding):
+    for size, expected in ((length - 1, 0), (length, 1)):
+        data = f"{start}{'a' * size}".encode(encoding)
+        assert len(secret_scan.scan_bytes("f", data)) == expected
+
+
+def test_a_pure_rename_with_a_small_change_is_scanned(hooked: Repo):
+    hooked.write("old.txt", "line\n" * 200)
+    hooked.write("z.txt", "z")
+    hooked.commit()
+    hooked.git("mv", "old.txt", "new.txt")
+    with (hooked.path / "new.txt").open("a") as handle:
+        handle.write(KEY_VALUE)
+    hooked.write("z.txt", "zz")
+    hooked.git("add", "-A")
+    assert "R" in hooked.git("diff", "--cached", "--name-status")
+    code, out = hooked.scan("staged")
+    assert code == 1
+    assert "new.txt:201: google-key" in out
+
+
+def test_a_link_target_is_scanned(repo: Repo):
+    (repo.path / "link").symlink_to(KEY_VALUE)
+    code, out = repo.scan("tree")
+    assert code == 1
+    assert "link:1: google-key" in out
+    assert KEY_VALUE not in out
+    repo.git("add", "-A")
+    assert repo.scan("staged")[0] == 1
+
+
+def test_history_covers_refs_that_are_not_branches_or_tags(repo: Repo):
+    repo.write("a.txt", "x")
+    repo.commit()
+    repo.write("b.txt", KEY_VALUE)
+    repo.commit()
+    repo.git("update-ref", "refs/custom/kept", "HEAD")
+    repo.git("reset", "-q", "--hard", "HEAD~1")
+    code, out = repo.scan("history")
+    assert code == 1
+    assert " b.txt:1: google-key" in out
+
+
+def test_history_covers_every_stash(repo: Repo):
+    repo.write("a.txt", "x")
+    repo.commit()
+    repo.write("a.txt", KEY_VALUE)
+    repo.git("stash", "-q")
+    repo.write("untracked.txt", FAKES["groq-key"][0])
+    repo.git("stash", "push", "-q", "-u")
+    repo.write("a.txt", "newest")
+    repo.git("stash", "-q")
+    code, out = repo.scan("history")
+    assert code == 1
+    assert " a.txt:1: google-key" in out
+    assert " untracked.txt:1: groq-key" in out
+
+
+@pytest.mark.parametrize("name", [f"{KEY_VALUE}.txt", f"{KEY_VALUE}/a.txt"], ids=["file", "dir"])
+def test_a_key_in_a_name_is_reported_in_every_mode_and_not_printed(hooked: Repo, name):
+    hooked.write("plain.txt", "same content")
+    hooked.git("add", "-A")
+    hooked.git("commit", "-q", "-m", "test: x")
+    hooked.write(name, "same content")
+    shown = name.replace(KEY_VALUE, "[removed]")
+    hooked.git("add", "-A")
+    for mode in ("staged", "tree"):
+        code, out = hooked.scan(mode)
+        assert code == 1
+        assert f"{shown}: name: google-key" in out
+        assert BODY not in out
+    refused = hooked.run("git", "commit", "-m", "test: x")
+    assert refused.returncode != 0
+    assert BODY not in refused.stdout + refused.stderr
+    hooked.git("commit", "-q", "--no-verify", "-m", "test: x")
+    hooked.write("plain.txt", "changed, so the root tree is written again")
+    hooked.git("add", "plain.txt")
+    hooked.git("commit", "-q", "--no-verify", "-m", "test: x")
+    code, out = hooked.scan("history")
+    assert code == 1
+    assert out.count(": name: google-key") == 1
+    assert f"tree {shown.split('/')[0]}: name: google-key" in out
+    assert BODY not in out
+
+
+@pytest.mark.parametrize("before", ["test: x\n\nkey ", "test: ", "test: x\n\n# "])
+def test_a_key_in_a_commit_message_is_refused_and_not_printed(hooked: Repo, before):
+    hooked.write("a.txt", "clean")
+    hooked.git("add", "a.txt")
+    for shape, (value, *_) in FAKES.items():
+        refused = hooked.run("git", "commit", "-m", before + value)
+        assert refused.returncode != 0
+        assert shape in refused.stderr
+        assert value not in refused.stdout + refused.stderr
+        assert BODY not in refused.stdout + refused.stderr
+
+
+def test_the_diff_that_commit_verbose_adds_is_not_part_of_the_message(hooked: Repo):
+    """Removing a key must be possible with ``git commit -v``."""
+    hooked.write("a.txt", KEY_VALUE)
+    hooked.git("add", "a.txt")
+    hooked.git("commit", "-q", "--no-verify", "-m", "test: x")
+    hooked.write("a.txt", "clean")
+    hooked.git("config", "core.editor", "sed -i '1s/^/test: remove it/'")
+    done = hooked.run("git", "commit", "-a", "-v")
+    assert done.returncode == 0, done.stderr
+
+
+def test_an_openrouter_key_after_a_letter_needs_twenty_characters():
+    assert len(secret_scan.scan_bytes("f", f"x{'sk' + '-or-v1-'}{'a' * 20}".encode())) == 1
+
+
+def test_staged_covers_the_whole_repository_from_a_subdirectory(repo: Repo):
+    repo.write("a.txt", KEY_VALUE)
+    repo.write("sub/b.txt", "clean")
+    repo.git("add", "-A")
+    repo.git("config", "diff.relative", "true")
+    code, out = repo.scan("staged", "sub")
+    assert code == 1
+    assert "a.txt:1: google-key" in out
+
+
+@pytest.mark.parametrize("mode", ["staged", "history"])
+def test_a_failing_cat_file_fails_the_scan(repo: Repo, tmp_path_factory, monkeypatch, mode):
+    """git answers every request and then exits with an error."""
+    repo.write("a.txt", "x")
+    repo.commit()
+    repo.write("a.txt", "y")
+    repo.git("add", "-A")
+    assert repo.scan(mode)[0] == 0
+    directory = tmp_path_factory.mktemp("bin")
+    wrapper = directory / "git"
+    wrapper.write_text(
+        f'#!/bin/sh\n"{shutil.which("git")}" "$@" || exit\n[ "$1" != cat-file ] || exit 3\n'
+    )
+    wrapper.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{directory}{os.pathsep}{os.environ['PATH']}")
+    code, out = repo.scan(mode)
+    assert code == 2
+    assert "status 3" in out
+
+
+MARKER = (
+    "# ------------------------ >8 ------------------------\n"
+    "# Do not modify or remove the line above.\n"
+    "# Everything below it will be ignored.\n"
+)
+TRAILER = "Co-authored" + "-by: someone <a@b.invalid>"
+HIDDEN = {
+    "trailer": TRAILER,
+    "key": KEY_VALUE,
+    "trailer after a diff line": f"diff --git a/x b/x\n{TRAILER}",
+    "key after a diff line": f"diff --git a/x b/x\n{KEY_VALUE}",
+}
+
+
+@pytest.mark.parametrize("hidden", HIDDEN.values(), ids=HIDDEN)
+def test_a_faked_verbose_marker_hides_nothing(hooked: Repo, hidden):
+    hooked.write("a.txt", "clean")
+    hooked.git("add", "a.txt")
+    text = f"test: x\n\n{MARKER}{hidden}\n"
+    (hooked.path / ".git" / "text").write_text(text)
+    from_file = ("-F", ".git/text")
+    hooked.git("config", "core.editor", "true")
+    for args in (("-m", text), from_file, ("-v", "-m", text), ("-e", "-m", text)):
+        refused = hooked.run("git", "commit", *args)
+        assert refused.returncode != 0, args
+        assert BODY not in refused.stdout + refused.stderr
+    hooked.git("commit", "-q", "--no-verify", *from_file)
+    assert hooked.run("git", "commit", "--amend", "--no-edit").returncode != 0
+
+
+def test_a_faked_marker_is_found_in_a_merge(hooked: Repo):
+    hooked.write("a.txt", "a")
+    hooked.commit()
+    hooked.git("checkout", "-q", "-b", "side")
+    hooked.write("b.txt", "b")
+    hooked.commit()
+    hooked.git("checkout", "-q", "-")
+    text = f"test: x\n\n{MARKER}diff --git a/x b/x\n+{KEY_VALUE}\n"
+    assert hooked.run("git", "merge", "--no-ff", "-m", text, "side").returncode != 0
+
+
+def test_a_real_verbose_diff_may_hold_what_the_message_may_not(hooked: Repo):
+    """Also with another comment character and when the commit is amended."""
+    hooked.write("a.txt", f"{KEY_VALUE}\n{TRAILER}\n\nend\n")
+    hooked.git("add", "a.txt")
+    hooked.git("commit", "-q", "--no-verify", "-m", "test: x")
+    hooked.write("a.txt", "end\n")
+    hooked.git("config", "core.editor", "sed -i '1s/^$/test: remove it/'")
+    for args in (("-a", "-v"), ("--amend", "-v")):
+        done = hooked.run("git", "commit", *args)
+        assert done.returncode == 0, done.stderr

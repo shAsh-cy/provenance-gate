@@ -82,7 +82,7 @@ Everything except live LLM calls is deterministic: seeded generators, sorted out
 - One logical change per commit. Linear history, rebase and fast-forward only.
 - Never commit in the same shell command chain as the checks.
 - Never commit benchmark caches larger than 5 MB.
-- The tracked `commit-msg` hook rejects long subjects, a missing blank line, co-author trailers, tool credits, em dashes and emoji.
+- The tracked `commit-msg` hook rejects long subjects, a missing blank line, co-author trailers, tool credits, em dashes, emoji and key shapes.
 
 ## Public text
 

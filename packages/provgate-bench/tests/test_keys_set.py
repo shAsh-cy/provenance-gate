@@ -9,10 +9,9 @@ import warnings
 from pathlib import Path
 
 import pytest
-from provgate_bench import keys_set
 from provgate_bench.integration.runners import key_reader
 from provgate_bench.keys_set import main
-from provgate_bench.providers import ENV_FILE_VAR, load_catalog
+from provgate_bench.providers import ENV_FILE_VAR, load_catalog, read_configured_names
 
 KEY = "new-key-" + "0123456789" * 3
 WITH_KEY = [p for p in load_catalog().providers if p.needs_key()]
@@ -67,6 +66,9 @@ def test_a_missing_file_is_created_private(env_file):
         (b"A=1\r\n\n  B = 2 \r\n", b"A=1\r\n\n  B = 2 \r\nGEMINI_API_KEY=%s\n"),
         (b"export GEMINI_API_KEY='old'\nA=1\n", b"export GEMINI_API_KEY=%s\nA=1\n"),
         (b"GEMINI_API_KEY=old\nA=1\nGEMINI_API_KEY=older\n", b"GEMINI_API_KEY=%s\nA=1\n"),
+        (b"export\tGEMINI_API_KEY=old\nA=1\n", b"export\tGEMINI_API_KEY=%s\nA=1\n"),
+        (b"export  GEMINI_API_KEY = old\r\nA=1\n", b"export  GEMINI_API_KEY=%s\r\nA=1\n"),
+        (b"\xef\xbb\xbfGEMINI_API_KEY=old\nA=1\n", b"\xef\xbb\xbfGEMINI_API_KEY=%s\nA=1\n"),
         (
             b"#GEMINI_API_KEY=\nMY_GEMINI_API_KEY=x\nGEMINI_API_KEY_2=y\n",
             b"#GEMINI_API_KEY=\nMY_GEMINI_API_KEY=x\nGEMINI_API_KEY_2=y\nGEMINI_API_KEY=%s\n",
@@ -78,6 +80,9 @@ def test_other_lines_are_left_alone(env_file, before, after):
     env_file.write_bytes(before)
     assert run(env_file) == 0
     assert env_file.read_bytes() == after % KEY.encode()
+    env = {ENV_FILE_VAR: str(env_file)}
+    assert key_reader(load_catalog().provider("gemini"), env)() == KEY
+    assert "GEMINI_API_KEY" in read_configured_names(env)
 
 
 def test_a_link_to_the_env_file_stays_a_link(env_file, tmp_path):
@@ -88,6 +93,17 @@ def test_a_link_to_the_env_file_stays_a_link(env_file, tmp_path):
     assert run(link) == 0
     assert link.is_symlink()
     assert KEY in env_file.read_text()
+
+
+def test_a_link_that_leads_back_to_itself_is_refused(tmp_path, capfd):
+    loop, one, two = (tmp_path / n for n in ("loop", "one", "two"))
+    loop.symlink_to(loop)
+    one.symlink_to(two)
+    two.symlink_to(one)
+    for path in (loop, one):
+        assert run(path) == 1
+        assert capfd.readouterr() == ("", "The env file is a link that leads back to itself.\n")
+        assert path.is_symlink()
 
 
 @pytest.mark.parametrize(
@@ -125,8 +141,15 @@ def test_a_prompt_that_would_echo_is_refused(env_file, capfd):
     def closed(prompt: str) -> str:
         raise EOFError
 
-    for reader in (echoing, closed):
-        assert main(["gemini"], {ENV_FILE_VAR: str(env_file)}, reader) == 1
+    def interrupted(prompt: str) -> str:
+        raise KeyboardInterrupt
+
+    for reader in (echoing, closed, interrupted):
+        try:
+            code = main(["gemini"], {ENV_FILE_VAR: str(env_file)}, reader)
+        except KeyboardInterrupt:  # would end the whole test run, not fail this test
+            pytest.fail("keys-set let the interrupt through")
+        assert code == 1
         assert "terminal" in capfd.readouterr().err
     assert not env_file.exists()
 
@@ -139,7 +162,9 @@ def test_an_unreadable_file_is_kept_and_its_content_not_shown(env_file, capfd):
     assert env_file.read_bytes() == b"GEMINI_API_KEY=old\xff\n"
 
 
-def test_the_default_file_is_used_when_the_variable_is_unset(tmp_path, monkeypatch):
-    monkeypatch.setattr(keys_set, "DEFAULT_ENV_FILE", str(tmp_path / "default"))
-    assert main(["groq"], {}, Typed()) == 0
-    assert (tmp_path / "default").read_text() == f"GROQ_API_KEY={KEY}\n"
+def test_an_explicit_environment_without_the_variable_never_uses_the_default(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    typed = Typed()
+    assert main(["groq"], {}, typed) == 1
+    assert typed.asked == 0
+    assert list(tmp_path.iterdir()) == []

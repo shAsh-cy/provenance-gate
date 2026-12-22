@@ -228,6 +228,7 @@ Caught 17 of 17, all in the fresh-clone gate on commit `5c49cb1` (general suite,
 - The stdio added latency (ADR 0072): about 265 us per call not attributed to any stage.
 - A replayed old `head.json` with the log truncated to match is not detected unless the operator passes `--expected-head` (ADR 0051).
 - A host that echoes private data from a request back in a page gets it relabelled public by the fetch labeler (ADR 0049).
+- Key handling review, 4 low: `git commit -vv` with unstaged changes is refused when the diff holds a banned word (plain `-v` works); a request ledger that cannot be written ends a run with a raw `PermissionError`, after the answer has arrived and before it is counted; waiting for the ledger lock blocks the event loop and has no time limit (longest stall measured: 1.0 s with two other processes writing without pause); text of the form `sk-or-v2-` plus 20 characters is reported as a key.
 
 ## Reviews in this iteration
 

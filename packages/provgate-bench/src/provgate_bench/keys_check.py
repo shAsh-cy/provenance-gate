@@ -18,7 +18,6 @@ the local Ollama probes.
 from __future__ import annotations
 
 import argparse
-import os
 import sys
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -30,9 +29,11 @@ from provgate.ports import Clock
 
 from provgate_bench.ledger import LEDGER_PATH, Ledger, LedgerError
 from provgate_bench.providers import (
+    DEFAULT_ENV_FILE,
     ENV_FILE_VAR,
     Catalog,
     Provider,
+    command_line_env,
     load_catalog,
     ollama_base_url,
     read_configured_names,
@@ -290,7 +291,10 @@ def render(
     local: Sequence[str] = (),
 ) -> str:
     names = read_configured_names(env)
-    env_file = "set" if env.get(ENV_FILE_VAR) else "not set"
+    location = env.get(ENV_FILE_VAR)
+    env_file = "set" if location else "not set"
+    if location == DEFAULT_ENV_FILE:
+        env_file = f"not set, using {DEFAULT_ENV_FILE}"
     lines = [f"Env file variable {ENV_FILE_VAR}: {env_file}"]
     lines += provider_lines(catalog, names, ollama)
     lines += local
@@ -328,7 +332,7 @@ def main(
     parser.add_argument("--ledger", type=Path, default=LEDGER_PATH)
     parser.add_argument("--route-table", type=Path, default=ROUTE_TABLE, help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
-    environ = dict(os.environ) if env is None else env
+    environ = command_line_env() if env is None else env
     catalog = load_catalog()
     url = ollama_base_url(catalog, environ)
     with http or httpx.Client() as client:

@@ -6,7 +6,14 @@
 #
 # project (optional) names the provider project the key belongs to. The quota
 # ledger counts per provider and project, never per key: a new key of the same
-# project keeps the count. Change it only when the key moves to another project.
+# project keeps the count.
+# - Naming a project that had no name moves today's count, the last minute and an
+#   exhausted mark to the name. Earlier days stay under the provider's name.
+# - Renaming starts a count of zero, because the ledger cannot tell a new name
+#   from a new project. If the project is the same, wait for the next quota day.
+# - Moving to a key of another project: change the name. The new project starts
+#   at zero and the old name keeps its count for when it is used again.
+# - Removing the name also starts at zero. Leave a name in place once it is set.
 #
 # reset is the time zone whose midnight starts a new quota day.
 # use: "dev" (benchmark columns), "smoke" (smoke runs and small experiments

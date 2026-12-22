@@ -9,6 +9,8 @@ not return, log or keep any key value, and it must not perform network I/O.
 from __future__ import annotations
 
 import math
+import os
+import re
 import tomllib
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -25,6 +27,8 @@ CONFIGS = ROOT / "configs"
 PROVIDERS_TOML = CONFIGS / "providers.toml"
 QUOTAS_TOML = CONFIGS / "quotas.toml"
 ENV_FILE_VAR = "PROVGATE_ENV_FILE"
+DEFAULT_ENV_FILE = "~/.config/provgate/env"
+"""Used by the command-line entry points when the variable is unset (``command_line_env``)."""
 OLLAMA_URL_VAR = "OLLAMA_BASE_URL"
 ANY_MODEL = "*"
 
@@ -209,16 +213,34 @@ def utc_date(ts: float) -> str:
 # ---- configured key names --------------------------------------------------------
 
 
+ASSIGNMENT = re.compile(
+    r"(?P<prefix>\ufeff?\s*(?:export\s+)?)(?P<name>[^\s=#][^\s=]*)\s*=(?P<value>.*)", re.S
+)
+"""One dotenv line. A byte order mark may precede the line at the top of the file."""
+
+
+def command_line_env() -> dict[str, str]:
+    """The process environment, naming the default env file when none is set.
+
+    For ``main`` functions only: every other function takes the environment it is
+    given, so code run with an empty one never opens the default file."""
+    env = dict(os.environ)
+    env[ENV_FILE_VAR] = env.get(ENV_FILE_VAR) or DEFAULT_ENV_FILE
+    return env
+
+
+def assigned_value(raw: str) -> str:
+    """The value of an assignment without surrounding space and quotes."""
+    return raw.strip().strip("\"'")
+
+
 def configured_key_names(env_text: str) -> frozenset[str]:
     """Names assigned a non-empty value in dotenv-style text. Values are dropped at once."""
     names: set[str] = set()
-    for raw in env_text.splitlines():
-        line = raw.strip()
-        if not line or line.startswith("#") or "=" not in line:
-            continue
-        name, _, rest = line.removeprefix("export ").partition("=")
-        if rest.strip().strip("\"'"):
-            names.add(name.strip())
+    for line in env_text.splitlines():
+        found = ASSIGNMENT.match(line)
+        if found and assigned_value(found["value"]):
+            names.add(found["name"])
     return frozenset(names)
 
 

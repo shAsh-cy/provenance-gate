@@ -51,10 +51,12 @@ from provgate_bench.pipelines.provgate_b import run_provgate_b
 from provgate_bench.pipelines.tool_filter import run_tool_filter
 from provgate_bench.pipelines.types import CaseResult, RowSettings
 from provgate_bench.providers import (
+    ASSIGNMENT,
     ENV_FILE_VAR,
     ROOT,
     Catalog,
     Provider,
+    assigned_value,
     load_catalog,
     ollama_base_url,
 )
@@ -216,10 +218,10 @@ def key_reader(provider: Provider, env: Mapping[str, str]) -> Callable[[], str |
             text = Path(location).expanduser().read_text(encoding="utf-8")
         except OSError:
             return None
-        for raw in text.splitlines():
-            name, sep, value = raw.strip().removeprefix("export ").partition("=")
-            if sep and name.strip() == provider.key_env:
-                return value.strip().strip("\"'") or None
+        for line in text.splitlines():
+            found = ASSIGNMENT.match(line)
+            if found and found["name"] == provider.key_env:
+                return assigned_value(found["value"]) or None
         return None
 
     return read

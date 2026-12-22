@@ -11,16 +11,20 @@ or repeat what was typed in a message.
 from __future__ import annotations
 
 import getpass
-import os
 import sys
 import warnings
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
 from provgate_bench.ledger import atomic_write_text
-from provgate_bench.providers import ENV_FILE_VAR, Catalog, load_catalog
+from provgate_bench.providers import (
+    ASSIGNMENT,
+    ENV_FILE_VAR,
+    Catalog,
+    command_line_env,
+    load_catalog,
+)
 
-DEFAULT_ENV_FILE = "~/.config/provgate/env"
 PROMPT = "Key (not shown): "
 
 
@@ -63,11 +67,12 @@ def replaced(text: str, name: str, key: str) -> str:
     lines: list[str] = []
     done = False
     for line in text.splitlines(keepends=True):
-        if not _assigns(line, name):
+        found = ASSIGNMENT.match(line)
+        if found is None or found["name"] != name:
             lines.append(line)
         elif not done:
-            export = "export " if line.lstrip().startswith("export ") else ""
-            lines.append(f"{export}{name}={key}\n")
+            ending = "\r\n" if line.endswith("\r\n") else "\n"
+            lines.append(f"{found['prefix']}{name}={key}{ending}")
             done = True
     if not done:
         if lines and not lines[-1].endswith(("\n", "\r")):
@@ -76,15 +81,12 @@ def replaced(text: str, name: str, key: str) -> str:
     return "".join(lines)
 
 
-def _assigns(line: str, name: str) -> bool:
-    left, sep, _ = line.strip().removeprefix("export ").partition("=")
-    return bool(sep) and left.strip() == name
-
-
 def store(path: Path, name: str, key: str) -> None:
     """Rewrite the env file. The temporary file is created with mode 600 and renamed."""
     try:
         target = path.expanduser().resolve()
+        if target.is_symlink():  # resolve() stops at a link only when it never ends
+            raise KeysSetError("The env file is a link that leads back to itself.")
         target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         # Bytes, not read_text: other lines keep their own line endings.
         text = target.read_bytes().decode("utf-8") if target.exists() else ""
@@ -99,10 +101,13 @@ def main(
     read_secret: Callable[[str], str] = getpass.getpass,
 ) -> int:
     arguments = sys.argv[1:] if argv is None else list(argv)
-    environ = os.environ if env is None else env
+    environ = command_line_env() if env is None else env
     try:
         name = key_variable(load_catalog(), arguments[0] if len(arguments) == 1 else "")
-        store(Path(environ.get(ENV_FILE_VAR) or DEFAULT_ENV_FILE), name, ask(read_secret))
+        location = environ.get(ENV_FILE_VAR)
+        if not location:
+            raise KeysSetError(f"{ENV_FILE_VAR} is not set.")
+        store(Path(location), name, ask(read_secret))
     except KeysSetError as exc:
         print(exc, file=sys.stderr)
         return 1
