@@ -7,8 +7,11 @@ never import this module.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+
 from hypothesis import strategies as st
 
+from provgate.config import ArgRole
 from provgate.jsonpath import Path
 from provgate.labelmap import LabelMap
 from provgate.labels import ANY, Confidentiality, Integrity, Label, Readers
@@ -34,6 +37,13 @@ def label_maps(draw: st.DrawFn) -> LabelMap:
     extra = draw(st.dictionaries(paths.filter(bool), labels, max_size=5))
     entries = {(): root, **extra}
     return LabelMap(tuple(sorted(entries.items(), key=lambda kv: (len(kv[0]), str(kv[0])))))
+
+
+def arg_roles(names: Sequence[str]) -> st.SearchStrategy[dict[str, ArgRole]]:
+    """Roles for some of ``names``, none of which may be a recipient argument: declared
+    content, declared authority, or not declared (which means authority, ADR 0076)."""
+    roles: st.SearchStrategy[ArgRole] = st.sampled_from(["content", "content", "authority"])
+    return st.dictionaries(st.sampled_from(list(names)), roles, max_size=len(names))
 
 
 json_scalars = st.one_of(

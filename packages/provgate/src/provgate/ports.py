@@ -90,6 +90,9 @@ class Decision:
     code: ErrorCode | None = None
     path: tuple[FlowStep, ...] = ()
     """Flow path shown in approval prompts and the flow inspector."""
+    content_args: tuple[str, ...] = ()
+    """Content arguments of untrusted origin the call carries (ADR 0076). The gateway
+    sets it on the decision an approval request shows; a policy engine leaves it empty."""
 
 
 class PolicyEngine(Protocol):

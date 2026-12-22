@@ -36,6 +36,7 @@ from provgate.errors import ErrorCode
 from provgate.gateway.denials import denial
 from provgate.gateway.recorder import Recorder
 from provgate.gateway.seams import IdentitySource, IdSource
+from provgate.gateway.stages import PIN_MICROS
 from provgate.ports import Clock, PinStatus, PinStore
 from provgate.secrets.redactor import Redactor
 
@@ -145,20 +146,31 @@ class PinGate:
 
     async def on_call(self, call: ToolCall, call_next: CallNext) -> ToolResult:
         server_id = call.server_id
+        mark = self._recorder.mark()
         if server_id not in self._tools:
-            return self._refuse(call, None)
+            return self._refuse(call, None, mark)
         await self._refresh_if_stale(server_id, self._freshness.clock.monotonic())
         if self.tool_pinned(server_id, call.tool):
-            return await call_next(call)
+            return await self._forward(call, call_next, mark)
         status = self._observe(server_id)
         if not status.blocked(call.tool):
-            return await call_next(call)
-        return self._refuse(call, status)
+            return await self._forward(call, call_next, mark)
+        return self._refuse(call, status, mark)
 
-    def _refuse(self, call: ToolCall, status: PinStatus | None) -> ToolResult:
+    async def _forward(self, call: ToolCall, call_next: CallNext, mark: float | None) -> ToolResult:
+        """Pass the call on, with the time the gate took when someone watches (ADR 0077)."""
+        if mark is None:
+            return await call_next(call)
+        token = PIN_MICROS.set(self._recorder.micros_since(mark))
+        try:
+            return await call_next(call)
+        finally:
+            PIN_MICROS.reset(token)
+
+    def _refuse(self, call: ToolCall, status: PinStatus | None, mark: float | None) -> ToolResult:
         code = _code(status, call.tool)
         decision_id = self._ids.new_id()
-        self._recorder.pin_blocked(decision_id, call, code)
+        self._recorder.pin_blocked(decision_id, call, code, self._recorder.micros_since(mark))
         return denial(code, decision_id, call.context_id)
 
     def _stale(self, server_id: str, arrived: float) -> bool:

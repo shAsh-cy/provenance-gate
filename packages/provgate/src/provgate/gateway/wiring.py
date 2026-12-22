@@ -552,6 +552,10 @@ def _path(value: JsonValue) -> tuple[FlowStep, ...]:
     return tuple(steps)
 
 
+def _names(value: JsonValue) -> tuple[str, ...]:
+    return tuple(v for v in value if isinstance(v, str)) if isinstance(value, list) else ()
+
+
 def _approval(item: JsonObject) -> ApprovalRequest:
     """An approval as the operator routes describe it; fields not sent are left empty."""
     arguments = item.get("arguments")
@@ -563,7 +567,12 @@ def _approval(item: JsonObject) -> ApprovalRequest:
         server_id=_text(item, "server"),
         tool=_text(item, "tool"),
         arguments=arguments if isinstance(arguments, dict) else {},
-        decision=Decision(allowed=False, rule=_text(item, "rule"), path=_path(item.get("path"))),
+        decision=Decision(
+            allowed=False,
+            rule=_text(item, "rule"),
+            path=_path(item.get("path")),
+            content_args=_names(item.get("content_args")),
+        ),
         created_at=_number(item, "created_at"),
         expires_at=_number(item, "expires_at"),
         status=status if status in _STATUSES else "denied",  # type: ignore[arg-type]

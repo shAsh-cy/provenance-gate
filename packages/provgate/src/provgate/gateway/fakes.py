@@ -26,7 +26,7 @@ from provgate.errors import ErrorCode
 from provgate.gateway.app import Gateway
 from provgate.gateway.events import EventBus
 from provgate.gateway.labeljson import label_json
-from provgate.gateway.policy_stage import APPROVED_RULE
+from provgate.gateway.stages import APPROVED_RULE
 from provgate.gateway.tokens import TokenStore
 from provgate.labelers.fetch import FetchLabeler
 from provgate.labels import Integrity, Label

@@ -3,7 +3,8 @@
 Responsibility: implement :class:`provgate.ports.PolicyEngine`. A call is
 allowed only when the kernel allows it (P-T and P-F) and Cedar permits it. Any
 exception during evaluation denies. Decisions are cached by the key of ADR
-0013: server, tool, sink fields, argument labels with readers, control label,
+0013: server, tool, sink fields (argument roles included, ADR 0076), argument
+labels with readers, control label,
 recipients, principal and the endorsed recipients of ADR 0063, so after
 warm-up a decision is one dictionary lookup. This module must not cache
 anything that depends on an approval:

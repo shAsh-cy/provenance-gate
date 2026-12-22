@@ -81,6 +81,7 @@ def approval_json(request: ApprovalRequest, redactor: Redactor) -> JsonObject:
         "arguments": redactor.redact_json(request.arguments),
         "rule": request.decision.rule,
         "path": flow_json(request.decision.path, redactor),
+        "content_args": list(request.decision.content_args),
         "created_at": request.created_at,
         "expires_at": request.expires_at,
         "status": request.status,

@@ -11,7 +11,8 @@ forbid annotated ``@approval("required")`` yields APPROVAL_REQUIRED instead of
 DENIED_POLICY. ``reads_recipients`` says whether any policy mentions
 ``recipients``, so the decision cache knows whether recipient values, not only
 their classes, can change a decision (ADR 0071). This module must not run the
-lattice checks (the kernel does) and must not parse policy text after startup.
+lattice checks (the kernel does; ``authority_integrity`` is the kernel's
+reading of which inputs P-T asks to be trusted) and must not parse policy text after startup.
 """
 
 from __future__ import annotations
@@ -25,6 +26,7 @@ import cedarpy
 
 from provgate.errors import ErrorCode
 from provgate.labels import Label
+from provgate.policy.kernel import authority_integrity
 from provgate.ports import Decision, PolicyRequest
 
 SCHEMA_FILE = "schema.cedarschema"
@@ -122,6 +124,9 @@ def _context(
     return {
         "mode": mode,
         "integrity": int(joined.integrity),
+        "authority_integrity": int(
+            authority_integrity(request, "pc" if mode == "A" else "context")
+        ),
         "confidentiality": int(joined.confidentiality),
         "readers_any": joined.readers.is_any,
         "recipients": sorted(set(request.recipients)),

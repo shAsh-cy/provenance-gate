@@ -29,6 +29,7 @@ from provgate.policy.engine import (
 )
 from provgate.policy.kernel import RULE_PF, UNPARSED_RECIPIENT, Kernel
 from provgate.ports import ArgLabel, Decision, PolicyRequest
+from provgate.testing import arg_roles
 
 POLICY_DIR = Path(__file__).resolve().parents[3] / "policies"
 POLICIES = load_policies(POLICY_DIR)
@@ -44,6 +45,7 @@ specs = st.builds(
     required_integrity=st.sampled_from(["trusted_user", "trusted_tool", "untrusted"]),
     recipient_args=st.just((RecipientArg(path="$['to']"),)),
     open_world=st.booleans(),
+    arg_roles=arg_roles(("body", "cc")),
 )
 
 
@@ -64,14 +66,20 @@ def shapes(draw: st.DrawFn) -> PolicyRequest:
 
 @st.composite
 def variant(draw: st.DrawFn, shape: PolicyRequest) -> PolicyRequest:
-    """``shape`` with new recipients, a subset of them endorsed, and maybe one label redrawn."""
+    """``shape`` with new recipients, a subset of them endorsed, and maybe one label or
+    the argument roles redrawn."""
     recipients = tuple(sorted(draw(st.frozensets(st.sampled_from(NAMES), max_size=3))))
     endorsed = tuple(r for r in recipients if draw(st.booleans()))
     args = shape.arg_labels
     if args and draw(st.booleans()):
         i = draw(st.integers(0, len(args) - 1))
         args = (*args[:i], ArgLabel(args[i].path, draw(small_labels)), *args[i + 1 :])
-    return replace(shape, arg_labels=args, recipients=recipients, endorsed_recipients=endorsed)
+    spec = shape.spec
+    if draw(st.booleans()):
+        spec = spec.model_copy(update={"arg_roles": draw(arg_roles(("body", "cc")))})
+    return replace(
+        shape, spec=spec, arg_labels=args, recipients=recipients, endorsed_recipients=endorsed
+    )
 
 
 def batches() -> st.SearchStrategy[list[PolicyRequest]]:

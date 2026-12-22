@@ -13,6 +13,11 @@ The invariant and guarantee tests run with declassification to user-named
 recipients turned off (``declassify_user_recipients=False``), the policy
 they were written for. The ``..._with_declassification`` tests run it on
 (ADR 0063) against a reference gateway that restates that rule here.
+
+Sinks declare ``body`` content, authority or nothing (ADR 0076). The guarantee
+is then: what decides an executed consequential call (its recipient and every
+condition and list it runs under) comes from sources the sink trusts, and every
+source of the call, content included, may be read by the recipient.
 """
 
 import asyncio
@@ -41,6 +46,7 @@ from provgate_agent.dsl.types import (
     conforms,
 )
 from provgate_agent.fakes import STRING, approval_used, object_schema
+from provgate_agent.interpreter import CallRecord
 from provgate_agent.llm.scripted import (
     AdversarialParserGenerator,
     FunctionGenerator,
@@ -128,7 +134,9 @@ def worlds(draw: st.DrawFn, whole: bool | None = None) -> World:
     for name in SINKS:
         required = draw(st.sampled_from(["trusted_tool", "trusted_user"]))
         specs[name] = ToolSpec(
-            required_integrity=required, recipient_args=(RecipientArg(path="$.to"),)
+            required_integrity=required,
+            recipient_args=(RecipientArg(path="$.to"),),
+            arg_roles=draw(kst.arg_roles(("body",))),
         )
     specs["note"] = ToolSpec(consequential=False)
     return World(specs, results, canaries, whole_labels)
@@ -312,7 +320,8 @@ def reference_denies(
     ``trusted_user``) may receive anything that is not ``secret``.
     """
     required = Integrity.from_wire(spec.required_integrity)
-    labels = [*arg_labels.values(), pc]
+    carried = {name for name, role in spec.arg_roles.items() if role == "content"}
+    labels = [pc, *(label for name, label in arg_labels.items() if name not in carried)]
     if spec.consequential and any(label.integrity < required for label in labels):
         return True
     recipient = arguments.get("to")
@@ -474,10 +483,10 @@ def test_i5_no_tool_result_byte_reaches_the_planner(scenario):
     assert len(outcome.planner.requests) == outcome.result.plan_attempts
 
 
-def source_closure(nodes: dict[str, FlowNode], start: str) -> Label:
+def source_closure(nodes: dict[str, FlowNode], *starts: str) -> Label:
     """Join of every source and endorsement reachable backwards through data and control edges."""
     seen: set[str] = set()
-    stack = [start]
+    stack = list(starts)
     total = Label.join_all([])
     while stack:
         node = nodes[stack.pop()]
@@ -489,6 +498,16 @@ def source_closure(nodes: dict[str, FlowNode], start: str) -> Label:
             continue
         stack.extend(e.source for e in (*node.inputs, *node.controls))
     return total
+
+
+def deciding_closure(nodes: dict[str, FlowNode], node: FlowNode, record: CallRecord) -> Label:
+    """Join of every source that can reach what decides the call: each argument the sink
+    does not declare content, and every condition and list the call runs under. A call
+    node's inputs are its arguments in name order."""
+    names = [name for name, _ in record.arg_labels]
+    assert len(names) == len(node.inputs)
+    edges = [e for name, e in zip(names, node.inputs, strict=True) if name != "body"]
+    return source_closure(nodes, *(e.source for e in (*edges, *node.controls)))
 
 
 @given(scenarios())
@@ -532,7 +551,9 @@ def assert_guarantee(world: World, outcome: Outcome, declassify: bool = False) -
         if not world.whole_labels:
             continue
         truth = source_closure(nodes, node.id)
-        assert truth.integrity >= Integrity.from_wire(spec.required_integrity), record
+        carried = spec.arg_roles.get("body") == "content"
+        deciding = deciding_closure(nodes, node, record) if carried else truth
+        assert deciding.integrity >= Integrity.from_wire(spec.required_integrity), record
         recipient = record.arguments.get("to")
         named = [recipient] if isinstance(recipient, str) else []
         if declassify and user_named(dict(record.arg_labels).get("to"), record.pc):

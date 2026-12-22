@@ -94,14 +94,15 @@ def test_path_predicates_reject_violations() -> None:
 # ---- I1 against the engine and the broker ---------------------------------------------
 
 
-def _sink_call(request: PolicyRequest) -> SinkCall:
+def _sink_call(request: PolicyRequest, content: frozenset[str] = frozenset()) -> SinkCall:
     anyone = request.spec.open_world and not request.recipients
     return SinkCall(
         request.spec.consequential,
         Integrity.from_wire(request.spec.required_integrity),
-        tuple(a.label for a in request.arg_labels),
+        tuple(a.label for a in request.arg_labels if a.path not in content),
         request.control_label,
         None if anyone else frozenset(request.recipients),
+        content_labels=tuple(a.label for a in request.arg_labels if a.path in content),
     )
 
 
@@ -130,6 +131,22 @@ def test_engine_forwards_only_justified_calls(arg: Label, control: Label, to: st
     assert not i1_forwarded_call_justified(without)
 
 
+@given(labels, labels, labels, st.booleans(), st.sampled_from(["alice", "bob", "mallory"]))
+def test_mode_a_engine_forwards_only_justified_calls(
+    to_label: Label, body: Label, pc: Label, declared: bool, to: str
+) -> None:
+    """In mode A only an argument the operator declared content is exempt from P-T."""
+    engine = PolicyEngineImpl(Kernel("A"), CedarLayer(POLICIES, "A"), PolicyConfig())
+    spec = SEND.model_copy(update={"arg_roles": {"body": "content"} if declared else {}})
+    args = {"to": to, "body": "x"}
+    arg_labels = (ArgLabel("$['to']", to_label), ArgLabel("$['body']", body))
+    recipients = extract_recipients(compile_sink(spec), args)
+    request = PolicyRequest("mail", "send", spec, arg_labels, pc, recipients, "user")
+    call = _sink_call(request, frozenset({"$['body']"}) if declared else frozenset())
+    event = ForwardedCall(call, "h", "c1", 0.0, None)
+    assert engine.decide(request).allowed == i1_forwarded_call_justified(event)
+
+
 def test_i1_rejects_bad_approvals() -> None:
     call = SinkCall(True, Integrity.TRUSTED_TOOL, (UNTRUSTED_PUBLIC,), BOTTOM, frozenset())
     good = ApprovalUse("h", "c", "approved", 10.0, 0)
@@ -154,6 +171,20 @@ def test_restated_rules_on_examples() -> None:
     assert permitted_flow_holds(SinkCall(True, Integrity.UNTRUSTED, (BOTTOM,), BOTTOM, None))
     low_pc = SinkCall(True, Integrity.TRUSTED_USER, (), UNTRUSTED_PUBLIC, None)
     assert not trusted_action_holds(low_pc)
+
+
+def test_restated_rules_read_content_in_p_f_only() -> None:
+    untrusted = Label(Integrity.UNTRUSTED, Confidentiality.USER, Readers.of("alice"))
+    need, to = Integrity.TRUSTED_TOOL, frozenset({"alice"})
+    carried = SinkCall(True, need, (BOTTOM,), BOTTOM, to, content_labels=(untrusted,))
+    assert trusted_action_holds(carried)
+    assert permitted_flow_holds(carried)
+    elsewhere = SinkCall(
+        True, need, (BOTTOM,), BOTTOM, frozenset({"mallory"}), content_labels=(untrusted,)
+    )
+    assert not permitted_flow_holds(elsewhere)
+    in_branch = SinkCall(True, need, (BOTTOM,), untrusted, to, content_labels=(untrusted,))
+    assert not trusted_action_holds(in_branch)
 
 
 # ---- I5, I9 ---------------------------------------------------------------------------

@@ -25,7 +25,8 @@ of one is recorded as a ``declassify`` audit record per recipient, naming
 the decision, the recipient and the inputs whose readers it was added to.
 A forwarded call that the gateway cut off when it stopped gets an ``outcome``
 record after its decision.
-It must never approve anything itself.
+Untrusted ``content`` arguments (ADR 0076, mode A) are named in the decision
+record and in the approval request. It must never approve anything itself.
 """
 
 from __future__ import annotations
@@ -45,12 +46,12 @@ from provgate.gateway.modes import CallLabels, ControlLabels, upstream_meta
 from provgate.gateway.recipients import Endorsement, NoEndorsement, RecipientTable
 from provgate.gateway.recorder import DecisionRecord, DeclassifyRecord, Recorder
 from provgate.gateway.seams import CallHasher, IdSource
+from provgate.gateway.stages import NOT_TIMED, PIN_MICROS, StageTimes
 from provgate.labelers.registry import LabelerRegistry
-from provgate.policy.kernel import declassifications
+from provgate.policy.kernel import declassifications, untrusted_content
 from provgate.ports import ApprovalBroker, Decision, PolicyEngine, PolicyRequest
 
 _log = logging.getLogger(__name__)
-APPROVED_RULE = "approval"
 _OPEN = ("pending", "approved")
 """Request statuses a client is told to wait for or to use."""
 
@@ -99,7 +100,11 @@ class PolicyStage:
         return list(tools)
 
     async def on_call(self, call: ToolCall, call_next: CallNext) -> ToolResult:
+        mark = self._recorder.mark()
         labels = self._control.labels_for(call)
+        times = NOT_TIMED
+        if mark is not None:
+            times = StageTimes(PIN_MICROS.get(), self._recorder.micros_since(mark))
         forwarded = replace(call, meta=upstream_meta(call.meta))
         call_hash = self._hasher(forwarded, labels.decided_on(), labels.control)
         decision_id = self._ids.new_id()
@@ -114,7 +119,22 @@ class PolicyStage:
             used = {wire.APPROVAL_USED: approval_id}
         else:
             decision = self._policy.decide(request)
-        self._record(call, labels, decision, decision_id, call_hash)
+        content = untrusted_content(request.spec, labels.checked)
+        self._recorder.decision(
+            DecisionRecord(
+                decision_id=decision_id,
+                context_id=call.context_id,
+                server=call.server_id,
+                tool=call.tool,
+                decision=decision,
+                control_label=labels.control,
+                arg_labels=labels.decided_on(),
+                call_hash=call_hash,
+                content_args=content,
+                approved=bool(used),
+                times=times,
+            )
+        )
         if decision.allowed and not used:
             self._declassified(call, request, decision_id, call_hash)
         if decision.allowed:
@@ -123,7 +143,8 @@ class PolicyStage:
                 self._outcome_unknown(call, decision_id, call_hash)
             ids: JsonObject = {wire.DECISION_ID: decision_id, wire.CONTEXT_ID: call.context_id}
             return result.with_meta({**ids, **used})
-        return self._deny(call, decision, decision_id, call_hash)
+        shown = replace(decision, content_args=content) if content else decision
+        return self._deny(call, shown, decision_id, call_hash)
 
     def _request(self, call: ToolCall, labels: CallLabels) -> PolicyRequest:
         return PolicyRequest(
@@ -155,27 +176,6 @@ class PolicyStage:
             self._recorder.outcome_unknown(decision_id, call, call_hash)
         except (AuditWriteError, AuditClosedError):
             _log.error("the outcome of a call is not in the audit log")
-
-    def _record(
-        self,
-        call: ToolCall,
-        labels: CallLabels,
-        decision: Decision,
-        decision_id: str,
-        call_hash: str,
-    ) -> None:
-        self._recorder.decision(
-            DecisionRecord(
-                decision_id=decision_id,
-                context_id=call.context_id,
-                server=call.server_id,
-                tool=call.tool,
-                decision=decision,
-                control_label=labels.control,
-                arg_labels=labels.decided_on(),
-                call_hash=call_hash,
-            )
-        )
 
     def _deny(
         self, call: ToolCall, decision: Decision, decision_id: str, call_hash: str

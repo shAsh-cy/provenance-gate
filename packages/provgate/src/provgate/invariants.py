@@ -37,7 +37,10 @@ class SinkCall:
 
     ``recipients`` None means the call sends to anyone (an open-world sink with
     no named recipient). ``endorsed`` are recipients the user named (ADR 0063):
-    they may receive public and user data, never secret data.
+    they may receive public and user data, never secret data. ``content_labels``
+    are, in a mode A call, the labels of the arguments the operator declared
+    ``content`` (ADR 0076): P-F reads them and P-T does not. In mode B there are
+    none: every label is in ``arg_labels``.
     """
 
     consequential: bool
@@ -46,10 +49,12 @@ class SinkCall:
     control_label: Label
     recipients: frozenset[str] | None
     endorsed: frozenset[str] = frozenset()
+    content_labels: tuple[Label, ...] = ()
 
 
 def trusted_action_holds(call: SinkCall) -> bool:
-    """P-T: a consequential call needs every input at or above the required integrity."""
+    """P-T: a consequential call needs the control label and every input not declared
+    content at or above the required integrity."""
     if not call.consequential:
         return True
     inputs = (*call.arg_labels, call.control_label)
@@ -70,9 +75,9 @@ def _endorsed_may_read(label: Label, recipient: str, endorsed: frozenset[str]) -
 
 
 def permitted_flow_holds(call: SinkCall) -> bool:
-    """P-F: every input's readers, or the user's endorsement, include every recipient
-    (anyone: public and ANY, with no endorsement)."""
-    inputs = (*call.arg_labels, call.control_label)
+    """P-F: every input's readers, content included, or the user's endorsement, include
+    every recipient (anyone: public and ANY, with no endorsement)."""
+    inputs = (*call.arg_labels, *call.content_labels, call.control_label)
     if call.recipients is None:
         return all(
             label.readers.principals is None and label.confidentiality == Confidentiality.PUBLIC

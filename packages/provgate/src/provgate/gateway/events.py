@@ -113,6 +113,15 @@ class EventBus:
         if subscription in self._subscribers:
             self._subscribers.remove(subscription)
 
+    def mark(self) -> float | None:
+        """A monotonic time to measure a stage from, or None when nobody subscribes:
+        stage timings exist only in live events, so they cost nothing without one."""
+        return self._clock.monotonic() if self._subscribers else None
+
+    def micros_since(self, mark: float | None) -> float | None:
+        """Microseconds since ``mark``, or None when there was no mark."""
+        return None if mark is None else round((self._clock.monotonic() - mark) * 1e6, 1)
+
     def subscriber_count(self) -> int:
         return len(self._subscribers)
 

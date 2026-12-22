@@ -39,7 +39,7 @@ from provgate.gateway.contexts import ContextStore
 from provgate.gateway.labeljson import parse_label
 from provgate.jsonpath import Path, format_path, is_prefix
 from provgate.labelmap import LabelMap
-from provgate.labels import ANY, TOP, UNTRUSTED_PUBLIC, Confidentiality, Label
+from provgate.labels import ANY, TOP, UNTRUSTED_PUBLIC, Confidentiality, Integrity, Label
 from provgate.ports import ArgLabel
 
 MISSING_PC = UNTRUSTED_PUBLIC
@@ -48,6 +48,9 @@ _META: Path = ("_meta",)
 META_SOURCE = "_meta"
 """The path of the forwarded ``_meta`` among the labels decided on. It is not an
 argument path (those start with ``$``), so no argument can share it."""
+WHOLE_SOURCE = "$"
+"""The path of a label on the request as a whole among the labels decided on: an input
+that is no named argument, so P-T reads it whatever the roles (ADR 0076)."""
 _GATEWAY_KEYS = (wire.FIDES_LABELS, wire.PROVGATE_CONFIDENTIALITY)
 
 
@@ -79,15 +82,15 @@ def labelled_meta(meta: JsonObject) -> JsonObject:
 class CallLabels:
     args: tuple[ArgLabel, ...]
     """Each argument's label joined with the request root (mode A) or the context label.
-    Mode A bounds :attr:`checked` by its integrity; the policy, the call hash and the
-    decision record read :meth:`decided_on`."""
+    The policy, the call hash and the decision record read :meth:`decided_on`."""
     control: Label
     own: tuple[ArgLabel, ...] = ()
     """Mode A: each argument's own label, which recipient endorsement reads. Empty in mode B."""
     checked: tuple[ArgLabel, ...] = ()
     """Mode A: the argument labels P-T and P-F decide on (see :func:`_checked`), and the
-    label of the forwarded ``_meta`` under :data:`META_SOURCE` when there is one. Empty
-    in mode B, where they are :attr:`args`."""
+    label of the forwarded ``_meta`` under :data:`META_SOURCE` and of the request as a
+    whole under :data:`WHOLE_SOURCE` when there are any. Empty in mode B, where they
+    are :attr:`args`."""
 
     def decided_on(self) -> tuple[ArgLabel, ...]:
         """The argument labels the policy decides this call on."""
@@ -137,7 +140,11 @@ class ModeA:
         names = sorted(call.arguments)
         args = tuple(ArgLabel(format_path((n,)), _arg_label(decoded, _at(n), pc)) for n in names)
         own = tuple(ArgLabel(format_path((n,)), _own_label(decoded, _at(n), pc)) for n in names)
-        return CallLabels(args, pc, own, _checked(args, own) + _meta_checked(call, decoded, pc))
+        bound = _request_bound(call, decoded, pc)
+        checked = _checked(own, bound) + _meta_checked(call, decoded, pc, bound)
+        if names and bound < Integrity.TRUSTED_USER:
+            checked = (ArgLabel(WHOLE_SOURCE, _floor(bound)), *checked)
+        return CallLabels(args, pc, own, checked)
 
     def observe(self, context_id: str, label: Label) -> None:
         return None
@@ -157,7 +164,9 @@ def _at(name: str) -> Path:
     return (*_ARGUMENTS, name)
 
 
-def _meta_checked(call: ToolCall, decoded: LabelMap, pc: Label) -> tuple[ArgLabel, ...]:
+def _meta_checked(
+    call: ToolCall, decoded: LabelMap, pc: Label, bound: Integrity
+) -> tuple[ArgLabel, ...]:
     """The label P-T and P-F read for the forwarded ``_meta``, if it can carry data.
 
     The server receives that ``_meta`` with the arguments, so its data must not
@@ -165,12 +174,11 @@ def _meta_checked(call: ToolCall, decoded: LabelMap, pc: Label) -> tuple[ArgLabe
     (:func:`mcp_reserved`) are set by the client SDK on every request and carry
     protocol information, not data, so they alone add no input. It is read as an argument is:
     ``label_at($['_meta'])`` (the root when no entry lies on or inside it, then
-    joined with ``pc``), with integrity bounded by the root.
+    joined with ``pc``), with integrity lowered to ``bound``.
     """
     if not labelled_meta(call.meta):
         return ()
-    whole = ArgLabel(META_SOURCE, _arg_label(decoded, _META, pc))
-    return _checked((whole,), (ArgLabel(META_SOURCE, _own_label(decoded, _META, pc)),))
+    return _checked((ArgLabel(META_SOURCE, _own_label(decoded, _META, pc)),), bound)
 
 
 def _arg_label(decoded: LabelMap, target: Path, pc: Label) -> Label:
@@ -202,22 +210,52 @@ def _own_label(decoded: LabelMap, target: Path, pc: Label) -> Label:
     return decoded.label_at(target)
 
 
-def _checked(args: tuple[ArgLabel, ...], own: tuple[ArgLabel, ...]) -> tuple[ArgLabel, ...]:
-    """Each argument's own label with its integrity bounded by the request root.
+def _request_bound(call: ToolCall, decoded: LabelMap, pc: Label) -> Integrity:
+    """The integrity a label on the request as a whole asks of every argument.
 
-    P-T reads integrity, which the root bounds: a client that labels the
-    request untrusted cannot have an argument read as trusted. P-F reads
-    confidentiality and readers, which come from the argument's own label
-    only. The root is the join of every argument (``request_meta``), so taking
-    its confidentiality would make each argument as secret as the most secret
-    one and its readers as narrow as the narrowest, and the gateway would deny
-    flows the runtime's pre-check allows (ADR 0063, Amended). An argument
-    without an entry on or above it already has the root joined in.
+    The root (``$``) of the reference runtime is the join of the argument labels,
+    so an untrusted ``body`` makes it untrusted. That says nothing about ``to``,
+    and it must not refuse a call whose only untrusted argument is content
+    (ADR 0076). So a root whose integrity is accounted for by ``pc`` or by an
+    explicit entry on or inside an input of the call (an argument, or a ``_meta``
+    that P-T reads) sets no bound: that input is judged by its own role. A root
+    lower than all of them says that something in the request is untrusted
+    without saying what, so it bounds every argument and is an input of its own.
+    An argument without an entry accounts for nothing. An entry on
+    ``$['arguments']`` labels the whole argument object and always bounds.
     """
-    return tuple(
-        ArgLabel(o.path, o.label.join(Label(a.label.integrity, Confidentiality.PUBLIC, ANY)))
-        for a, o in zip(args, own, strict=True)
-    )
+    has_meta = bool(labelled_meta(call.meta))
+    whole = [label.integrity for path, label in decoded.entries if path == _ARGUMENTS]
+    parts = [pc.integrity]
+    for path, label in decoded.entries:
+        argument = len(path) > 1 and path[:1] == _ARGUMENTS and path[1] in call.arguments
+        if argument or (has_meta and path[:1] == _META):
+            parts.append(label.integrity)
+    if decoded.root.integrity < min(parts):
+        whole.append(decoded.root.integrity)
+    return min(whole, default=Integrity.TRUSTED_USER)
+
+
+def _floor(bound: Integrity) -> Label:
+    """A label that carries only integrity: joining it changes nothing else."""
+    return Label(bound, Confidentiality.PUBLIC, ANY)
+
+
+def _checked(own: tuple[ArgLabel, ...], bound: Integrity) -> tuple[ArgLabel, ...]:
+    """Each input's own label with its integrity lowered to ``bound``.
+
+    ``bound`` comes from a label on the request as a whole (:func:`_request_bound`):
+    a client that labels the request untrusted cannot have an argument read as
+    trusted. P-F reads confidentiality and readers, which come from the
+    argument's own label only. The root is the join of every argument
+    (``request_meta``), so taking its confidentiality would make each argument
+    as secret as the most secret one and its readers as narrow as the narrowest,
+    and the gateway would deny flows the runtime's pre-check allows (ADR 0063,
+    Amended). An argument without an entry on or above it already has the root
+    joined in.
+    """
+    floor = _floor(bound)
+    return tuple(ArgLabel(o.path, o.label.join(floor)) for o in own)
 
 
 def _found(decoded: LabelMap, target: Path) -> list[Label]:

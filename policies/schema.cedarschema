@@ -26,6 +26,10 @@ action "call" appliesTo {
     mode: String,
     // Join of every argument label and pc (mode A) or the context label (mode B).
     integrity: Long,
+    // Lowest integrity of what the call does rather than carries (ADR 0076): pc,
+    // every argument without the role content, and every input that is not a
+    // named argument. Equal to integrity in mode B.
+    authority_integrity: Long,
     confidentiality: Long,
     readers_any: Bool,
     recipients: Set<String>,

@@ -4,7 +4,7 @@ The gateway side is built from its own parts: the request ``_meta`` the
 runtime's transport would send, decoded by the gateway's mode A strategy,
 recipients and endorsed recipients (ADR 0063) from the gateway's recipient
 table, and the kernel's decision. With declassification turned off on both
-sides they agree as well.
+sides they agree as well. Sinks declare random argument roles (ADR 0076).
 
 A third property draws mostly ``trusted_user`` labels and sinks that require
 ``trusted_user``: the case where the fides-gateway wire once lost the exact
@@ -44,7 +44,7 @@ from provgate_agent.policy import (
 )
 from provgate_agent.transport import request_meta
 
-NAMES = ("to", "url", "cc", "body")
+NAMES = ("to", "url", "cc", "body", "note")
 SELECTORS = (
     RecipientArg(path="$.to"),
     RecipientArg(path="$.to", extract="email_domain"),
@@ -64,12 +64,15 @@ TEXT = st.sampled_from(
     ]
 )
 VALUES = st.one_of(TEXT, st.lists(TEXT, max_size=3), kst.json_values)
+ROLES = kst.arg_roles(("body", "note"))
+"""Neither argument is ever a recipient; ``to``, ``url`` and ``cc`` may be."""
 SPECS = st.builds(
     ToolSpec,
     consequential=st.booleans(),
     required_integrity=st.sampled_from([i.wire for i in Integrity]),
     recipient_args=st.lists(st.sampled_from(SELECTORS), max_size=3, unique=True).map(tuple),
     open_world=st.booleans(),
+    arg_roles=ROLES,
 )
 
 
@@ -97,6 +100,7 @@ BIASED_SPECS = st.builds(
     required_integrity=st.sampled_from(["trusted_user"] * 4 + ["trusted_tool", "untrusted"]),
     recipient_args=st.lists(st.sampled_from(SELECTORS), max_size=2, unique=True).map(tuple),
     open_world=st.booleans(),
+    arg_roles=ROLES,
 )
 """Sinks that mostly require ``trusted_user`` (ADR 0056)."""
 
@@ -129,7 +133,7 @@ def assert_agree(found: tuple[Violation, ...], decision: Decision) -> None:
         assert (found[0].rule, found[0].code) == (decision.rule, decision.code)
 
 
-ARGUMENTS = st.dictionaries(st.sampled_from(NAMES), VALUES, max_size=4)
+ARGUMENTS = st.dictionaries(st.sampled_from(NAMES), VALUES, max_size=5)
 
 
 @given(SPECS, ARGUMENTS, st.data(), PCS)
@@ -212,6 +216,7 @@ ADDRESSED_SPECS = st.builds(
     required_integrity=st.sampled_from([i.wire for i in Integrity]),
     recipient_args=st.sampled_from([SELECTORS[:1], SELECTORS[:2]]),
     open_world=st.booleans(),
+    arg_roles=ROLES,
 )
 ADDRESSED = st.fixed_dictionaries(
     {"to": st.sampled_from(["alice", "bob@mail.example"]), "body": TEXT, "cc": VALUES}
@@ -259,6 +264,30 @@ def test_root_integrity_still_bounds_trusted_action_at_the_gateway():
     decision, _ = gateway_check(spec, arguments, labels, BOTTOM)
     assert [(v.rule, v.source) for v in found] == [("kernel:P-T", "body")]
     assert (decision.allowed, decision.rule) == (False, "kernel:P-T")
+
+
+def test_untrusted_content_to_a_typed_recipient_passes_on_both_sides():
+    """ADR 0076: the summary of a file, sent to an address the user typed. The request
+    root is untrusted because of ``body``; it must not make ``to`` untrusted."""
+    recipient = (RecipientArg(path="$.to"),)
+    spec = ToolSpec(recipient_args=recipient, arg_roles={"body": "content"})
+    arguments = {"to": "bob", "body": "summary"}
+    untrusted = Label(Integrity.UNTRUSTED, Confidentiality.USER, Readers.of())
+    found, _ = runtime_check(spec, arguments, {"to": BOTTOM, "body": untrusted}, BOTTOM)
+    decision, _ = gateway_check(spec, arguments, {"to": BOTTOM, "body": untrusted}, BOTTOM)
+    assert (found, decision.allowed) == ((), True)
+    # The same body with an undeclared role, under an untrusted pc, or with a
+    # recipient chosen by data is refused by P-T on both sides.
+    plain = ToolSpec(recipient_args=recipient)
+    for sink, to, pc in (
+        (plain, BOTTOM, BOTTOM),
+        (spec, BOTTOM, untrusted),
+        (spec, untrusted, BOTTOM),
+    ):
+        labels = {"to": to, "body": untrusted}
+        found, _ = runtime_check(sink, arguments, labels, pc)
+        decision, _ = gateway_check(sink, arguments, labels, pc)
+        assert found[0].rule == decision.rule == "kernel:P-T"
 
 
 def test_both_sides_endorse_per_selector_and_value():

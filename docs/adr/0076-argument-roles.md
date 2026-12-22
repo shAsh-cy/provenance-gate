@@ -2,6 +2,7 @@
 
 - Status: accepted
 - Date: 2026-12-21
+- Amended: 2026-12-22 (the default approval rule for open-world tools)
 
 ## Context
 
@@ -21,6 +22,25 @@ In mode A, P-T requires the sink's integrity of every `authority` argument, of `
 `pc` still counts, so a call made inside a branch or loop on untrusted data is refused whatever its roles. The decision cache key and the sink digest include the roles.
 
 A call that carries `content` of untrusted origin names those arguments in the decision record, the approval request and their events (`content_args`).
+
+### Amendment: the default approval rule reads authority, not content
+
+This loosens a default approval rule. `approval-open-world-consequential` in `policies/default.cedar` asked for approval when anything in a consequential call to an open-world tool was untrusted. It read `context.integrity`, the lowest integrity over every argument and the control label. A mail tool is open-world, so with that rule in place an untrusted body still needed an approval and the role change had no effect on any open-world sink.
+
+The rule now reads a new attribute, `context.authority_integrity`: the lowest integrity over `pc`, the `authority` arguments and every input that is not a named argument. An undeclared argument counts as authority. In mode B it equals `context.integrity`. `context.integrity` keeps its meaning, so an operator's own rules decide as before.
+
+To restore the old behaviour, write `context.integrity` in place of `context.authority_integrity` in that rule. To keep the default file and ask only for some tools, add a rule of your own:
+
+```cedar
+@id("approve-untrusted-content")
+@approval("required")
+forbid (principal, action == Action::"call", resource)
+when { resource.consequential && context.integrity < 1 && !context.approved };
+```
+
+### How the gateway reads a label block
+
+The root of a label block is the join of what it covers. In mode A the gateway used to lower every argument's integrity to the root's, so an untrusted body made the recipient untrusted too. Now the root lowers an argument that has its own label only when no labelled argument explains the root's integrity: a root below every entry says that something is untrusted without saying what, and P-T refuses it. An argument without its own label still takes the root's label, and a label on the whole argument object still lowers every argument.
 
 ## Consequences
 

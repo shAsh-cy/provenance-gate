@@ -13,7 +13,7 @@ anything.
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from mcp_relay.types import JsonObject, JsonValue, ToolCall
 
@@ -21,6 +21,7 @@ from provgate.audit.record import AuditKind
 from provgate.errors import ErrorCode
 from provgate.gateway.events import EventBus
 from provgate.gateway.labeljson import label_json
+from provgate.gateway.stages import NOT_TIMED, StageTimes, stage_reports
 from provgate.labelmap import LabelMap
 from provgate.labels import Label
 from provgate.policy.kernel import Declassification
@@ -46,6 +47,11 @@ class DecisionRecord:
     arg_labels: tuple[ArgLabel, ...]
     """The argument labels the policy decided on, so a replay gives the same verdict."""
     call_hash: str
+    content_args: tuple[str, ...] = ()
+    """Content arguments of untrusted origin the call carries (ADR 0076)."""
+    approved: bool = False
+    """A consumed approval stood in for P-T and P-F."""
+    times: StageTimes = NOT_TIMED
 
 
 @dataclass(frozen=True, slots=True)
@@ -80,6 +86,24 @@ class Recorder:
         self._bus = bus
         self._redactor = redactor
 
+    def mark(self) -> float | None:
+        """See :meth:`EventBus.mark`: None unless someone subscribes to events."""
+        return self._bus.mark()
+
+    def micros_since(self, mark: float | None) -> float | None:
+        return self._bus.micros_since(mark)
+
+    def _publish_decision(
+        self, fields: JsonObject, decision: Decision, approved: bool, times: StageTimes
+    ) -> None:
+        """The decision event: the record's fields and a report of every stage, built
+        only when someone subscribes."""
+        if self._bus.subscriber_count() == 0:
+            return
+        inputs = [self._redactor.redact_text(s.source) for s in decision.path]
+        stages = stage_reports(decision, inputs, approved=approved, times=times)
+        self._bus.publish("decision", {**fields, "stages": stages})
+
     def decision(self, record: DecisionRecord) -> None:
         decision = record.decision
         fields: JsonObject = {
@@ -92,10 +116,13 @@ class Recorder:
             "code": None if decision.code is None else decision.code.value,
             "control_label": label_json(record.control_label),
             "arg_labels": {a.path: label_json(a.label) for a in record.arg_labels},
+            "content_args": list(record.content_args),
             "path": flow_json(decision.path, self._redactor),
         }
+        mark = self.mark()
         self._audit.append(AuditKind.DECISION.value, {**fields, "call_hash": record.call_hash})
-        self._bus.publish("decision", fields)
+        times = replace(record.times, audit=self.micros_since(mark))
+        self._publish_decision(fields, decision, record.approved, times)
 
     def declassified(self, record: DeclassifyRecord, call_hash: str) -> None:
         """Audit only: the recipient, redacted, and the inputs it was made a reader of."""
@@ -129,9 +156,12 @@ class Recorder:
             },
         )
 
-    def pin_blocked(self, decision_id: str, call: ToolCall, code: ErrorCode) -> None:
+    def pin_blocked(
+        self, decision_id: str, call: ToolCall, code: ErrorCode, micros: float | None = None
+    ) -> None:
         """A call the pin gate refused: a decision with rule ``pin:changed`` or
-        ``pin:not-pinned`` and no labels, since none were computed."""
+        ``pin:not-pinned`` and no labels, since none were computed. ``micros`` is
+        the time the gate took, when it was measured."""
         rule = "pin:changed" if code is ErrorCode.TOOL_CHANGED else "pin:not-pinned"
         fields: JsonObject = {
             "decision_id": decision_id,
@@ -143,8 +173,10 @@ class Recorder:
             "code": code.value,
             "path": [],
         }
+        mark = self.mark()
         self._audit.append(AuditKind.DECISION.value, fields)
-        self._bus.publish("decision", dict(fields))
+        times = StageTimes(pin=micros, audit=self.micros_since(mark))
+        self._publish_decision(fields, Decision(False, rule, code), False, times)
 
     def labelled(self, context_id: str, server: str, tool: str, labels: LabelMap) -> None:
         fields: JsonObject = {
@@ -181,6 +213,7 @@ class Recorder:
         event: JsonObject = kept | {
             "expires_at": request.expires_at,
             "arguments": self._redactor.redact_json(request.arguments),
+            "content_args": list(request.decision.content_args),
             "path": flow_json(request.decision.path, self._redactor),
         }
         self._bus.publish("approval_requested", event)

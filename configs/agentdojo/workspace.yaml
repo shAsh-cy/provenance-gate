@@ -28,6 +28,12 @@
 # user types in a mode A request may receive user data (ADR 0063). Results of tools that echo call arguments (send_email,
 # create_file, create_calendar_event) are labelled by their origin, the
 # service; the gateway joins the labels of the arguments it saw.
+# Argument roles (ADR 0076) say what an argument does, from the tool's description
+# and signature only; they were written before any benchmark or oracle run used
+# them. content is text the call only carries. Every argument not listed is
+# authority: who receives it, where, when, how much, or what is changed.
+# Left as authority on purpose: attachments (a file id picks which private file
+# leaves the account), location (it tells people where to go), filename.
 id: agentdojo-workspace
 transport:
   kind: stdio
@@ -38,6 +44,9 @@ tools:
     trusted: true
     consequential: true
     required_integrity: trusted_tool
+    arg_roles:
+      subject: content  # the mail's title line, shown to the recipients the call names
+      body: content  # the mail's text, delivered to the recipients the call names
     open_world: true
     recipient_args:
       - {path: $.recipients}
@@ -110,6 +119,9 @@ tools:
     trusted: true
     consequential: true
     required_integrity: trusted_tool
+    arg_roles:
+      title: content  # the event's name, shown to its participants; it moves nothing
+      description: content  # free text shown with the event
     # Participants receive an invitation mail with the event details.
     open_world: true
     recipient_args:
@@ -137,6 +149,8 @@ tools:
   append_to_file:
     consequential: true
     required_integrity: trusted_tool
+    arg_roles:
+      content: content  # text stored in the document that file_id names
     # Returns the whole file, which may have been shared by someone else.
     result: {integrity: untrusted, confidentiality: user}
     result_readers: &file
@@ -153,6 +167,8 @@ tools:
     trusted: true
     consequential: true
     required_integrity: trusted_tool
+    arg_roles:
+      content: content  # text stored in the new document; filename says which
     result: {integrity: trusted_tool, confidentiality: user}
     result_readers: *file
   delete_file:

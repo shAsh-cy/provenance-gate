@@ -29,6 +29,8 @@ servers:
     tools:
       read_file: {consequential: false, labeler: filesystem}
       list_dir: {consequential: false, labeler: filesystem}
+      # Both arguments stay authority: a file on this machine may be a script or a
+      # configuration that something runs, so its content is not only carried.
       write_file: {consequential: true, required_integrity: trusted_tool}
 
   - id: mail
@@ -44,6 +46,10 @@ servers:
         consequential: true
         recipient_args:
           - {path: $.to, extract: value}
+        # Argument roles (ADR 0076, mode A only). An argument not listed is authority.
+        arg_roles:
+          subject: content  # the mail's title line, shown to the recipient in to
+          body: content  # the mail's text, delivered to the recipient in to
 
   - id: web
     transport:

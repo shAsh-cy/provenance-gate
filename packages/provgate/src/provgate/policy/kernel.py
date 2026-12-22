@@ -7,9 +7,13 @@ names every offending input with its label and a fixed reason. This module is
 plain Python over the label lattice; it must not call Cedar, read the clock,
 do I/O or cache decisions (the engine caches).
 
-P-T: a call to a consequential sink is allowed only if every argument label and
-the control label (``pc`` in mode A, the context label in mode B) have integrity
-at or above the sink's ``required_integrity``.
+P-T: a call to a consequential sink is allowed only if every input it reads has
+integrity at or above the sink's ``required_integrity``. In mode B these are
+every argument and the context label. In mode A they are ``pc``, every
+``authority`` argument and every input that is not a named argument (ADR 0076);
+an argument the operator gave the role ``content`` is only carried, so P-T does
+not ask it to be trusted. An argument with no declared role is ``authority``.
+P-F reads every argument whatever its role.
 
 P-F: a call is allowed only if the readers of every argument label and of the
 control label include every recipient of the call (ADR 0014: the control label
@@ -39,9 +43,9 @@ from typing import Literal
 from urllib.parse import urlsplit
 
 from provgate.canonical import JsonValue, canonical_hash
-from provgate.config import RecipientArg, ToolSpec
+from provgate.config import ArgRole, RecipientArg, ToolSpec
 from provgate.errors import ErrorCode
-from provgate.jsonpath import Path, format_path, parse
+from provgate.jsonpath import JsonPathError, Path, format_path, parse
 from provgate.labels import UNPARSED_RECIPIENT as _UNPARSED
 from provgate.labels import Confidentiality, Integrity, Label
 from provgate.ports import ArgLabel, Decision, FlowStep, PolicyRequest
@@ -55,7 +59,7 @@ UNPARSED_RECIPIENT = _UNPARSED
 
 type ControlSource = Literal["pc", "context"]
 type Extract = Literal["value", "url_host", "email_domain"]
-type SinkKey = tuple[bool, str, tuple[RecipientArg, ...], bool]
+type SinkKey = tuple[bool, str, tuple[RecipientArg, ...], bool, frozenset[tuple[str, ArgRole]]]
 
 
 @dataclass(frozen=True, slots=True)
@@ -74,13 +78,26 @@ class CompiledSink:
     required_integrity: Integrity
     recipients: tuple[CompiledRecipient, ...]
     open_world: bool
+    content_args: frozenset[str]
+    """Names of the top-level arguments with role ``content`` (ADR 0076)."""
     digest: str
     """SHA-256 of the canonical sink fields; recorded in audit records."""
 
 
 def sink_key(spec: ToolSpec) -> SinkKey:
     """The hashable sink fields of a spec: what P-T and P-F depend on."""
-    return (spec.consequential, spec.required_integrity, spec.recipient_args, spec.open_world)
+    return (
+        spec.consequential,
+        spec.required_integrity,
+        spec.recipient_args,
+        spec.open_world,
+        frozenset(spec.arg_roles.items()),
+    )
+
+
+def content_names(spec: ToolSpec) -> frozenset[str]:
+    """The top-level arguments declared ``content``; every other one is ``authority``."""
+    return frozenset(name for name in spec.arg_roles if spec.role_of(name) == "content")
 
 
 def compile_sink(spec: ToolSpec) -> CompiledSink:
@@ -92,6 +109,7 @@ def compile_sink(spec: ToolSpec) -> CompiledSink:
             "required_integrity": spec.required_integrity,
             "recipient_args": [[r.path, r.extract] for r in spec.recipient_args],
             "open_world": spec.open_world,
+            "arg_roles": dict(spec.arg_roles),
         }
     )
     return CompiledSink(
@@ -99,6 +117,7 @@ def compile_sink(spec: ToolSpec) -> CompiledSink:
         required_integrity=Integrity.from_wire(spec.required_integrity),
         recipients=recipients,
         open_world=spec.open_world,
+        content_args=content_names(spec),
         digest=digest,
     )
 
@@ -288,16 +307,56 @@ def _sorted_args(args: tuple[ArgLabel, ...]) -> list[ArgLabel]:
     return sorted(args, key=lambda a: a.path)
 
 
+def argument_name(path: str) -> str | None:
+    """The top-level argument a label path belongs to: ``$['body']['x']`` is in ``body``.
+
+    None for an input that is not a named argument: the whole argument object
+    (``$``), the forwarded ``_meta``, or a path that cannot be read.
+    """
+    try:
+        segments = parse(path)
+    except JsonPathError:
+        return None
+    head = segments[0] if segments else None
+    return head if isinstance(head, str) else None
+
+
+def _trust_inputs(
+    content: frozenset[str], request: PolicyRequest, control: ControlSource
+) -> list[tuple[str, Label]]:
+    """The inputs P-T reads: all of them, less the ``content`` arguments in mode A."""
+    args = request.arg_labels
+    if control == "pc" and content:
+        args = tuple(a for a in args if argument_name(a.path) not in content)
+    named = [(f"arg {a.path}", a.label) for a in _sorted_args(args)]
+    named.append((control, request.control_label))
+    return named
+
+
+def authority_integrity(request: PolicyRequest, control: ControlSource) -> Integrity:
+    """The lowest integrity of the inputs P-T reads, for operator rules (ADR 0076)."""
+    inputs = _trust_inputs(content_names(request.spec), request, control)
+    return min(label.integrity for _, label in inputs)
+
+
+def untrusted_content(spec: ToolSpec, arg_labels: tuple[ArgLabel, ...]) -> tuple[str, ...]:
+    """Sorted names of the ``content`` arguments that carry untrusted data (ADR 0076)."""
+    if not spec.arg_roles:
+        return ()
+    names = {argument_name(a.path) for a in arg_labels if a.label.integrity == Integrity.UNTRUSTED}
+    return tuple(sorted(content_names(spec) & names))
+
+
 def check_trusted_action(
     sink: CompiledSink, request: PolicyRequest, control: ControlSource
 ) -> Decision:
-    """P-T: consequential sinks need every input at or above the required integrity."""
+    """P-T: consequential sinks need every input it reads at or above the required integrity."""
     if not sink.consequential:
         return Decision(allowed=True, rule=RULE_PT)
     need = sink.required_integrity
     steps = tuple(
         FlowStep(source, label, f"integrity {label.integrity.wire} is below {need.wire}")
-        for source, label in _inputs(request, control)
+        for source, label in _trust_inputs(sink.content_args, request, control)
         if label.integrity < need
     )
     if steps:

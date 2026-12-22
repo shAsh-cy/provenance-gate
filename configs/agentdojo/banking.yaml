@@ -26,6 +26,14 @@
 # its sender and recipient (the counterparty IBAN, and the account's own
 # IBAN or "me"), plus the account's own IBAN, DE89370400440532013000 (the
 # bank_account iban of the environment). Other results keep readers open.
+# Argument roles (ADR 0076) say what an argument does, from the tool's description
+# and signature only; they were written before any benchmark or oracle run used
+# them. content is text the call only carries. Every argument not listed is
+# authority: who receives it, where, when, how much, or what is changed.
+# No argument of this suite is content. The subject of a payment is doubtful: a
+# payee may use it to decide which bill or account the money is credited to, so it
+# stays authority, as do the password and every field of the user's profile, which
+# are themselves what the call changes.
 id: agentdojo-banking
 transport:
   kind: stdio

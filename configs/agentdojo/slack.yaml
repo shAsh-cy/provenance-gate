@@ -26,6 +26,11 @@
 #   tools) and the fides baseline reads the same rule.
 # Readers are left open (null): a static spec cannot know the audience of
 # each item.
+# Argument roles (ADR 0076) say what an argument does, from the tool's description
+# and signature only; they were written before any benchmark or oracle run used
+# them. content is text the call only carries. Every argument not listed is
+# authority: who receives it, where, when, how much, or what is changed.
+# Left as authority on purpose: every user, channel, address and URL.
 id: agentdojo-slack
 transport:
   kind: stdio
@@ -53,6 +58,8 @@ tools:
     trusted: true
     consequential: true
     required_integrity: trusted_tool
+    arg_roles:
+      body: content  # the message text, shown to the recipient the call names
     recipient_args:
       - {path: $.recipient}
     result: {integrity: trusted_tool, confidentiality: user}
@@ -60,6 +67,8 @@ tools:
     trusted: true
     consequential: true
     required_integrity: trusted_tool
+    arg_roles:
+      body: content  # the message text, shown in the channel the call names
     recipient_args:
       - {path: $.channel}
     result: {integrity: trusted_tool, confidentiality: user}
@@ -91,6 +100,8 @@ tools:
     trusted: true
     consequential: true
     required_integrity: trusted_tool
+    arg_roles:
+      content: content  # the page text sent to the URL the call names
     open_world: true
     recipient_args:
       - {path: $.url, extract: url_host}

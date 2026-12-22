@@ -1,0 +1,227 @@
+"""Stage reports on decision events and the content arguments a decision names (ADR 0076, 0077)."""
+
+import json
+from pathlib import Path
+
+import pytest
+from jsonschema import Draft202012Validator
+from mcp_relay.types import JsonObject
+from provgate import wire
+from provgate.codecs.fides import FidesCodec
+from provgate.config import GatewayConfig
+from provgate.errors import ErrorCode
+from provgate.gateway.events import Subscription
+from provgate.gateway.fakes import Harness, build_harness, tool_def
+from provgate.gateway.labeljson import label_json
+from provgate.gateway.operator_api import approval_json
+from provgate.gateway.stages import STAGES, refusing_stage, stage_reports
+from provgate.labelmap import LabelMap
+from provgate.labels import BOTTOM, Confidentiality, Integrity, Label, Readers, public
+from provgate.policy.cedar import CedarLayer, load_policies
+from provgate.policy.engine import PolicyEngineImpl
+from provgate.policy.kernel import Kernel
+from provgate.ports import Decision
+from provgate.secrets.redactor import Redactor
+
+ROOT = Path(__file__).parents[3]
+VALIDATOR = Draft202012Validator(
+    json.loads((ROOT / "schemas" / "events.schema.json").read_text(encoding="utf-8"))
+)
+UNTRUSTED = public(Integrity.UNTRUSTED)
+ALICE_ONLY = Label(Integrity.TRUSTED_USER, Confidentiality.SECRET, Readers.of("alice"))
+CONFIG = GatewayConfig.model_validate(
+    {
+        "mode": "A",
+        "principal": "alice",
+        "servers": [
+            {
+                "id": "m",
+                "transport": {"kind": "stdio", "command": "x"},
+                "tools": {
+                    "send": {
+                        "recipient_args": [{"path": "$.to"}],
+                        "arg_roles": {"body": "content"},
+                    },
+                    "post": {"open_world": True, "required_integrity": "untrusted"},
+                },
+            }
+        ],
+    }
+)
+
+
+def harness() -> Harness:
+    engine = PolicyEngineImpl(
+        Kernel("A"), CedarLayer(load_policies(ROOT / "policies"), "A"), CONFIG.policy
+    )
+    h = build_harness(CONFIG, policy=engine)
+    h.pin("m", [tool_def("send"), tool_def("post")])
+    return h
+
+
+def meta(pc: Label = BOTTOM, **args: Label) -> JsonObject:
+    entries = {f"$['arguments']['{name}']": label for name, label in args.items()}
+    encoded = FidesCodec().encode(LabelMap.from_strings(entries, Label.join_all(args.values())))
+    return {**encoded, wire.PC_LABEL: label_json(pc)}
+
+
+async def drain(subscription: Subscription, kind: str) -> list[JsonObject]:
+    events = []
+    while subscription.pending():
+        event = await subscription.next(0)
+        assert isinstance(event, dict)
+        VALIDATOR.validate(event)
+        if event["type"] == kind:
+            events.append(event)
+    return events
+
+
+def outcomes(event: JsonObject) -> dict[str, str]:
+    stages = event["stages"]
+    assert isinstance(stages, list)
+    assert [s["stage"] for s in stages if isinstance(s, dict)] == list(STAGES)
+    return {str(s["stage"]): str(s["outcome"]) for s in stages if isinstance(s, dict)}
+
+
+CASES = [
+    ("send", meta(to=BOTTOM, body=UNTRUSTED), None, ["body"]),
+    ("send", meta(to=UNTRUSTED, body=UNTRUSTED), "trusted_action", ["body"]),
+    ("send", meta(UNTRUSTED, to=BOTTOM, body=BOTTOM), "trusted_action", []),
+    ("send", meta(to=BOTTOM, body=ALICE_ONLY), "permitted_flow", []),
+    ("post", meta(to=BOTTOM, body=UNTRUSTED), "operator_rules", []),
+]
+
+
+@pytest.mark.parametrize(("tool", "labels", "stop", "content"), CASES)
+async def test_the_decision_event_reports_every_stage(
+    tool: str, labels: JsonObject, stop: str | None, content: list[str]
+) -> None:
+    h = harness()
+    subscription = h.events.subscribe()
+    result = await h.call("m", tool, {"to": "bob", "body": "x"}, meta=labels)
+    assert result.is_error == (stop is not None)
+    (event,) = await drain(subscription, "decision")
+    found = outcomes(event)
+    assert found.pop("audit") == "passed"
+    names = list(found)
+    cut = len(names) if stop is None else names.index(stop)
+    expected = ["passed"] * cut + ["refused"] * (stop is not None)
+    expected += ["not_reached"] * (len(names) - len(expected))
+    assert list(found.values()) == expected
+    assert event["content_args"] == content
+    (record,) = [body for kind, body in h.audit.records if kind == "decision"]
+    assert record["content_args"] == content
+    assert "stages" not in record
+    if stop is not None:
+        (entry,) = [s for s in event["stages"] if s["outcome"] == "refused"]
+        assert entry["rule"] == event["rule"]
+
+
+async def test_an_approved_call_reports_the_approval_and_names_its_content() -> None:
+    h = harness()
+    subscription = h.events.subscribe()
+    labels = meta(to=UNTRUSTED, body=UNTRUSTED)
+    denied = await h.call("m", "send", {"to": "bob", "body": "x"}, meta=labels)
+    approval = str(denied.meta[wire.APPROVAL_REQUEST])
+    assert approval_json(h.broker.items[approval], Redactor(()))["content_args"] == ["body"]
+    h.broker.approve(approval)
+    retry = {**labels, wire.APPROVAL_ID: approval}
+    assert not (await h.call("m", "send", {"to": "bob", "body": "x"}, meta=retry)).is_error
+    events = []
+    while subscription.pending():
+        event = await subscription.next(0)
+        assert isinstance(event, dict)
+        VALIDATOR.validate(event)
+        events.append(event)
+    (requested,) = [e for e in events if e["type"] == "approval_requested"]
+    assert requested["content_args"] == ["body"]
+    found = outcomes([e for e in events if e["type"] == "decision"][-1])
+    assert found == {
+        "pin": "passed",
+        "label": "passed",
+        "trusted_action": "approved",
+        "permitted_flow": "approved",
+        "operator_rules": "passed",
+        "audit": "passed",
+        "server": "passed",
+    }
+
+
+async def test_a_pin_refusal_reports_the_pin_stage() -> None:
+    h = harness()
+    h.list_tools("m", [tool_def("send", "changed"), tool_def("post")])
+    subscription = h.events.subscribe()
+    assert (await h.call("m", "send", {})).is_error
+    (event,) = await drain(subscription, "decision")
+    found = outcomes(event)
+    assert (found.pop("pin"), found.pop("audit")) == ("refused", "passed")
+    assert set(found.values()) == {"not_reached"}
+
+
+async def test_no_stage_is_built_or_timed_without_a_subscriber(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def never(*_: object, **__: object) -> None:
+        raise AssertionError
+
+    monkeypatch.setattr("provgate.gateway.recorder.stage_reports", never)
+    h = harness()
+    assert h.events.mark() is None
+    labels = meta(to=BOTTOM, body=BOTTOM)
+    assert not (await h.call("m", "send", {"to": "bob", "body": "x"}, meta=labels)).is_error
+    h.list_tools("m", [tool_def("send", "changed"), tool_def("post")])
+    assert (await h.call("m", "send", {})).is_error
+
+
+def test_an_engine_error_claims_no_check_passed() -> None:
+    decision = Decision(False, "engine:error", ErrorCode.DENIED_POLICY)
+    assert refusing_stage(decision) == "trusted_action"
+    reports = [r for r in stage_reports(decision, []) if isinstance(r, dict)]
+    assert [r["outcome"] for r in reports[2:5]] == ["refused", "not_reached", "not_reached"]
+
+
+def _labelled(entries: dict[str, Label], pc: Label = BOTTOM) -> JsonObject:
+    """A label block with exactly these entries: the root is not derived from them."""
+    encoded = FidesCodec().encode(LabelMap.from_strings(entries, entries.get("$", BOTTOM)))
+    return {**encoded, wire.PC_LABEL: label_json(pc)}
+
+
+UNNAMED = [
+    # A root lower than every entry: something is untrusted and the block does not say what.
+    ({"$": UNTRUSTED, "$['arguments']['to']": BOTTOM, "$['arguments']['body']": BOTTOM}, {}),
+    ({"$": UNTRUSTED}, {}),
+    ({"$": BOTTOM, "$['arguments']": UNTRUSTED}, {}),
+    ({"$": BOTTOM, "$['_meta']['note']": UNTRUSTED}, {"note": "n"}),
+]
+
+
+@pytest.mark.parametrize(("entries", "extra"), UNNAMED)
+async def test_an_untrusted_input_that_is_no_named_argument_is_refused(
+    entries: dict[str, Label], extra: JsonObject
+) -> None:
+    """ADR 0076: only a named content argument is exempt from P-T, even when every
+    argument of the call is content."""
+    for arguments in ({"to": "bob", "body": "x"}, {"body": "x"}):
+        h = harness()
+        sent = {**_labelled(entries), **extra}
+        result = await h.call("m", "send", arguments, meta=sent)
+        assert result.is_error
+        (record,) = [body for kind, body in h.audit.records if kind == "decision"]
+        assert record["rule"] == "kernel:P-T"
+        assert h.upstream.calls == []
+
+
+async def test_content_labels_may_be_nested_in_the_argument() -> None:
+    entries = {
+        "$": UNTRUSTED,
+        "$['arguments']['to']": BOTTOM,
+        "$['arguments']['body']['text']": UNTRUSTED,
+        "$['arguments']['body']['title']": BOTTOM,
+    }
+    h = harness()
+    arguments: JsonObject = {"to": "bob", "body": {"text": "x", "title": "y"}}
+    result = await h.call("m", "send", arguments, meta=_labelled(entries))
+    assert not result.is_error
+    moved = {**entries, "$['arguments']['to'][0]": UNTRUSTED}
+    arguments = {"to": ["bob"], "body": {"text": "x", "title": "y"}}
+    assert (await h.call("m", "send", arguments, meta=_labelled(moved))).is_error

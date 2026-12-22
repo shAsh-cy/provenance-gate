@@ -115,7 +115,10 @@ async def test_the_request_root_does_not_hide_a_typed_recipient() -> None:
     assert await send(h, "bob", meta(BOTTOM, USER_DATA))
     request = h.policy.requests[-1]
     by_path = {a.path: a.label for a in request.arg_labels}
-    assert by_path["$['to']"].integrity == Integrity.TRUSTED_TOOL
+    # The root's integrity is that of ``body``, which has its own entry, so it says
+    # nothing about ``to`` (ADR 0076).
+    assert by_path["$['to']"].integrity == Integrity.TRUSTED_USER
+    assert by_path["$['body']"].integrity == Integrity.TRUSTED_TOOL
     assert request.endorsed_recipients == ("bob",)
 
 
@@ -185,8 +188,12 @@ async def test_secret_data_the_recipient_may_read_does_not_block_endorsed_user_d
     result = await h.call("mail", "send_email", arguments, meta=sent)
     assert not result.is_error
     by_path = {a.path: a.label for a in h.policy.requests[-1].arg_labels}
-    # Integrity is still bounded by the root, so P-T reads as before.
-    assert {label.integrity for label in by_path.values()} == {Integrity.TRUSTED_TOOL}
+    # P-T reads each argument's own integrity too: the root only repeats the lowest.
+    assert {path: label.integrity for path, label in by_path.items()} == {
+        "$['to']": Integrity.TRUSTED_USER,
+        "$['body']": Integrity.TRUSTED_TOOL,
+        "$['att']": Integrity.TRUSTED_TOOL,
+    }
     assert by_path["$['att']"].confidentiality == Confidentiality.SECRET
     assert by_path["$['body']"].confidentiality == Confidentiality.USER
     (record,) = declassify_records(h)
@@ -350,6 +357,11 @@ _PROP_CONFIG: dict[str, Any] = {
             "transport": {"kind": "stdio", "command": "x"},
             "tools": {
                 "send": {"trusted": True, "recipient_args": [{"path": "$.to"}]},
+                "carry": {
+                    "trusted": True,
+                    "recipient_args": [{"path": "$.to"}],
+                    "arg_roles": {"body": "content"},
+                },
                 "domain": {
                     "trusted": True,
                     "consequential": False,
@@ -388,8 +400,12 @@ _PROP_ARGS = st.fixed_dictionaries(
 )
 
 
+def _names_an_input(path: Path, arguments: JsonObject) -> bool:
+    return len(path) > 1 and path[0] == "arguments" and path[1] in arguments
+
+
 @given(
-    st.sampled_from(["send", "domain"]),
+    st.sampled_from(["send", "carry", "domain"]),
     _PROP_ARGS,
     _PROP_LABELS,
     st.dictionaries(st.sampled_from(_PROP_PATHS), _PROP_LABELS, min_size=1, max_size=4),
@@ -399,9 +415,11 @@ def test_the_gateway_never_decides_on_a_label_below_label_at(
 ) -> None:
     """Through ModeA and the policy stage: P-F allows a call only if every argument's
     effective label (``label_at``) and ``pc`` may reach every recipient, except a
-    recipient endorsed as the label map justifies (ADR 0063)."""
+    recipient endorsed as the label map justifies (ADR 0063), and P-T only if ``pc``,
+    every argument that is not declared content, and a label on the whole argument
+    object have the required integrity (ADR 0076)."""
     h = build_harness(GatewayConfig.model_validate(_PROP_CONFIG), (), policy=RealKernel())
-    h.pin("m", [tool_def("send"), tool_def("domain")])
+    h.pin("m", [tool_def("send"), tool_def("carry"), tool_def("domain")])
     labels = _entries_meta(entries, pc)
     result = asyncio.run(h.call("m", tool, arguments, meta=labels))
     decoded = FidesCodec().decode(labels)
@@ -412,7 +430,17 @@ def test_the_gateway_never_decides_on_a_label_below_label_at(
         assert decoded.label_at(("arguments", "to")).join(pc).integrity == Integrity.TRUSTED_USER
     if result.is_error:
         return
-    inputs = [pc, *(decoded.label_at(("arguments", name)) for name in arguments)]
+    by_name = {name: decoded.label_at(("arguments", name)) for name in arguments}
+    if tool != "domain":
+        asked = [pc, *(v for n, v in by_name.items() if not (tool == "carry" and n == "body"))]
+        whole = decoded.as_dict().get(("arguments",))
+        asked += [whole] if whole is not None else []
+        assert min(v.integrity for v in asked) >= Integrity.TRUSTED_TOOL
+        # A root lower than every entry says the request is untrusted without saying where.
+        explicit = [pc, *(v for p, v in decoded if p and _names_an_input(p, arguments))]
+        if decoded.root.integrity == Integrity.UNTRUSTED:
+            assert min(v.integrity for v in explicit) == Integrity.UNTRUSTED
+    inputs = [pc, *by_name.values()]
     for recipient in request.recipients:
         for label in inputs:
             assert label.readable_by(recipient) or (
