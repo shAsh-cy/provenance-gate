@@ -307,6 +307,7 @@ export type AuditKind =
   | "config_load"
   | "pin"
   | "decision"
+  | "outcome"
   | "approval"
   | "context_reset"
   | "declassify"

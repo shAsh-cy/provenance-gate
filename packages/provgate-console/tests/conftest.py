@@ -27,6 +27,8 @@ from provgate_console.server import ConsoleServer, bind
 from provgate_console.site import Site
 from provgate_console.token import OperatorToken
 
+PATIENCE = 60.0
+"""Seconds after which a wait is a hang. A test must not depend on a faster machine."""
 TOKEN = "pgt_console-test-token-0123456789"
 SCHEMAS = Path(__file__).parents[3] / "schemas"
 LABEL = {"integrity": "untrusted", "confidentiality": "user", "readers": ["alice"]}
@@ -197,7 +199,7 @@ class TabReader:
         self._schemas = schemas
         self._seen = seen
 
-    async def next(self, seconds: float = 5) -> dict[str, Any]:
+    async def next(self, seconds: float = PATIENCE) -> dict[str, Any]:
         async with asyncio.timeout(seconds):
             async for line in self._lines:
                 self._seen.bodies.append(line)
@@ -210,7 +212,7 @@ class TabReader:
     async def until(self, state: str) -> dict[str, Any]:
         """The next ``link`` event with this state. The limit covers all events before it,
         since a link that never gets there still sends one for each attempt."""
-        async with asyncio.timeout(10):
+        async with asyncio.timeout(PATIENCE):
             while True:
                 event = await self.next()
                 if event["type"] == "link" and event["gateway"]["state"] == state:
@@ -280,9 +282,15 @@ class RunningConsole:
             assert response.headers["cache-control"] == "no-store"
             yield TabReader(response.aiter_lines(), self.schemas, self.seen)
 
+    async def attempts_ended(self) -> None:
+        """Return once the follower has ended, after which it connects no more."""
+        assert self.follower._task is not None
+        await asyncio.wait([self.follower._task], timeout=PATIENCE)
+        assert self.follower._task.done()
+
     async def stop(self) -> None:
         self.server.should_exit = True
-        await asyncio.wait_for(asyncio.shield(self.task), 10)
+        await asyncio.wait_for(asyncio.shield(self.task), PATIENCE)
 
 
 @pytest.fixture
@@ -359,6 +367,7 @@ async def start_console(gateway: FakeGateway, site_dir: Path, schemas: Schemas, 
         web: Path | None = None,
         port: int = 0,
         plain: bool = False,
+        hello_seconds: float = PATIENCE,
         **client: Any,
     ) -> RunningConsole:
         sockets = bind(port, both=not plain)
@@ -375,7 +384,7 @@ async def start_console(gateway: FakeGateway, site_dir: Path, schemas: Schemas, 
             url=address.url,
             fixes=fixes_for(address, Launch(("--port", str(listen.port)))),
             backoff=Backoff(base=0.05, ceiling=0.2),
-            hello_seconds=1.0,
+            hello_seconds=hello_seconds,
         )
         console = Console(
             listen=listen,
@@ -390,7 +399,7 @@ async def start_console(gateway: FakeGateway, site_dir: Path, schemas: Schemas, 
         server = QuietServer(console, ready.set)
         up = RunningConsole(listen, login.new_path(), login, server, tabs, follower, schemas, seen)
         up.task = asyncio.create_task(server.serve(sockets=sockets))
-        await asyncio.wait_for(ready.wait(), 5)
+        await asyncio.wait_for(ready.wait(), PATIENCE)
         running.append(up)
         return up
 

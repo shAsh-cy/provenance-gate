@@ -11,12 +11,15 @@ from __future__ import annotations
 import argparse
 import contextlib
 import errno
+import grp
 import json
 import os
+import pwd
 import re
 import shlex
 import socket
 import ssl
+import stat
 import sys
 import threading
 import time
@@ -34,10 +37,11 @@ from mcp_relay.sandbox.plan import Capabilities
 from mcp_relay.transports.http import CertificateMismatchError
 from mcp_relay.types import ToolDef
 from mcp_relay.upstream import UpstreamIdentity
-from provgate import cli as cli_module
 from provgate.audit.writer import AuditCorruptError
-from provgate.cli import build_parser, main
+from provgate.cli import commands as commands_module
+from provgate.cli import main, state_dir
 from provgate.cli import services as services_module
+from provgate.cli.commands import build_parser
 from provgate.errors import ErrorCode, ProvgateError
 from provgate.gateway import wiring
 from provgate.gateway.wiring import build_services, build_stack, load
@@ -862,6 +866,271 @@ def test_doctor_fails_for_state_without_a_key_that_stops_serve(
     assert re.search(r"^fail  (state files|audit log|clients) ", doctor, re.M), doctor
 
 
+@pytest.fixture
+def serve_returns(monkeypatch: pytest.MonkeyPatch) -> None:
+    """``serve`` starts and ends at once, so a test of what stops it cannot hang."""
+    monkeypatch.setattr(wiring.GatewayServer, "run", lambda self, sockets: None)
+
+
+def _state_of_mode(root: Path, mode: int) -> Path:
+    state = root / "state"
+    state.mkdir()
+    state.chmod(mode)
+    return state
+
+
+@pytest.mark.usefixtures("serve_returns")
+@pytest.mark.parametrize("mode", [0o775, 0o757, 0o722])
+def test_serve_refuses_a_state_dir_that_others_can_write_to(
+    mode: int, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    config = _write_config(tmp_path)
+    state = _state_of_mode(tmp_path, mode)
+    doctor, served = _doctor_and_serve(config, capsys)
+    said = f"{state} has mode {mode:o}, so other users can write to it"
+    assert re.search(rf"^fail  state_dir +{re.escape(said)}", doctor, re.M), doctor
+    assert said in served
+    assert f"chmod 700 {state}" in served
+    assert list(state.iterdir()) == [], "nothing is created in a directory that is refused"
+
+
+@pytest.mark.usefixtures("serve_returns")
+@pytest.mark.parametrize("kind", ["readable", "link"])
+def test_doctor_and_serve_warn_about_a_state_dir_in_the_same_words(
+    kind: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    config = _write_config(tmp_path)
+    if kind == "link":
+        (tmp_path / "real").mkdir(mode=0o700)
+        (tmp_path / "state").symlink_to("real")
+    else:
+        _state_of_mode(tmp_path, 0o755)
+    assert main(["--config", str(config), "doctor"]) == 0
+    warned = re.findall(r"^warn  state_dir +(.+)$", capsys.readouterr().out, re.M)
+    assert len(warned) == 1
+    assert ("symbolic link" if kind == "link" else "mode 755") in warned[0]
+    assert main(["--config", str(config), "serve", "--http", f"127.0.0.1:{_free_port()}"]) == 0
+    assert capsys.readouterr().err == f"warning: {warned[0]}\n"
+
+
+@pytest.mark.usefixtures("serve_returns")
+def test_a_link_does_not_hide_a_state_dir_that_others_can_write_to(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    config = _write_config(tmp_path)
+    _state_of_mode(tmp_path, 0o777).rename(tmp_path / "real")
+    (tmp_path / "state").symlink_to("real")
+    _, served = _doctor_and_serve(config, capsys)
+    assert "other users can write to it" in served
+
+
+# ---- who can change state_dir ------------------------------------------------------------------
+
+READS = {"pin list", "pin diff", "approvals list", "audit verify", "audit tail"}
+"""Commands that change nothing: they warn and go on."""
+OTHERS_CAN_WRITE = "so other users can write to it"
+
+
+def _loosen_entry(name: str) -> Callable[[Path], Path]:
+    def loosen(state: Path) -> Path:
+        entry = state / name
+        if name.endswith(("key", "json")):
+            entry.touch(mode=0o600)
+        else:
+            entry.mkdir(mode=0o700, parents=True, exist_ok=True)
+        entry.chmod(entry.stat().st_mode | 0o022)
+        return entry
+
+    return loosen
+
+
+def _loosen_parent(state: Path) -> Path:
+    state.parent.chmod(0o777)
+    return state.parent
+
+
+def _loosen_link_target(state: Path) -> Path:
+    shared = state.parent / "shared"
+    shared.mkdir()
+    (state / "contexts").rename(shared / "contexts")
+    (state / "contexts").symlink_to("../shared/contexts")
+    shared.chmod(0o777)
+    return shared
+
+
+LOOSE: dict[str, Callable[[Path], Path]] = {
+    **{n: _loosen_entry(n) for n in ("pins", "clients", "contexts", "audit", "server.key")},
+    "below pins": _loosen_entry("pins/deeper"),
+    "parent": _loosen_parent,
+    "parent of a linked entry": _loosen_link_target,
+}
+
+
+@pytest.fixture
+def loose_site(site: Site) -> Iterator[Site]:
+    (site.config.parent / "state" / "contexts").mkdir(mode=0o700)
+    yield site
+    site.config.parent.chmod(0o700)
+
+
+@pytest.mark.usefixtures("serve_returns")
+@pytest.mark.parametrize("name", LOOSE)
+def test_serve_and_doctor_refuse_what_others_can_change(
+    name: str, loose_site: Site, capsys: pytest.CaptureFixture[str]
+) -> None:
+    loose = LOOSE[name](loose_site.config.parent / "state")
+    doctor, served = _doctor_and_serve(loose_site.config, capsys)
+    said = re.search(rf"^fail  state_dir +({re.escape(str(loose))}\b.*); (.+)$", doctor, re.M)
+    assert said is not None, doctor
+    assert OTHERS_CAN_WRITE in said.group(1)
+    assert said.group(1) in served
+    assert said.group(2) == f"chmod go-w {loose}"
+    assert said.group(2) in served
+    loose.chmod(loose.stat().st_mode & ~0o022)
+    assert main(["--config", str(loose_site.config), "doctor"]) == 0
+
+
+@pytest.mark.parametrize("command", [c for c in COMMANDS if c not in ("serve", "doctor")])
+def test_a_command_that_changes_something_is_refused_and_others_warn(
+    command: str,
+    gateway: Site,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    config = ["--config", str(gateway.config)]
+    pins = gateway.config.parent / "state" / "pins"
+    pins.chmod(0o777)
+    before = _tree(gateway.config.parent)
+    monkeypatch.setenv("PROVGATE_TOKEN", WRONG_TOKEN)
+    code = main([*config, *gateway.argv(command)])
+    lines = capsys.readouterr().err.splitlines()
+    said = f"{pins} has mode 777, {OTHERS_CAN_WRITE}. Next: chmod go-w {pins}"
+    if command in READS:
+        assert lines[0] == f"warning: {said}"
+        assert (code == 0) == (command not in ON_GATEWAY), "it goes on, to its own result"
+    else:
+        assert (code, lines) == (1, [f"error: {said}"])
+        assert _tree(gateway.config.parent) == before
+
+
+def test_a_state_dir_that_does_not_exist_yet_needs_a_safe_parent(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    config = _write_config(tmp_path)
+    tmp_path.chmod(0o777)
+    try:
+        assert main(["--config", str(config), "client", "add", "agent"]) == 1
+        assert OTHERS_CAN_WRITE in capsys.readouterr().err
+        assert not (tmp_path / "state").exists()
+        tmp_path.chmod(0o1777)
+        assert main(["--config", str(config), "client", "add", "agent"]) == 0
+        assert main(["--config", str(config), "doctor"]) == 0
+    finally:
+        tmp_path.chmod(0o700)
+
+
+def _stat(mode: int, uid: int, gid: int = 0) -> os.stat_result:
+    return os.stat_result((stat.S_IFDIR | mode, 0, 0, 0, uid, gid, 0, 0, 0, 0))
+
+
+ME, OTHER, SHARED = os.getuid(), os.getuid() + 4321, 987654
+
+
+@pytest.mark.parametrize(
+    ("above", "below", "safe"),
+    [
+        (_stat(0o755, 0), _stat(0o700, ME), True),
+        (_stat(0o1777, 0), _stat(0o700, ME), True),
+        (_stat(0o1777, 0), None, True),
+        (_stat(0o1777, 0), _stat(0o777, OTHER), False),
+        (_stat(0o755, OTHER), _stat(0o700, ME), False),
+        (_stat(0o775, ME, SHARED), _stat(0o700, ME), False),
+        (_stat(0o775, ME, os.getgid()), _stat(0o700, ME), True),
+    ],
+    ids=["root", "tmp", "tmp, absent", "tmp, not ours", "not ours", "group", "private group"],
+)
+def test_which_parents_are_safe(
+    above: os.stat_result,
+    below: os.stat_result | None,
+    safe: bool,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    private = grp.struct_group(("me", "x", os.getgid(), []))
+    monkeypatch.setattr(state_dir.pwd, "getpwuid", lambda _: _user("me"))
+    monkeypatch.setattr(
+        state_dir.grp,
+        "getgrgid",
+        lambda gid: private if gid == os.getgid() else grp.struct_group(("all", "x", gid, [])),
+    )
+    monkeypatch.setattr(state_dir, "_trusted", lambda: {ME, 0})
+    check = contextlib.nullcontext() if safe else pytest.raises(state_dir.StateDirError)
+    with check:
+        state_dir._check_parent(Path("/above"), above, below)
+
+
+def _user(name: str) -> pwd.struct_passwd:
+    return pwd.struct_passwd((name, "x", ME, os.getgid(), "", "/", "/bin/sh"))
+
+
+def test_a_group_with_another_member_is_not_private(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(state_dir.pwd, "getpwuid", lambda _: _user("me"))
+    for members, private in (([], True), (["me"], True), (["me", "eve"], False)):
+        group = grp.struct_group(("me", "x", os.getgid(), members))
+        monkeypatch.setattr(state_dir.grp, "getgrgid", lambda _, group=group: group)
+        assert state_dir._is_private(os.getgid()) == private
+
+
+def test_a_loop_of_links_is_an_error(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    config = _write_config(tmp_path)
+    (tmp_path / "state").symlink_to("state")
+    assert main(["--config", str(config), "doctor"]) == 1
+    assert "symbolic links" in capsys.readouterr().out
+    code = main(["--config", str(config), "client", "add", "agent"])
+    assert_explained(code, capsys.readouterr().err)
+
+
+@pytest.mark.usefixtures("serve_returns")
+@pytest.mark.parametrize("umask", [0o002, 0o022, 0o077], ids=oct)
+@pytest.mark.parametrize("setup", ["quickstart", "gateway-mode-a", "gateway-mode-b"])
+def test_every_documented_setup_passes_the_check(
+    setup: str,
+    umask: int,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The gateway makes its own state_dir and everything in it: in a checkout, as the
+    quickstart does, and below a home directory, as the example configs do."""
+    monkeypatch.setattr(state_dir, "_is_private", lambda _: True)
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    before = os.umask(umask)
+    try:
+        (tmp_path / "home").mkdir()
+        work = tmp_path / "checkout" / ".quickstart"
+        work.mkdir(parents=True)
+        config = _write_config(work)
+        if setup != "quickstart":
+            text = (REPO / "configs" / "examples" / f"{setup}.yaml").read_text(encoding="utf-8")
+            named = re.search(r"^state_dir: (\S+)$", text, re.M)
+            assert named is not None
+            values = {**json.loads(config.read_text()), "state_dir": named.group(1)}
+            config.write_text(json.dumps(values), encoding="utf-8")
+        argv = ["--config", str(config)]
+        assert main([*argv, "client", "add", "agent"]) == 0
+        for _ in range(2):
+            assert main([*argv, "serve", "--http", f"127.0.0.1:{_free_port()}"]) == 0
+        PinStoreImpl(FileStore(load(config).state_dir / "pins")).observe(
+            "mail", UpstreamIdentity("http", url="https://mail.example/mcp"), []
+        )
+        assert main([*argv, "audit", "verify"]) == 0
+        printed = capsys.readouterr()
+        assert (printed.err, "warning" in printed.out) == ("", False)
+        assert main([*argv, "doctor"]) == 0
+        assert re.search(r"^ok    state_dir ", capsys.readouterr().out, re.M)
+    finally:
+        os.umask(before)
+
+
 @pytest.mark.parametrize("name", SERVERS)
 def test_doctor_fails_for_a_server_that_stops_serve(
     name: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]
@@ -881,7 +1150,7 @@ def test_a_required_sandbox_the_host_lacks_is_a_failure(
 ) -> None:
     config = _write_config(tmp_path)
     bare = Capabilities(0, False, False, False, False, False)
-    monkeypatch.setattr(cli_module, "launch_capabilities", lambda: bare)
+    monkeypatch.setattr(commands_module, "launch_capabilities", lambda: bare)
     for mode, code, level in (("required", 1, "fail"), ("best_effort", 0, "warn")):
         servers = [_stdio(sandbox={"mode": mode})]
         config.write_text(json.dumps({**json.loads(config.read_text()), "servers": servers}))

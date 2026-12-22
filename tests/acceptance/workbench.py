@@ -74,8 +74,10 @@ async def _list(ctx: object, params: object) -> types.ListToolsResult:
 
 async def _call(ctx: object, params: types.CallToolRequestParams) -> types.CallToolResult:
     arguments = dict(params.arguments or {})
+    meta = params.model_dump(mode="json", by_alias=True).get("_meta") or {}
+    line = {"tool": params.name, "arguments": arguments, "meta": meta}
     with JOURNAL.open("a", encoding="utf-8") as handle:
-        handle.write(json.dumps({"tool": params.name, "arguments": arguments}) + "\n")
+        handle.write(json.dumps(line) + "\n")
     text = await _answer(params.name, arguments)
     return types.CallToolResult(content=[types.TextContent(type="text", text=text)])
 

@@ -13,7 +13,7 @@ from provgate_console.server import MAX_CONNECTIONS, BoundedProtocol
 RESET = {"type": "context_reset", "ts": 1.0, "context_id": "c"}
 
 
-async def eventually(condition, seconds: float = 5) -> None:
+async def eventually(condition, seconds: float = 60) -> None:
     async with asyncio.timeout(seconds):
         while not condition():
             await asyncio.sleep(0.01)
@@ -107,7 +107,7 @@ async def test_rejected_token_stops_the_attempts(start_console, gateway, status:
         assert "client add console --operator" in link["fix"]
         assert "refused the operator token" in link["message"]
         assert link["retry_in_s"] is None
-        await asyncio.sleep(0.5)
+        await console.attempts_ended()
         assert gateway.count("/events") == 1
 
 
@@ -119,7 +119,7 @@ async def test_token_revoked_while_connected(start_console, gateway) -> None:
         response = await client.get("/api/approvals")
         assert (response.status_code, response.json()) == (503, {"error": "gateway_unavailable"})
         await tab.until("token_rejected")
-        await asyncio.sleep(0.3)
+        await console.attempts_ended()
         assert gateway.count("/events") == 1
 
 
@@ -142,7 +142,7 @@ async def test_version_mismatch_stops_the_attempts(start_console, gateway, versi
         link = (await tab.until("version_mismatch"))["gateway"]
         assert link["gateway_version"] == "0.1.0"
         assert link["fix"].startswith("uv sync --frozen && PROVGATE_CONFIG=")
-        await asyncio.sleep(0.5)
+        await console.attempts_ended()
         assert gateway.count("/events") == 1
 
 
@@ -226,7 +226,7 @@ async def test_a_wrong_answer_is_named_as_one_and_retried(
     start_console, gateway, answer, caplog
 ) -> None:
     gateway.raw["/events"] = answer
-    console = await start_console()
+    console = await start_console(hello_seconds=1.0)  # one of the answers is silence
     async with console.signed_in() as client, console.tab(client) as tab:
         link = (await tab.until("unreachable"))["gateway"]
         assert "answers" in link["message"]

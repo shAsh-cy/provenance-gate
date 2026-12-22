@@ -167,6 +167,11 @@ class ContextAdmin(Protocol):
 
 class Services(Protocol):
     @property
+    def state_path(self) -> Path:
+        """``state_dir``, which may not exist yet."""
+        ...
+
+    @property
     def pins(self) -> PinAdmin: ...
 
     @property

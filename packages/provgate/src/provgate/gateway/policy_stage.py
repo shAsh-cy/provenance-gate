@@ -23,11 +23,14 @@ are added to the result. In mode A the request carries the recipients the
 user named (``Endorsement``, ADR 0063); a call that P-F allowed only because
 of one is recorded as a ``declassify`` audit record per recipient, naming
 the decision, the recipient and the inputs whose readers it was added to.
+A forwarded call that the gateway cut off when it stopped gets an ``outcome``
+record after its decision.
 It must never approve anything itself.
 """
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Sequence
 from dataclasses import replace
 
@@ -35,6 +38,7 @@ from mcp_relay.interceptor import CallNext
 from mcp_relay.types import JsonObject, ToolCall, ToolDef, ToolResult
 
 from provgate import wire
+from provgate.audit.writer import AuditClosedError, AuditWriteError
 from provgate.errors import ErrorCode, ProvgateError
 from provgate.gateway.denials import APPROVABLE, denial
 from provgate.gateway.modes import CallLabels, ControlLabels, upstream_meta
@@ -45,6 +49,7 @@ from provgate.labelers.registry import LabelerRegistry
 from provgate.policy.kernel import declassifications
 from provgate.ports import ApprovalBroker, Decision, PolicyEngine, PolicyRequest
 
+_log = logging.getLogger(__name__)
 APPROVED_RULE = "approval"
 _OPEN = ("pending", "approved")
 """Request statuses a client is told to wait for or to use."""
@@ -114,6 +119,8 @@ class PolicyStage:
             self._declassified(call, request, decision_id, call_hash)
         if decision.allowed:
             result = await call_next(forwarded)
+            if result.meta.get(wire.ERROR_CODE) == ErrorCode.OUTCOME_UNKNOWN.value:
+                self._outcome_unknown(call, decision_id, call_hash)
             ids: JsonObject = {wire.DECISION_ID: decision_id, wire.CONTEXT_ID: call.context_id}
             return result.with_meta({**ids, **used})
         return self._deny(call, decision, decision_id, call_hash)
@@ -140,6 +147,14 @@ class PolicyStage:
                 DeclassifyRecord(decision_id, call.context_id, call.server_id, call.tool, found),
                 call_hash,
             )
+
+    def _outcome_unknown(self, call: ToolCall, decision_id: str, call_hash: str) -> None:
+        """The client is told in any case, also when the log takes no more records:
+        closing the log then reports the loss."""
+        try:
+            self._recorder.outcome_unknown(decision_id, call, call_hash)
+        except (AuditWriteError, AuditClosedError):
+            _log.error("the outcome of a call is not in the audit log")
 
     def _record(
         self,

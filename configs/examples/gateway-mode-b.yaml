@@ -16,7 +16,8 @@ version: 1
 mode: B
 
 # Gateway state: pins, client token records, the server key, the audit log.
-# Must be owned by you and closed to group and others (doctor checks mode 700).
+# Must be owned by you, with mode 700. serve refuses a directory that other
+# users can write to, and warns about one that they can read.
 state_dir: ~/.local/state/provgate-demo
 
 # Upstream credentials. name=value lines, mode 600, owned by you. Config refers

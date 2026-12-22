@@ -776,3 +776,21 @@ def test_a_failed_write_on_flush_raises_to_the_caller(
         log.flush()
     monkeypatch.undo()
     assert_failed_closed(log, tmp_path, None)
+
+
+def test_close_says_that_writing_failed_when_the_disk_is_full(tmp_path: Path) -> None:
+    """A small record stays in the file's buffer, so closing the file fails once more."""
+    log = AuditLog(tmp_path, config(), ManualClock())
+    (tmp_path / writer.segment_name(0)).symlink_to("/dev/full")
+    log.append("decision", {"n": 1})
+    with pytest.raises(AuditWriteError):
+        log.close()
+
+
+def test_a_log_with_an_outcome_record_verifies(tmp_path: Path) -> None:
+    log = AuditLog(tmp_path, config(), ManualClock())
+    log.append("decision", {"decision_id": "d"})
+    log.append("outcome", {"decision_id": "d", "code": "PG_OUTCOME_UNKNOWN"})
+    log.close()
+    assert_verifies(tmp_path)
+    assert [r["kind"] for r in raw_records(tmp_path)] == ["decision", "outcome"]

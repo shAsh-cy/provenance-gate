@@ -37,6 +37,7 @@ from provgate.cli.services import (
     WiringMissingError,
     netloc,
 )
+from provgate.cli.state_dir import StateDirError
 from provgate.cli.upstreams import reasons, server_problem
 from provgate.config import GatewayConfig
 from provgate.errors import ErrorCode, ProvgateError
@@ -269,11 +270,17 @@ _CODES = {
 }
 
 
+_LOG_LOSS = (
+    "the audit log could not be written, so decisions on calls that servers received may be"
+    " missing from it, which `provgate audit verify` cannot see."
+)
+
+
 def explain(exc: Exception, command: Command) -> Failure:
     match exc:
         case ExceptionGroup():
             return explain(_representative(exc), command)
-        case CliError():
+        case CliError() | StateDirError():
             return Failure(exc.problem, exc.step)
         case GatewayError():
             return _gateway_failure(exc, command)
@@ -312,7 +319,8 @@ def _other_failure(exc: Exception, command: Command) -> Failure:
             return audit_damaged(command)
         case AuditWriteError() | AuditClosedError():
             return Failure(
-                f"{exc}.", "check the free space and the permissions of `audit` in state_dir"
+                _LOG_LOSS if isinstance(exc, AuditWriteError) else f"{exc}.",
+                "check the free space and the permissions of `audit` in state_dir",
             )
         case RelayError():
             reason, step = server_problem(exc, command("doctor"))

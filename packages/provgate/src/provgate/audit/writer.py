@@ -385,11 +385,11 @@ class AuditLog:
         self._stop.set()
         if self._thread is not None:
             self._thread.join()
-        with self._io_lock:
+        with self._io_lock, self._failing():
             try:
                 self._flush_locked()
             finally:
-                self._close_file()
+                self._close_file()  # may write what a failed write left in its buffer
 
     def kill(self) -> None:
         """Stop without writing queued records, as a crash would (tests and soak only)."""

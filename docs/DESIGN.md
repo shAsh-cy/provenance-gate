@@ -83,12 +83,22 @@ It imports nothing from the other packages (import-linter). `schemas/console.sch
 
 ## Stopping the gateway
 
-The audit log is closed before the process ends, on stdio and on HTTP, after SIGTERM, Ctrl-C (SIGINT) or the client leaving. Closing writes every queued record, and a closed log refuses the decision of a later call, so that call is not forwarded. Every call a server received therefore has its decision in the log. `tests/acceptance/test_stopping.py` compares the log with the server's own journal.
+The audit log is closed before the process ends, on stdio and on HTTP, after SIGTERM, Ctrl-C (SIGINT) or the client leaving. Closing writes every queued record, and a closed log refuses the decision of a later call, so that call is not forwarded. Every call a server received therefore has its decision in the log, unless the log cannot be written (below). `tests/acceptance/test_stopping.py` compares the log with the server's own journal, call by call.
 
-- On HTTP, a signal ends the event streams and stops new connections. Calls in progress have 5 seconds to finish. A call still waiting then gets an error result with the code `PG_OUTCOME_UNKNOWN` and its decision id: it was forwarded, and the server may have carried it out, so check before repeating it.
+- On HTTP, a signal ends the event streams and stops new connections. Calls in progress have 5 seconds to finish. A call still waiting then gets an error result with the code `PG_OUTCOME_UNKNOWN` and its decision id: it was forwarded, and the server may have carried it out, so check before repeating it. The log then holds an `outcome` record with the decision id, the call hash and that code, after the decision. A log from before this record kind verifies as before; a gateway older than it reports a log that holds one as damaged and does not start with it. Before going back to an older version, move the audit log away and keep it.
 - A second Ctrl-C ends the process at once, without answering the calls in progress; the exit status is 130.
-- On stdio, a signal ends the process without waiting for calls in progress. The client sees the end of the stream, which says as little about those calls as `PG_OUTCOME_UNKNOWN` does.
+- On stdio, a signal ends the process without waiting for calls in progress. The client sees the end of the stream, which says as little about those calls as `PG_OUTCOME_UNKNOWN` does. Neither these calls nor those that a second Ctrl-C cuts off get an `outcome` record: the log shows their decisions only.
+- When the log cannot be written (a full disk, a directory without write permission), the records queued since the last write are lost. The process then prints one line that starts with `error: the audit log could not be written` and ends with status 1, whether a signal, a second Ctrl-C or the client leaving ended it. This status is the only sign of the loss: `provgate audit verify` cannot see it, since what is left is a whole chain.
+- A signal before the servers are connected ends the process too, also when a server never answers. Until `serve` has opened the log, Ctrl-C ends the process as an unhandled signal does (status 130 in a shell).
 - SIGKILL, a crash and the out-of-memory killer leave no time to close the log. The records queued since the last write are lost: those of the last `audit.fsync_interval_ms` (50 ms by default) and of the write in progress (ADR 0016, 0062). The server may have received the calls they describe, and `provgate audit verify` cannot tell, since what is left is a whole chain.
+
+## Who can change `state_dir`
+
+Every command looks at the modes and owners of `state_dir`, of every file and directory in it, and of every directory on the way to it, links followed. `serve` and the commands that change something refuse when another user could replace any of them; commands that only read print a warning and go on; `doctor` reports a failure. All name the directory in the same words.
+
+- A directory above `state_dir` must belong to you or to root. With the sticky bit set, as in `/tmp`, others may write to it if the entry below belongs to you or to root.
+- Write access for your private group (your user name, no other member) is accepted, except on `state_dir` itself, so a checkout made with umask 002 works.
+- Access control lists are not read, and a running gateway does not look again.
 
 ## Bounded memory
 

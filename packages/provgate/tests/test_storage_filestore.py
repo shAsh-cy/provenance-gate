@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import stat
 from pathlib import Path
 
@@ -40,6 +41,17 @@ def test_put_get_delete_and_modes(tmp_path: Path) -> None:
     store.delete("tokens")
     assert store.get("tokens") is None
     assert not [p for p in path.parent.iterdir() if p.name.startswith(".tmp-")]
+
+
+def test_every_directory_is_closed_whatever_the_umask(tmp_path: Path) -> None:
+    before = os.umask(0)
+    try:
+        FileStore(tmp_path / "state").put("pins/srv/approved.json", b"1")
+    finally:
+        os.umask(before)
+    made = [p for p in (tmp_path / "state").rglob("*") if p.is_dir()]
+    assert len(made) == 2
+    assert {stat.S_IMODE(p.stat().st_mode) for p in made} == {0o700}
 
 
 @pytest.mark.parametrize("key", ["", "/abs", "../up", "a/../b", "a//b", "sp ace", ".hidden"])

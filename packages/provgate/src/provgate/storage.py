@@ -71,7 +71,9 @@ class FileStore:
 
     def put(self, key: str, value: bytes) -> None:
         path = self._path(key)
-        path.parent.mkdir(mode=DIR_MODE, parents=True, exist_ok=True)
+        # ``parents=True`` would create the directories above the last with the umask's mode.
+        for directory in reversed(path.parents[: key.count("/")]):
+            directory.mkdir(mode=DIR_MODE, exist_ok=True)
         write_atomic(path, value)
 
     def delete(self, key: str) -> None:

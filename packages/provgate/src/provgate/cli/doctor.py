@@ -3,7 +3,7 @@
 Responsibility: print what the kernel grants an unprivileged user, then, when
 a config is given, check it: the secrets file is a regular file of ours with
 mode 600 and every ``secret://`` handle in the config resolves; the state
-directory is ours and closed to group and others; the Cedar schema and
+directory is ours and no other user can write to it; the Cedar schema and
 policies load; the ids, commands, directories, URLs and sandboxes of the
 servers can be used; no tool spec names an unknown labeler; and, when services
 are available, every server has an approved pin and every configured tool spec
@@ -14,10 +14,8 @@ not change any file.
 
 from __future__ import annotations
 
-import os
 import shutil
 import socket
-import stat
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
@@ -33,6 +31,7 @@ from mcp_relay.transports import HttpUpstream
 from mcp_relay.transports.http import check_url
 
 from provgate.cli.services import netloc
+from provgate.cli.state_dir import StateDirError, check_access
 from provgate.config import GatewayConfig, HttpTransport, ServerConfig
 from provgate.labelers.registry import unknown_labelers
 from provgate.policy.cedar import CedarLoadError, load_policies
@@ -170,17 +169,17 @@ def check_sandboxes(config: GatewayConfig, offered: Capabilities) -> list[Findin
 def check_state_dir(config: GatewayConfig, root: Path) -> list[Finding]:
     path = resolve(config.state_dir, root)
     try:
-        info = path.lstat()
-    except FileNotFoundError:
-        return [Finding("warn", "state_dir", f"{path} does not exist yet")]
-    if not stat.S_ISDIR(info.st_mode):
+        access = check_access(path)
+    except NotADirectoryError:
         return [Finding("fail", "state_dir", f"{path} is not a directory")]
-    if info.st_uid != os.getuid():
-        return [Finding("fail", "state_dir", f"{path} is not owned by the current user")]
-    mode = stat.S_IMODE(info.st_mode)
-    if mode & 0o077:
-        return [Finding("fail", "state_dir", f"{path} has mode {mode:o}, must be 700")]
-    return [Finding("ok", "state_dir", f"{path} mode {mode:o}")]
+    except StateDirError as exc:
+        return [Finding("fail", "state_dir", f"{exc}; {exc.step}")]
+    except OSError as exc:
+        return [Finding("fail", "state_dir", f"{exc.filename}: {exc.strerror}")]
+    if access is None:
+        return [Finding("warn", "state_dir", f"{path} does not exist yet")]
+    warnings = [Finding("warn", "state_dir", text) for text in access.warnings]
+    return warnings or [Finding("ok", "state_dir", f"{path} mode {access.mode:o}")]
 
 
 def check_labelers(config: GatewayConfig, names: frozenset[str]) -> list[Finding]:

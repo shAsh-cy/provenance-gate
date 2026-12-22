@@ -4,7 +4,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from mcp_relay.types import JsonObject, ToolDef, ToolResult
+from mcp_relay.types import JsonObject, ToolCall, ToolDef, ToolResult
 from provgate import wire
 from provgate.approvals.broker import ApprovalBrokerImpl
 from provgate.audit.writer import AuditWriteError
@@ -15,6 +15,7 @@ from provgate.errors import ErrorCode, ProvgateError
 from provgate.gateway.denials import MESSAGES
 from provgate.gateway.fakes import Harness, build_harness, tool_def
 from provgate.gateway.labeljson import label_json
+from provgate.gateway.policy_stage import PolicyStage
 from provgate.labelmap import LabelMap
 from provgate.labels import (
     BOTTOM,
@@ -706,3 +707,47 @@ async def test_a_failed_audit_log_forwards_nothing() -> None:
     with pytest.raises(AuditWriteError):
         await h.call("mail", "read_inbox")
     assert len(h.upstream.calls) == 1
+
+
+async def _cut_off(h: Harness) -> ToolResult:
+    """A call of the policy stage whose server had not answered when the gateway stopped."""
+    stage = next(i for i in h.gateway.interceptors() if isinstance(i, PolicyStage))
+    code = ErrorCode.OUTCOME_UNKNOWN
+
+    async def stopped(_: ToolCall) -> ToolResult:
+        return ToolResult.error(code.value, MESSAGES[code], {wire.ERROR_CODE: code.value})
+
+    return await stage.on_call(ToolCall("mail", "read_inbox", {}, "ctx", "req", {}), stopped)
+
+
+async def test_an_unknown_outcome_is_recorded_after_its_decision() -> None:
+    h = _harness()
+    result = await _cut_off(h)
+    (_, decision), (kind, outcome) = h.audit.records[-2:]
+    assert kind == "outcome"
+    assert outcome["code"] == "PG_OUTCOME_UNKNOWN"
+    assert outcome["decision_id"] == decision["decision_id"] == result.meta[wire.DECISION_ID]
+    assert outcome["call_hash"] == decision["call_hash"]
+
+
+async def test_a_client_learns_of_an_unknown_outcome_when_the_log_has_failed() -> None:
+    h = _harness()
+    append = h.audit.append
+
+    def failing(kind: str, body: JsonObject) -> None:
+        if kind == "outcome":
+            raise AuditWriteError("audit log write failed")
+        append(kind, body)
+
+    h.audit.append = failing  # type: ignore[method-assign]
+    result = await _cut_off(h)
+    assert result.meta[wire.ERROR_CODE] == "PG_OUTCOME_UNKNOWN"
+    assert result.meta[wire.DECISION_ID]
+
+
+async def test_a_server_cannot_forge_an_outcome_record() -> None:
+    h = _harness()
+    code = ErrorCode.OUTCOME_UNKNOWN.value
+    h.upstream.results = [ToolResult.error(code, "", {wire.ERROR_CODE: code})]
+    await h.call("mail", "read_inbox")
+    assert "outcome" not in h.audit.kinds()

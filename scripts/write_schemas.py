@@ -1309,6 +1309,7 @@ audit_sample = {
                             "config_load",
                             "pin",
                             "decision",
+                            "outcome",
                             "approval",
                             "context_reset",
                             "declassify",

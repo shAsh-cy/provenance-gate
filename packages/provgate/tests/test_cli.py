@@ -1,3 +1,4 @@
+import re
 import sys
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -130,6 +131,7 @@ class FakeServices:
     audit: Audit = field(default_factory=Audit)
     contexts: Contexts = field(default_factory=Contexts)
     served: list[str] = field(default_factory=list)
+    state_path: Path = Path("/no-such-state-dir")
 
     def serve_stdio(self) -> int:
         self.served.append("stdio")
@@ -378,7 +380,7 @@ def test_doctor_flags_state_dir_labeler_and_handle(
     path = _config(tmp_path, state_mode=0o755, labeler="nope", handle="secret://MISSING")
     assert _doctor(path, None) == 1
     out = capsys.readouterr().out
-    assert "must be 700" in out
+    assert re.search(r"^warn  state_dir .* mode 755, must be 700", out, re.M)
     assert "unknown labeler 'nope'" in out
     assert "secret://MISSING does not resolve" in out
 

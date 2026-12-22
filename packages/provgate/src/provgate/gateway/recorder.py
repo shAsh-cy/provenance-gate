@@ -115,6 +115,20 @@ class Recorder:
             },
         )
 
+    def outcome_unknown(self, decision_id: str, call: ToolCall, call_hash: str) -> None:
+        """Audit only: the call was forwarded and the gateway stopped before its answer."""
+        self._audit.append(
+            AuditKind.OUTCOME.value,
+            {
+                "decision_id": decision_id,
+                "context_id": call.context_id,
+                "server": call.server_id,
+                "tool": call.tool,
+                "code": ErrorCode.OUTCOME_UNKNOWN.value,
+                "call_hash": call_hash,
+            },
+        )
+
     def pin_blocked(self, decision_id: str, call: ToolCall, code: ErrorCode) -> None:
         """A call the pin gate refused: a decision with rule ``pin:changed`` or
         ``pin:not-pinned`` and no labels, since none were computed."""

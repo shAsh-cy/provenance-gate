@@ -47,6 +47,7 @@ from provgate.approvals.broker import ApprovalBrokerImpl, canonical_call_hash
 from provgate.audit.anchor import Head, anchor_key
 from provgate.audit.record import AuditRecord
 from provgate.audit.writer import AuditLog, read_tail, verify_dir
+from provgate.cli.failures import explain
 from provgate.cli.services import (
     OPERATOR_TOKEN_ENV,
     AnswerTooLargeError,
@@ -269,11 +270,16 @@ def build_stack(loaded: Loaded) -> Stack:
     return Stack(loaded, gateway, relay, audit, cutoff)
 
 
+def _print_failure(exc: Exception) -> None:
+    """For a process that ends before the command line could say why."""
+    print(explain(exc, lambda *words: " ".join(["provgate", *words])).line(), file=sys.stderr)
+
+
 @contextmanager
 def _running(loaded: Loaded) -> Iterator[tuple[Stack, StopSignals]]:
     """A stack that is closed, with its audit log, before a signal ends the process."""
     stack = build_stack(loaded)
-    with StopSignals(stack.audit.close) as stop:
+    with StopSignals(stack.audit.close, _print_failure) as stop:
         try:
             yield stack, stop
         finally:
@@ -301,7 +307,7 @@ async def _operator_server(gateway: Gateway, stop: StopSignals, host: str, port:
 async def _serve_stdio(stack: Stack, stop: StopSignals) -> None:
     """Serve until the client leaves. The thread that reads stdin cannot be
     cancelled, so a signal ends the process here, once the operator server has
-    closed its streams and the audit log is written."""
+    closed its streams; ``end_process`` closes the audit log."""
     http = stack.loaded.config.http
     operator = asyncio.create_task(_operator_server(stack.gateway, stop, http.host, http.port))
     client = asyncio.create_task(stack.gateway.serve_stdio(stack.relay))
@@ -310,7 +316,6 @@ async def _serve_stdio(stack: Stack, stop: StopSignals) -> None:
         await asyncio.wait({client, stopped}, return_when=asyncio.FIRST_COMPLETED)
         if stopped.done():
             await asyncio.wait({operator})
-            stack.close()
             stop.end_process()
         await client
     finally:
@@ -590,6 +595,10 @@ class ConfiguredServices:
         self._loaded = loaded
         http = loaded.config.http
         self._operator = OperatorClient(http.host, http.port, os.environ.get(OPERATOR_TOKEN_ENV))
+
+    @property
+    def state_path(self) -> Path:
+        return self._loaded.state_path
 
     @property
     def pins(self) -> PinAdminImpl:
