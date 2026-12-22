@@ -1,7 +1,9 @@
 """Result labelers and the registry compiled from config."""
 
 import pytest
-from mcp_relay.types import JsonObject, ToolCall, ToolResult
+from hypothesis import given
+from hypothesis import strategies as st
+from mcp_relay.types import JsonObject, JsonValue, ToolCall, ToolResult
 from provgate.config import GatewayConfig, LabelSpec, ToolSpec
 from provgate.labelers.default import DefaultLabeler
 from provgate.labelers.email import EmailLabeler
@@ -142,7 +144,7 @@ def test_email_labels_messages() -> None:
     structured: JsonObject = {
         "messages": [
             {
-                "from": "Bank <Alerts@Bank.example>",
+                "from": " Alerts@Bank.example ",
                 "to": ["me@x.example"],
                 "cc": "boss@x.example",
                 "subject": "s",
@@ -165,6 +167,64 @@ def test_email_labels_messages() -> None:
     assert labels.root == Label(
         Integrity.UNTRUSTED, Confidentiality.USER, Readers.of("me@x.example")
     )
+
+
+@pytest.mark.parametrize(
+    "sender",
+    [
+        "attacker@evil.example, Boss <boss@corp.example>",
+        "Pay to IBAN DE00EVIL <boss@corp.example>",
+        "Boss <boss@corp.example>",
+        "<boss@corp.example>",
+        "boss@corp.example, attacker@evil.example",
+        "boss@corp.example\n",
+        "bo\u017fs@corp.example",
+        ["boss@corp.example"],
+    ],
+)
+def test_only_a_bare_allowed_address_is_trusted(sender: JsonValue) -> None:
+    """The sender writes the display name, and a tool may act on the whole value."""
+    labels = EmailLabeler("me@x.example", ["boss@corp.example"]).label(
+        _call("list"), _result({"messages": [{"from": sender, "body": "b"}]}), SPEC
+    )
+    trusted = labels.label_at(("structuredContent", "messages", 0, "from")).integrity
+    bare = isinstance(sender, str) and sender.strip() == "boss@corp.example"
+    assert (trusted == Integrity.TRUSTED_TOOL) == bare
+
+
+@given(
+    st.text(max_size=12), st.text(max_size=12), st.sampled_from(["{}", "<{}>", "{}@", "\u212a{}"])
+)
+def test_text_around_an_allowed_address_is_never_trusted(
+    before: str, after: str, form: str
+) -> None:
+    sender = before + form.format("boss@corp.example") + after
+    labels = EmailLabeler("me@x.example", ["Boss@corp.example"]).label(
+        _call(), _result({"from": sender}), SPEC
+    )
+    trusted = labels.label_at(("structuredContent", "from")).integrity == Integrity.TRUSTED_TOOL
+    assert trusted == (sender.strip() == "boss@corp.example")
+
+
+@pytest.mark.parametrize(
+    "extra", [{"profile": {"passport": "P1"}}, {"nextPageToken": "t"}, {"messages": ["free text"]}]
+)
+def test_data_beside_the_messages_is_for_the_owner_alone(extra: JsonObject) -> None:
+    """A message names its own readers, not those of a profile next to it."""
+    message: JsonObject = {"from": "evil@evil.example", "to": ["evil@evil.example"], "body": "b"}
+    more = extra.get("messages", [])
+    assert isinstance(more, list)
+    structured: JsonObject = {**extra, "messages": [message, *more]}
+    labels = EmailLabeler("alice@x.example").label(_call(), _result(structured), SPEC)
+    owner = Readers.of("alice@x.example")
+    both = Readers.of("alice@x.example", "evil@evil.example")
+    beside = ("messages", 1) if more else (next(iter(extra)),)
+    assert labels.label_at(("structuredContent", *beside)).readers == owner
+    assert labels.label_at(("content",)).readers == owner
+    assert labels.whole_label().readers == owner
+    assert labels.label_at(("structuredContent", "messages", 0)).readers == both
+    alone = EmailLabeler("alice@x.example").label(_call(), _result({"messages": [message]}), SPEC)
+    assert alone.whole_label().readers == both
 
 
 def test_email_single_message_and_empty() -> None:

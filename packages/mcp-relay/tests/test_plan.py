@@ -1,6 +1,7 @@
 """The launcher's pure decision function: every requested protection is applied or missing."""
 
 import json
+from dataclasses import replace
 
 import pytest
 from hypothesis import given
@@ -15,10 +16,12 @@ FULL = p.Capabilities(
     no_new_privs=True,
     mount_namespace=True,
     pid_namespace=True,
+    ipc_namespace=True,
+    session_keyring=True,
 )
 
 
-def caps(abi=3, userns=True, netns=True, nnp=True):
+def caps(abi=3, userns=True, netns=True, nnp=True, keyring=True):
     return p.Capabilities(
         landlock_abi=abi,
         user_namespace=userns,
@@ -26,6 +29,8 @@ def caps(abi=3, userns=True, netns=True, nnp=True):
         no_new_privs=nnp,
         mount_namespace=userns,
         pid_namespace=userns,
+        ipc_namespace=userns,
+        session_keyring=keyring,
     )
 
 
@@ -43,6 +48,8 @@ def test_full_capabilities_apply_everything_requested():
         "network_namespace",
         "private_root",
         "pid_namespace",
+        "ipc_namespace",
+        "session_keyring",
         "no_new_privs",
         "landlock_filesystem",
     )
@@ -122,7 +129,7 @@ def test_network_none_without_namespaces_is_missing():
     out = p.plan(spec(), caps(userns=False, netns=False))
     assert out.network_namespace is False
     assert out.user_namespace is False
-    assert out.missing == ("network_namespace", "private_root", "pid_namespace")
+    assert out.missing == ("network_namespace", "private_root", "pid_namespace", "ipc_namespace")
     assert out.refuse is True
     assert "user_namespace" not in out.applied
 
@@ -130,8 +137,19 @@ def test_network_none_without_namespaces_is_missing():
 def test_network_namespace_needs_the_user_namespace():
     out = p.plan(spec(mode="best_effort"), caps(userns=False, netns=True))
     assert out.network_namespace is False
-    assert out.missing == ("network_namespace", "private_root", "pid_namespace")
+    assert out.missing == ("network_namespace", "private_root", "pid_namespace", "ipc_namespace")
     assert out.refuse is False
+
+
+@pytest.mark.parametrize(("mode", "refuse"), [("required", True), ("best_effort", False)])
+@pytest.mark.parametrize("network", ["none", "host"])
+@pytest.mark.parametrize("name", ["ipc_namespace", "session_keyring"])
+def test_ipc_and_keyring_are_missing_when_the_kernel_refuses_them(name, network, mode, refuse):
+    out = p.plan(spec(mode=mode, network=network), replace(FULL, **{name: False}))
+    assert out.missing == (name,)
+    assert name not in out.applied
+    assert getattr(out, name) is False
+    assert out.refuse is refuse
 
 
 def test_network_host_does_not_request_a_network_namespace():
@@ -146,7 +164,7 @@ def test_network_host_without_user_namespace_misses_only_the_private_root_and_pi
     """Host networking needs no namespace, but the private root and own pids still do."""
     out = p.plan(spec(network="host"), caps(userns=False, netns=False))
     assert out.user_namespace is False
-    assert out.missing == ("private_root", "pid_namespace")
+    assert out.missing == ("private_root", "pid_namespace", "ipc_namespace")
     assert out.refuse is True
     assert p.plan(spec(mode="best_effort", network="host"), caps(userns=False)).refuse is False
 
@@ -195,6 +213,7 @@ def test_every_requested_protection_is_applied_or_missing(mode, network, abi, us
     requested = set()
     if mode != "off":
         requested |= {"no_new_privs", "landlock_filesystem", "private_root", "pid_namespace"}
+        requested |= {"ipc_namespace", "session_keyring"}
         if network == "none":
             requested.add("network_namespace")
     assert requested <= set(out.applied) | set(out.missing)

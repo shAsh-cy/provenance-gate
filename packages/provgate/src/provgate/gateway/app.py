@@ -157,6 +157,7 @@ class Gateway:
                 recorder=self.recorder,
                 ids=ids,
                 principal=config.principal,
+                control_source="pc" if config.mode == "A" else "context",
                 endorsement=endorsement(config, recipients),
                 hint=ResetHint(self.contexts) if config.mode == "B" else None,
             ),

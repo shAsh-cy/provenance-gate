@@ -2,20 +2,23 @@
 
 Responsibility: compile the known secret values, and their common
 encodings (base64 and URL-safe base64 at each byte alignment, URL
-percent-encoding), into one pattern at startup and replace every occurrence
+percent-encoding, JSON string escapes), into one pattern at startup and replace every occurrence
 in a result with a fixed marker, reporting the JSONPath of each node that held
 one so the gateway can label it ``secret`` (invariant I9). The text of every
 text content block is scanned as one string, in order, so a value split
 across blocks is found even with other blocks between them. Object keys are
-redacted as well as values. Limits: other encodings (hex, compression,
+redacted as well as values. Of ``Bearer <credential>`` the credential alone is
+known too. Limits: other encodings (hex, compression,
 encryption, a value spread over non-text blocks or rewritten character by
-character) are not found. It must never log, return or raise with a secret
+character) are not found, nor is a short credential alone when its scheme is
+not one of ``SCHEMES``. It must never log, return or raise with a secret
 value, and must not decide labels itself.
 """
 
 from __future__ import annotations
 
 import base64
+import json
 import re
 from collections.abc import Iterable
 from dataclasses import dataclass, replace
@@ -30,14 +33,36 @@ MIN_ENCODED = 8
 """Encoded forms shorter than this are not matched: they would hit unrelated text."""
 
 
+SCHEMES = frozenset({"basic", "bearer", "token"})
+_SCHEME_AND_CREDENTIAL = re.compile(r"\s*([A-Za-z][A-Za-z0-9_-]*)\s+(\S+)\s*")
+
+
+def credential(value: str) -> str | None:
+    """The credential of ``<scheme> <credential>``, which a server can return on its own.
+
+    A short word after an unknown scheme is not one: it could be any word of a result.
+    """
+    match = _SCHEME_AND_CREDENTIAL.fullmatch(value)
+    if match is None:
+        return None
+    scheme, rest = match.groups()
+    return rest if scheme.lower() in SCHEMES or len(rest) >= MIN_ENCODED else None
+
+
 def encoded_forms(value: str) -> set[str]:
-    """``value`` and the encodings of it that the redactor also matches."""
+    """``value``, its credential, and the encodings of both that the redactor also matches."""
+    alone = credential(value)
+    return _forms(value) | (_forms(alone) if alone else set())
+
+
+def _forms(value: str) -> set[str]:
     raw = value.encode("utf-8")
     forms = {value, quote(value, safe=""), quote_plus(value, safe="")}
     forms |= {f.lower() for f in forms if "%" in f}
     for core in (_base64_core(raw, k) for k in range(3)):
         forms |= {core, core.replace("+", "-").replace("/", "_")}
-    return {f for f in forms if f == value or len(f) >= MIN_ENCODED}
+    kept = {f for f in forms if f == value or len(f) >= MIN_ENCODED}
+    return kept | {json.dumps(value, ensure_ascii=ascii_only)[1:-1] for ascii_only in (True, False)}
 
 
 def _base64_core(raw: bytes, align: int) -> str:

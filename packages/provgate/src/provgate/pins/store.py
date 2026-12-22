@@ -27,6 +27,7 @@ from mcp_relay.upstream import UpstreamIdentity
 from provgate.canonical import canonical_hash, canonical_json, sha256_hex
 from provgate.config import ToolSpec
 from provgate.ports import PinStatus, Store, ToolChange
+from provgate.printable import one_line
 
 PIN_FIELDS = ("name", "description", "inputSchema", "outputSchema", "annotations")
 _PREFIX = "pins/"
@@ -276,7 +277,7 @@ def _identity_lines(old: JsonObject, new: JsonObject) -> list[str]:
 
 def _tool_lines(name: str, fields: JsonObject) -> list[str]:
     """Every pinned field of a tool not yet approved, for review before the initial approval."""
-    lines = [f"  tool {name}:"]
+    lines = [f"  tool {one_line(name)}:"]
     for field in PIN_FIELDS[1:]:
         text = json.dumps(fields.get(field), indent=1, sort_keys=True).splitlines()
         lines.append(f"    {field}: {text[0]}")
@@ -286,8 +287,8 @@ def _tool_lines(name: str, fields: JsonObject) -> list[str]:
 
 def _change_lines(change: ToolChange, approved: Manifest, observed: Manifest) -> list[str]:
     if change.change != "changed":
-        return [f"  tool {change.tool}: {change.change}"]
-    lines = [f"  tool {change.tool}: changed {', '.join(change.fields)}"]
+        return [f"  tool {one_line(change.tool)}: {change.change}"]
+    lines = [f"  tool {one_line(change.tool)}: changed {', '.join(change.fields)}"]
     old, new = approved.tools[change.tool], observed.tools[change.tool]
     for field in change.fields:
         before = json.dumps(old.get(field), indent=1, sort_keys=True).splitlines()

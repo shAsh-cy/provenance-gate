@@ -1326,7 +1326,7 @@ def test_a_required_sandbox_the_host_lacks_is_a_failure(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     config = _write_config(tmp_path)
-    bare = Capabilities(0, False, False, False, False, False)
+    bare = Capabilities(0, False, False, False, False, False, False, False)
     monkeypatch.setattr(commands_module, "launch_capabilities", lambda: bare)
     for mode, code, level in (("required", 1, "fail"), ("best_effort", 0, "warn")):
         servers = [_stdio(sandbox={"mode": mode})]

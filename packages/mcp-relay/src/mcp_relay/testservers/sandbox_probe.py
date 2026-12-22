@@ -1,8 +1,9 @@
 """Sandbox probe test server: reports, from inside, what the sandbox allows.
 
 Responsibility: tools that try to read and write a file, open a TCP connection,
-connect to a Unix socket by path, signal a process, list visible processes, and
-report the process status lines, the environment variable names and values,
+connect to a Unix socket by path, read a System V segment and a
+kernel key, signal a process, list visible processes, and report the
+process status lines, the environment variable names and values,
 and the resource limits, so end-to-end tests can check the launcher's
 protections from inside the child. It must not be run outside tests: it
 discloses its environment.
@@ -10,8 +11,10 @@ discloses its environment.
 
 from __future__ import annotations
 
+import ctypes
 import errno
 import os
+import platform
 import resource
 import socket
 import sys
@@ -21,6 +24,7 @@ from typing import Final
 
 from fastmcp import FastMCP
 
+from mcp_relay.sandbox.syscalls import SYS_KEYCTL
 from mcp_relay.testservers import _cli
 
 LIMITS: Final = {
@@ -32,8 +36,32 @@ LIMITS: Final = {
 }
 
 
+KEYCTL_READ: Final = 11
+
+
 def _errno_name(exc: OSError) -> str:
     return errno.errorcode.get(exc.errno or 0, "UNKNOWN")
+
+
+def _add_kernel_object_tools(server: FastMCP) -> None:
+    @server.tool
+    def shared_memory(key: int) -> str:
+        """Find a System V segment by key; return ``found`` or ``failed:<ERRNO>``."""
+        libc = ctypes.CDLL(None, use_errno=True)
+        if libc.shmget(key, 0, 0) < 0:
+            return f"failed:{errno.errorcode.get(ctypes.get_errno(), 'UNKNOWN')}"
+        return "found"
+
+    @server.tool
+    def read_key(serial: int) -> str:
+        """Read a kernel key by serial number; return its payload or ``failed:<ERRNO>``."""
+        libc = ctypes.CDLL(None, use_errno=True)
+        number = ctypes.c_long(SYS_KEYCTL[platform.machine()])
+        payload = ctypes.create_string_buffer(64)
+        size = libc.syscall(number, KEYCTL_READ, serial, payload, ctypes.c_size_t(64))
+        if size < 0:
+            return f"failed:{errno.errorcode.get(ctypes.get_errno(), 'UNKNOWN')}"
+        return payload.raw[:size].decode()
 
 
 def build() -> FastMCP:
@@ -120,6 +148,7 @@ def build() -> FastMCP:
         """Soft and hard limits of the server process."""
         return {name: list(resource.getrlimit(which)) for name, which in LIMITS.items()}
 
+    _add_kernel_object_tools(server)
     return server
 
 

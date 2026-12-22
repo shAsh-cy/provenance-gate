@@ -2,11 +2,14 @@
 
 Responsibility: label messages in a mail tool's ``structuredContent`` (either
 ``{"messages": [...]}`` or one message object). Subjects and bodies are
-written by the sender and are ``untrusted``; a ``from`` address in the
-operator's allow-list is ``trusted_tool`` (the mail server vouches for it, the
-sender does not choose it). Confidentiality is ``user`` and the readers of a
+written by the sender and are ``untrusted``. A ``from`` value that is an
+address in the operator's allow-list and nothing else is ``trusted_tool`` (the
+mail server vouches for it, the sender does not choose it). One with a display
+name is ``untrusted``: the sender writes the name. Confidentiality is ``user`` and the readers of a
 message are the mailbox owner plus the message's ``to``, ``cc`` and ``bcc``
-recipients. The whole result is the join of its messages. Addresses are
+recipients. The whole result is the join of its messages; data next to
+``messages`` and entries that are not objects are for the owner alone, whoever
+the messages name, and then so is the whole (as ADR 0064). Addresses are
 compared in lower case. It must not contact the mail server.
 """
 
@@ -44,12 +47,30 @@ class EmailLabeler:
         for path, message in messages:
             readers = Readers(frozenset({self._owner, *_recipients(message)}))
             entries[path] = Label(Integrity.UNTRUSTED, Confidentiality.USER, readers)
-            if _address(message.get("from")) in self._allowed:
+            if self._allows(message.get("from")):
                 entries[(*path, "from")] = Label(
                     Integrity.TRUSTED_TOOL, Confidentiality.USER, readers
                 )
         root = Label.join_all(entries[p] for p, _ in messages)
+        if _has_other_data(result.structured_content):
+            root = root.join(self._empty.root)
         return label_map(root, entries)
+
+    def _allows(self, sender: JsonValue) -> bool:
+        """Whether the whole value is an allowed address. Case is folded for ASCII only,
+        where no other character has the same lower case."""
+        if not isinstance(sender, str):
+            return False
+        text = sender.strip()
+        return (text.lower() if text.isascii() else text) in self._allowed
+
+
+def _has_other_data(structured: JsonObject | None) -> bool:
+    """Whether a list of messages comes with anything that is not one of its messages."""
+    listed = (structured or {}).get("messages")
+    if structured is None or not isinstance(listed, list):
+        return False
+    return len(structured) > 1 or not all(isinstance(m, dict) for m in listed)
 
 
 def _messages(structured: JsonObject | None) -> list[tuple[Path, JsonObject]]:

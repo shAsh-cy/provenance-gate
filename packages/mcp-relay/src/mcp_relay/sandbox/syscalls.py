@@ -2,9 +2,10 @@
 
 Responsibility: create a Landlock ruleset, add path-beneath rules, restrict
 the calling process, set ``PR_SET_NO_NEW_PRIVS``, enter new namespaces with
-the current uid and gid mapped to themselves, and mount, detach and pivot the
-root for ``mcp_relay.sandbox.rootfs``. Each
-function changes the calling process irreversibly and raises ``OSError`` on
+the current uid and gid mapped to themselves, join a new session
+keyring, and mount, detach and pivot the root for
+``mcp_relay.sandbox.rootfs``. Each function changes the calling
+process irreversibly and raises ``OSError`` on
 failure. It must only be called from the launcher child, never from the
 relay or a test process, and must not decide what to apply.
 """
@@ -125,6 +126,9 @@ MNT_DETACH: Final = 2
 PR_SET_PDEATHSIG: Final = 1
 SYS_PIVOT_ROOT: Final = {"x86_64": 155, "aarch64": 41}
 
+SYS_KEYCTL: Final = {"x86_64": 250, "aarch64": 219}
+KEYCTL_JOIN_SESSION_KEYRING: Final = 1
+
 
 def mount(source: str | None, target: str, fstype: str | None, flags: int, data: str = "") -> None:
     def arg(value: str | None) -> bytes | None:
@@ -146,6 +150,14 @@ def pivot_root(new_root: str, put_old: str) -> None:
     if number is None:
         raise OSError(errno.ENOSYS, f"pivot_root number unknown for {platform.machine()}")
     _check(_libc().syscall(ctypes.c_long(number), new_root.encode(), put_old.encode()))
+
+
+def join_new_session_keyring() -> None:
+    """Leave the inherited session keyring for a new, empty one without a name."""
+    number = SYS_KEYCTL.get(platform.machine())
+    if number is None:
+        raise OSError(errno.ENOSYS, f"keyctl number unknown for {platform.machine()}")
+    _check(_libc().syscall(ctypes.c_long(number), ctypes.c_int(KEYCTL_JOIN_SESSION_KEYRING), None))
 
 
 def kill_with_parent(signal_number: int) -> None:

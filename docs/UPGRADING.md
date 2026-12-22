@@ -44,5 +44,11 @@ What an operator has to do or know when moving an existing gateway to a newer ve
 
 - An answer over 32 MiB is refused, from HTTP servers as from stdio servers. An HTTP server that compresses its answers although the gateway asks for none is refused too.
 - A server that cannot be reached no longer stops the gateway from starting. The log names it, and its tools are refused until it is back. A server whose program or working directory does not exist, or whose required sandbox this host does not offer, still stops the start.
+- The sandbox also asks for an IPC namespace and a new session keyring (`ipc_namespace`, `session_keyring`). On a host that lacks one of them, servers with `mode: required` do not start; `provgate doctor` names what is missing.
 - The gateway accepts clients at once and connects its servers in the background. A new server that needs more than 3 s to start, for example because it is being downloaded, is missing from a list asked for before it is ready. A client on stdio is told when tools that you approved before arrive; others list again. The tools of a server that was never approved are in no list and announced to nobody until you approve them. `provgate pin list` names a server that the gateway has not seen yet.
 - `provgate context reset` takes a context id such as `client:alice`. A bare client name is now an error that names the right form; it used to say that there was nothing to clear.
+
+## The email labeler trusts less (ADR 0023)
+
+- `email_sender_allow_list` now trusts a `from` value only when it is the bare address, such as `boss@corp.example`. `Boss <boss@corp.example>` is untrusted, because the sender writes the name. A call that uses such a value now needs an approval, unless the argument is declared `content`.
+- A mail result with anything beside its `messages`, such as a page token, may be read by the mailbox owner alone as a whole. Each message keeps its own readers.

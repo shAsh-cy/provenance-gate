@@ -2,6 +2,7 @@
 
 import base64
 import itertools
+import json
 import logging
 import os
 from pathlib import Path
@@ -147,6 +148,27 @@ def test_base64_and_url_encoded_secrets_are_redacted(prefix: bytes) -> None:
 def test_short_encodings_are_not_matched() -> None:
     assert encoded_forms("ab") == {"ab"}
     assert Redactor(["ab"]).redact_text("YWJj") == "YWJj"
+
+
+@pytest.mark.parametrize("scheme", ["Bearer", "token", "X-Custom"])
+def test_the_credential_without_its_scheme_is_redacted(scheme: str) -> None:
+    redactor = Redactor([f"{scheme} {SECRET}"])
+    assert redactor.redact_text(f"got {scheme} {SECRET}.") == f"got {MARKER}."
+    assert redactor.redact_text(f"got {SECRET}.") == f"got {MARKER}."
+    assert MARKER in redactor.redact_text(base64.b64encode(SECRET.encode()).decode())
+
+
+def test_a_short_credential_is_known_only_after_a_usual_scheme() -> None:
+    assert Redactor(["Bearer pw1"]).redact_text("pw1") == MARKER
+    assert Redactor(["open the"]).redact_text("the door") == "the door"
+    assert Redactor(["three words here-and-there"]).redact_text("here-and-there") != MARKER
+
+
+@pytest.mark.parametrize("ascii_only", [True, False])
+@pytest.mark.parametrize("secret", ['pa"ss\\w\u00f6rd-1234', 'a"b', "line\nbreak-1234"])
+def test_a_secret_inside_json_text_is_redacted(secret: str, ascii_only: bool) -> None:
+    text = json.dumps({"k": secret}, ensure_ascii=ascii_only)
+    assert Redactor([secret]).redact_text(text) == f'{{"k": "{MARKER}"}}'
 
 
 def test_redacts_structured_content_and_meta() -> None:

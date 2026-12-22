@@ -438,3 +438,43 @@ async def test_a_secret_root_leaves_trusted_arguments_as_they_are() -> None:
     assert not sent.is_error
     (record,) = [found for kind, found in h.audit.records if kind == "decision"]
     assert record["arg_labels"] == {"$['to']": label_json(BOTTOM), "$['body']": label_json(body)}
+
+
+async def test_an_approval_of_untrusted_input_also_shows_what_the_flow_rule_would_refuse() -> None:
+    """An approval lifts both rules. The decision still names P-T, with its own steps."""
+    h = harness()
+    private = Label(Integrity.TRUSTED_TOOL, Confidentiality.SECRET, Readers.of("alice"))
+    subscription = h.events.subscribe()
+    arguments: JsonObject = {"to": "eve", "body": "x"}
+    denied = await h.call("m", "send", arguments, meta=meta(to=UNTRUSTED, body=private))
+    shown = approval_json(h.broker.items[str(denied.meta[wire.APPROVAL_REQUEST])], Redactor(()))
+    trust, flow = ("arg $['to']", "integrity"), ("arg $['body']", "readers exclude recipients: eve")
+    steps = [(s["source"], s["reason"]) for s in shown["path"]]
+    assert [source for source, _ in steps] == [trust[0], flow[0]]
+    assert steps[0][1].startswith(trust[1])
+    assert steps[1][1] == flow[1]
+    assert shown["rule"] == "kernel:P-T"
+    (record,) = [found for kind, found in h.audit.records if kind == "decision"]
+    assert [s["source"] for s in record["path"]] == [trust[0]]
+    events = [await subscription.next(0) for _ in range(subscription.pending())]
+    (asked,) = [e for e in events if e["type"] == "approval_requested"]
+    assert asked["path"] == shown["path"]
+
+
+async def test_an_approval_in_mode_b_shows_both_rules_for_the_context() -> None:
+    config = CONFIG.model_dump()
+    config["mode"] = "B"
+    config["servers"][0]["tools"]["read"] = {
+        "consequential": False,
+        "result": {"integrity": "untrusted", "confidentiality": "user", "readers": ["alice"]},
+    }
+    checked = GatewayConfig.model_validate(config)
+    policies = CedarLayer(load_policies(ROOT / "policies"), "B")
+    h = build_harness(checked, policy=PolicyEngineImpl(Kernel("B"), policies, checked.policy))
+    h.pin("m", [tool_def("send"), tool_def("read")])
+    assert not (await h.call("m", "read", {})).is_error
+    denied = await h.call("m", "send", {"to": "eve", "body": "x"})
+    shown = approval_json(h.broker.items[str(denied.meta[wire.APPROVAL_REQUEST])], Redactor(()))
+    reasons = [s["reason"] for s in shown["path"] if s["source"] == "context"]
+    assert len(reasons) == 2
+    assert reasons[-1] == "readers exclude recipients: eve"

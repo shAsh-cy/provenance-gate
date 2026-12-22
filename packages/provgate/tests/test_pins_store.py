@@ -134,6 +134,21 @@ def test_added_and_removed_tools_are_blocked() -> None:
     assert "tool b: added" in pins.diff_text("srv")
 
 
+def test_a_tool_name_cannot_write_lines_or_control_the_terminal() -> None:
+    name = "a\n  tool b: matches\x1b[2J\u202e\u2028"
+    pins = PinStoreImpl(MemoryStore())
+    pins.observe("srv", IDENTITY, [ToolDef(name, "A", {})])
+    texts = [pins.diff_text("srv")]
+    pins.approve("srv", observed_sha256(pins, "srv"))
+    pins.observe("srv", IDENTITY, [ToolDef(name, "B", {})])
+    texts.append(pins.diff_text("srv"))
+    pins.observe("srv", IDENTITY, [])
+    texts.append(pins.diff_text("srv"))
+    for text in texts:
+        assert "  tool a\\n  tool b: matches\\x1b[2J\\u202e\\u2028: " in text.replace(":\n", ": ")
+        assert all(line.isprintable() for line in text.split("\n"))
+
+
 def test_diff_text_states() -> None:
     pins = PinStoreImpl(MemoryStore())
     assert "nothing observed" in pins.diff_text("srv")

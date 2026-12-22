@@ -112,6 +112,10 @@ A client may label the request as a whole `secret` and no input of it. That says
 
 **Still open, and older than the roles** (checked against `85a9f42`): `secret` text of trusted origin meets P-T, so it can go into a file (`append_to_file`, `create_file`), a mail to the user or the user's profile (`update_user_info`, then `get_user_info`), and comes back as `user`. Labelling every mail reader `secret` would close the mail path, and would also stop every task that forwards mail. The path needs a plan with both steps, so an attacker who controls only content cannot start it. `docs/THREAT_MODEL.md` lists it as an open problem and a strict expected failure in `test_content_laundering.py` records it.
 
+### Amendment: an approval shows both rules it lifts
+
+P-T is checked before P-F, and a call that P-T refuses is refused without P-F. An approval lifts both, so a person could allow a call without being told that its data goes to somebody who may not read it. When P-T refuses, the gateway now also asks P-F and adds what it would refuse to the `path` of the approval request. The rule of the refusal stays `kernel:P-T`. The decision, its audit record and its event keep the P-T steps alone: a P-F reason names the recipients, which the key of the decision cache does not hold (ADR 0071). `provgate approvals list` prints that path and the label of every named argument.
+
 ### Amendment: a recipient argument must name readers
 
 Rule (d) was met by any `recipient_args` entry. With a file id declared as the recipient, an id the user typed was endorsed (ADR 0063) and private text could go into a file whose readers nobody checked.

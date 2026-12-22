@@ -1,3 +1,4 @@
+import json
 import re
 import sys
 from dataclasses import dataclass, field, replace
@@ -17,8 +18,15 @@ from provgate.clock import ManualClock
 from provgate.errors import ErrorCode, ProvgateError
 from provgate.gateway.fakes import FakeBroker, MemoryStore
 from provgate.gateway.tokens import TokenScope, TokenStore
-from provgate.labels import UNTRUSTED_PUBLIC, Integrity, private_to
-from provgate.ports import ApprovalRequest, Decision, FlowStep, PinStatus, ToolChange
+from provgate.labels import (
+    UNTRUSTED_PUBLIC,
+    Confidentiality,
+    Integrity,
+    Label,
+    Readers,
+    private_to,
+)
+from provgate.ports import ApprovalRequest, ArgLabel, Decision, FlowStep, PinStatus, ToolChange
 from provgate.secrets.redactor import Redactor
 
 
@@ -324,6 +332,61 @@ def test_approvals_list_shows_arguments_and_flow_path(capsys: pytest.CaptureFixt
     assert "  path: to [trusted_user, user, readers=alice,bob] recipient\\x1b[2J" in out
     assert "\x1b" not in out
     assert SECRET not in out
+
+
+def test_approvals_list_keeps_untrusted_text_on_its_line_and_says_what_was_cut(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    fake = "bob\n  path: none, all readers permitted"
+    path = (
+        FlowStep(fake, UNTRUSTED_PUBLIC, f"cannot read: {fake}"),
+        FlowStep("s" * 5000, UNTRUSTED_PUBLIC, "r" * 5000),
+    )
+    decision = Decision(False, "kernel:P-T", ErrorCode.DENIED_TRUSTED_ACTION, path)
+    services = FakeServices()
+    services.approvals.request("h", ToolCall("mail", "x\ny", {}, "ctx", "r"), decision)
+    assert _run(services, "approvals", "list") == 0
+    out = capsys.readouterr().out
+    lines = out.splitlines()
+    assert len(lines) == 4
+    assert "mail/x\\ny" in lines[0]
+    assert "cannot read: bob\\n  path: none" in lines[2]
+    assert "s" * 300 + "... [cut: 5000 characters]" in lines[3]
+    assert lines[3].endswith("r" * 300 + "... [cut: 5000 characters]")
+
+
+def test_pin_diff_and_audit_tail_escape_tool_names(capsys: pytest.CaptureFixture[str]) -> None:
+    name = "send\n  added    pay: -\x1b[2J\x9b2J"
+    services = FakeServices()
+    change = ToolChange(name, "changed", ("description",))
+    services.pins.diff = lambda _: PinStatus("b", "changed", False, (change,), "a" * 64)  # type: ignore[method-assign]
+    assert _run(services, "pin", "diff", "b") == 0
+    out = capsys.readouterr().out
+    assert "  changed  send\\n  added    pay: -\\x1b[2J\\x9b2J: description\n" in out
+    record = seal(0, 1, AuditKind.DECISION, {"tool": name}, GENESIS)
+    services.audit.tail = lambda _: [record]  # type: ignore[method-assign]
+    assert _run(services, "audit", "tail") == 0
+    line = capsys.readouterr().out.removesuffix("\n")
+    assert line.isprintable()
+    assert json.loads(line) == record.to_json()
+
+
+def test_approvals_list_shows_who_wrote_each_argument(capsys: pytest.CaptureFixture[str]) -> None:
+    services = FakeServices()
+    outside = Label(Integrity.UNTRUSTED, Confidentiality.PUBLIC)
+    private = Label(Integrity.TRUSTED_TOOL, Confidentiality.SECRET, Readers.of("alice\x1b[2J"))
+    decision = Decision(
+        False,
+        "kernel:P-T",
+        ErrorCode.DENIED_TRUSTED_ACTION,
+        authority_labels=(ArgLabel("$['to']", outside),),
+        content_labels=(ArgLabel("$['body']", private),),
+    )
+    services.approvals.request("h", ToolCall("mail", "send", {}, "ctx", "r"), decision)
+    assert _run(services, "approvals", "list") == 0
+    out = capsys.readouterr().out
+    assert "  authority: $['to'] [untrusted, public, readers=any]\n" in out
+    assert "  content: $['body'] [trusted_tool, secret, readers=alice\\x1b[2J]\n" in out
 
 
 def test_audit_commands(capsys: pytest.CaptureFixture[str]) -> None:

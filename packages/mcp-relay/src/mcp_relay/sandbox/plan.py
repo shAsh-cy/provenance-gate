@@ -63,6 +63,10 @@ PRIVATE_ROOT: Final = "private_root"
 """A root holding only the listed paths (mount namespace, ``pivot_root``)."""
 PID_NAMESPACE: Final = "pid_namespace"
 """Own process ids: the server cannot see or signal the user's other processes."""
+IPC_NAMESPACE: Final = "ipc_namespace"
+"""Own System V shared memory, semaphores and message queues, and POSIX message queues."""
+SESSION_KEYRING: Final = "session_keyring"
+"""A new, empty session keyring instead of the one inherited from the user's session."""
 RLIMITS: Final = "rlimits"
 NEW_SESSION: Final = "new_session"
 SCRUBBED_ENVIRONMENT: Final = "scrubbed_environment"
@@ -84,6 +88,8 @@ class Capabilities:
     no_new_privs: bool
     mount_namespace: bool
     pid_namespace: bool
+    ipc_namespace: bool
+    session_keyring: bool
 
 
 @dataclass(frozen=True, slots=True)
@@ -113,6 +119,8 @@ class SandboxPlan:
     visible: tuple[str, ...]
     """The paths the private root holds: the spec's read-only and read-write paths."""
     pid_namespace: bool
+    ipc_namespace: bool
+    session_keyring: bool
     applied: tuple[str, ...]
     missing: tuple[str, ...]
     landlock_abi: int
@@ -162,6 +170,8 @@ def plan(spec: SandboxSpec, caps: Capabilities) -> SandboxPlan:
         NETWORK_NAMESPACE: enforce and spec.network == "none",
         PRIVATE_ROOT: enforce,
         PID_NAMESPACE: enforce,
+        IPC_NAMESPACE: enforce,
+        SESSION_KEYRING: enforce,
         NO_NEW_PRIVS: enforce,
         LANDLOCK: enforce,
     }
@@ -169,6 +179,8 @@ def plan(spec: SandboxSpec, caps: Capabilities) -> SandboxPlan:
         NETWORK_NAMESPACE: caps.user_namespace and caps.network_namespace,
         PRIVATE_ROOT: caps.user_namespace and caps.mount_namespace,
         PID_NAMESPACE: caps.user_namespace and caps.pid_namespace,
+        IPC_NAMESPACE: caps.user_namespace and caps.ipc_namespace,
+        SESSION_KEYRING: caps.session_keyring,
         NO_NEW_PRIVS: caps.no_new_privs,
         LANDLOCK: caps.landlock_abi >= 1 and caps.no_new_privs,
     }
@@ -184,6 +196,8 @@ def plan(spec: SandboxSpec, caps: Capabilities) -> SandboxPlan:
         private_root=PRIVATE_ROOT in chosen,
         visible=(*spec.read_only, *spec.read_write),
         pid_namespace=PID_NAMESPACE in chosen,
+        ipc_namespace=IPC_NAMESPACE in chosen,
+        session_keyring=SESSION_KEYRING in chosen,
         applied=(
             *ALWAYS_APPLIED,
             *((USER_NAMESPACE,) if user_ns else ()),

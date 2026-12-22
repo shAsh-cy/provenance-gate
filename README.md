@@ -5,7 +5,7 @@ An information-flow-control (IFC) gateway for the Model Context Protocol (MCP). 
 It ships with:
 
 - a reference label-aware agent runtime in the CaMeL style: a planner that never reads tool results, a quarantined parser that returns only typed values, and an interpreter that carries a label on every value and a `pc` label through every branch and loop;
-- a sandbox launcher for stdio servers that needs no root (Landlock, user, network, mount and PID namespaces, rlimits);
+- a sandbox launcher for stdio servers that needs no root (Landlock, user, network, mount, PID and IPC namespaces, own session keyring, rlimits);
 - a benchmark harness that runs AgentDojo v1.2.2 through MCP and compares the gateway with named alternatives.
 
 Design principle: security is a property of the interpreter and the gateway, tested without an LLM; utility is a property of the model, measured with one.

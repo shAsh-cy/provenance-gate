@@ -62,7 +62,8 @@ from provgate.cli.state_dir import StateDirError, check_access
 from provgate.config import GatewayConfig
 from provgate.gateway.tokens import TokenError, TokenScope
 from provgate.pins.store import PinError
-from provgate.ports import ApprovalRequest, PinStatus
+from provgate.ports import ApprovalRequest, ArgLabel, PinStatus
+from provgate.printable import one_line
 
 EXIT_OK, EXIT_FAIL, EXIT_USAGE = 0, 1, 2
 
@@ -211,8 +212,8 @@ def _serve(args: argparse.Namespace, runtime: Runtime) -> int:
 
 
 def _printable(text: str) -> str:
-    """Escape control characters from server-supplied text before it reaches a terminal."""
-    return "".join(c if c == "\n" or c.isprintable() else repr(c)[1:-1] for c in text)
+    """``text`` with its own line breaks; every other control character is escaped."""
+    return "\n".join(map(one_line, text.split("\n")))
 
 
 def _pin_list(_: argparse.Namespace, runtime: Runtime) -> int:
@@ -288,7 +289,7 @@ def _pin_diff(args: argparse.Namespace, runtime: Runtime) -> int:
     if status.identity_changed:
         _say("  identity changed (executable, arguments, environment names, URL or TLS)")
     for change in status.changes:
-        _say(f"  {change.change:<8} {change.tool}: {', '.join(change.fields) or '-'}")
+        _say(f"  {change.change:<8} {one_line(change.tool)}: {', '.join(change.fields) or '-'}")
     _say(_printable(pins.diff_text(args.server)))
     _say(f"observed manifest sha256: {status.manifest_sha256}")
     command = runtime.command("pin", "approve", args.server, "--sha256", status.manifest_sha256)
@@ -384,27 +385,49 @@ def _context_reset(args: argparse.Namespace, runtime: Runtime) -> int:
 # ---- approvals ----------------------------------------------------------------
 
 
+SHOWN = 300
+"""Characters of a source or a reason, which quote arguments, before it is cut."""
+
+
 def _approval_line(request: ApprovalRequest) -> str:
-    return _printable(
+    return one_line(
         f"{request.approval_id:<34} {request.status:<9} {request.server_id}/{request.tool}"
         f" rule={request.decision.rule} context={request.context_id}"
     )
 
 
+def _argument_labels(role: str, labels: Sequence[ArgLabel]) -> list[str]:
+    """Each argument of the call with its role and label, so the reader sees who wrote it."""
+    lines = []
+    for item in labels:
+        label, readers = item.label, item.label.readers.sorted()
+        who = "any" if readers is None else ",".join(readers) or "none"
+        lines.append(
+            one_line(
+                f"  {role}: {one_line(item.path, SHOWN)}"
+                f" [{label.integrity.wire}, {label.confidentiality.wire}, readers={who}]"
+            )
+        )
+    return lines
+
+
 def _approval_details(request: ApprovalRequest) -> list[str]:
     """Arguments (redacted by the gateway) and the flow path, for the operator to judge."""
     arguments = json.dumps(request.arguments, sort_keys=True, ensure_ascii=True)
-    lines = [f"  arguments: {_printable(arguments)}"]
+    lines = [f"  arguments: {arguments}"]
     for step in request.decision.path:
         label = step.label
         readers = label.readers.sorted()
         who = "any" if readers is None else ",".join(readers) or "none"
         lines.append(
-            _printable(
-                f"  path: {step.source} [{label.integrity.wire}, {label.confidentiality.wire},"
-                f" readers={who}] {step.reason}"
+            one_line(
+                f"  path: {one_line(step.source, SHOWN)}"
+                f" [{label.integrity.wire}, {label.confidentiality.wire}, readers={who}]"
+                f" {one_line(step.reason, SHOWN)}"
             )
         )
+    lines += _argument_labels("authority", request.decision.authority_labels)
+    lines += _argument_labels("content", request.decision.content_labels)
     if request.batched:
         lines.append(f"  batched: {request.batched} more requests collapsed into this one")
     return lines
@@ -472,7 +495,9 @@ def _audit_tail(args: argparse.Namespace, runtime: Runtime) -> int:
         damaged = audit_damaged(runtime.command)
         raise CliError(damaged.problem, damaged.step) from exc
     for record in records:
-        _say(record.to_line())
+        # Still JSON: \u escapes for the control characters that JSON lets through.
+        line = record.to_line()
+        _say("".join(c if c.isprintable() else json.dumps(c)[1:-1] for c in line))
     return EXIT_OK
 
 

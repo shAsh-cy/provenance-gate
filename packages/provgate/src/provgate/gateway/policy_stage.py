@@ -52,10 +52,13 @@ from provgate.gateway.seams import CallHasher, IdSource
 from provgate.gateway.stages import NOT_TIMED, PIN_MICROS, StageTimes
 from provgate.labelers.registry import LabelerRegistry
 from provgate.policy.kernel import (
+    RULE_PT,
+    ControlSource,
     authority_labels,
     content_labels,
     declassifications,
     untrusted_content,
+    waived_flow,
 )
 from provgate.ports import ApprovalBroker, Decision, PolicyEngine, PolicyRequest
 
@@ -68,6 +71,7 @@ class PolicyStage:
     __slots__ = (
         "_approvals",
         "_control",
+        "_control_source",
         "_endorsement",
         "_expiry",
         "_hasher",
@@ -93,11 +97,14 @@ class PolicyStage:
         recorder: Recorder,
         ids: IdSource,
         principal: str,
+        control_source: ControlSource,
         endorsement: Endorsement | None = None,
         hint: ResetHint | None = None,
     ) -> None:
         """``endorsement`` None endorses no recipient (mode B, or turned off). ``hint``
-        None leaves refusals as they are (mode A has no contexts to reset)."""
+        None leaves refusals as they are (mode A has no contexts to reset).
+        ``control_source`` names the control label: ``pc`` in mode A, ``context`` in B."""
+        self._control_source = control_source
         self._hint = hint
         self._endorsement = endorsement if endorsement is not None else NoEndorsement()
         self._registry = registry
@@ -162,8 +169,10 @@ class PolicyStage:
             ids: JsonObject = {wire.DECISION_ID: decision_id, wire.CONTEXT_ID: call.context_id}
             return result.with_meta({**ids, **used})
         by_argument = labels.by_argument()
+        waived = waived_flow(request, self._control_source) if decision.rule == RULE_PT else ()
         decision = replace(
             decision,
+            path=(*decision.path, *waived),
             content_args=content,
             content_labels=content_labels(request.spec, by_argument),
             authority_labels=authority_labels(request.spec, by_argument),

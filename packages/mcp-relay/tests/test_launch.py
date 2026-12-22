@@ -16,6 +16,8 @@ FULL = p.Capabilities(
     no_new_privs=True,
     mount_namespace=True,
     pid_namespace=True,
+    ipc_namespace=True,
+    session_keyring=True,
 )
 NONE = p.Capabilities(
     landlock_abi=0,
@@ -24,6 +26,8 @@ NONE = p.Capabilities(
     no_new_privs=False,
     mount_namespace=False,
     pid_namespace=False,
+    ipc_namespace=False,
+    session_keyring=False,
 )
 
 
@@ -136,6 +140,8 @@ def test_required_with_missing_protection_exits_71_without_exec_or_apply(capfd):
         "network_namespace",
         "private_root",
         "pid_namespace",
+        "ipc_namespace",
+        "session_keyring",
         "no_new_privs",
         "landlock_filesystem",
     }
@@ -150,6 +156,8 @@ def test_lower_abi_is_reported_not_skipped(capfd):
         no_new_privs=True,
         mount_namespace=True,
         pid_namespace=True,
+        ipc_namespace=True,
+        session_keyring=True,
     )
     seen = []
 
@@ -219,8 +227,9 @@ def test_steps_run_namespaces_before_rlimits_and_landlock_last():
     names = [names for names, _ in launch.steps(planned)]
     assert names == [
         ("new_session",),
-        ("user_namespace", "network_namespace", "private_root", "pid_namespace"),
+        ("user_namespace", "network_namespace", "private_root", "pid_namespace", "ipc_namespace"),
         ("private_root",),
+        ("session_keyring",),
         ("rlimits",),
         ("no_new_privs",),
         ("landlock_filesystem",),
@@ -230,7 +239,7 @@ def test_steps_run_namespaces_before_rlimits_and_landlock_last():
 def test_steps_for_host_network_enter_no_network_namespace():
     planned = p.plan(SandboxSpec(network="host"), FULL)
     names = [names for names, _ in launch.steps(planned)]
-    assert ("user_namespace", "private_root", "pid_namespace") in names
+    assert ("user_namespace", "private_root", "pid_namespace", "ipc_namespace") in names
     assert all("network_namespace" not in n for n in names)
 
 

@@ -131,7 +131,8 @@ def steps(planned: SandboxPlan, command: str = "") -> list[tuple[tuple[str, ...]
     maps needs ``/proc``, which Landlock may then deny. With a PID namespace
     the launcher forks there: the child, process 1 of the new namespace, goes
     on to exec the server; the parent only waits for it. The private root is
-    built after the fork so its ``/proc`` shows the new namespace.
+    built after the fork so its ``/proc`` shows the new namespace. The session
+    keyring is joined inside the user namespace, which has its own user keyring.
     """
     out: list[tuple[tuple[str, ...], Step]] = [((sandbox_plan.NEW_SESSION,), new_session)]
     entered: list[bool] = []
@@ -141,6 +142,7 @@ def steps(planned: SandboxPlan, command: str = "") -> list[tuple[tuple[str, ...]
         (planned.network_namespace, os.CLONE_NEWNET, sandbox_plan.NETWORK_NAMESPACE),
         (planned.private_root, os.CLONE_NEWNS, sandbox_plan.PRIVATE_ROOT),
         (planned.pid_namespace, os.CLONE_NEWPID, sandbox_plan.PID_NAMESPACE),
+        (planned.ipc_namespace, os.CLONE_NEWIPC, sandbox_plan.IPC_NAMESPACE),
     ):
         if wanted:
             flags |= flag
@@ -164,6 +166,8 @@ def steps(planned: SandboxPlan, command: str = "") -> list[tuple[tuple[str, ...]
             rootfs.enter(view, fresh_proc=planned.pid_namespace)
 
         out.append(((sandbox_plan.PRIVATE_ROOT,), build_root))
+    if planned.session_keyring:
+        out.append(((sandbox_plan.SESSION_KEYRING,), syscalls.join_new_session_keyring))
     out.append(
         (
             (sandbox_plan.RLIMITS,),

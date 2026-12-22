@@ -480,6 +480,13 @@ def declassifications(
     return tuple(found)
 
 
+def waived_flow(request: PolicyRequest, control: ControlSource) -> tuple[FlowStep, ...]:
+    """What P-F would refuse in a call that P-T refused. An approval lifts both rules, so
+    the person who gives it must see both. The decision itself, which is cached and says
+    why the call was refused, holds P-T alone."""
+    return check_permitted_flow(compile_sink(request.spec), request, control).path
+
+
 class Kernel:
     """P-T then P-F for one gateway mode.
 

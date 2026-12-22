@@ -106,11 +106,13 @@ The earlier attempts are under "Final gate, before iteration 1".
 | Network namespace | yes | `unshare(CLONE_NEWUSER\|CLONE_NEWNET)` in a child |
 | Mount namespace (private root) | yes | `unshare(CLONE_NEWUSER\|CLONE_NEWNS)` in a child |
 | PID namespace | yes | `unshare(CLONE_NEWUSER\|CLONE_NEWPID)` in a child |
+| IPC namespace | yes | `unshare(CLONE_NEWUSER\|CLONE_NEWIPC)` in a child |
+| New session keyring | yes | `keyctl(KEYCTL_JOIN_SESSION_KEYRING)` in a child |
 | `PR_SET_NO_NEW_PRIVS` | yes | `prctl` |
 | rlimits | yes | `RLIMIT_NOFILE` soft and hard 1048576 |
 | Per-host egress allow-list | no | out of scope (ADR 0006) |
 
-What a sandboxed server sees (`packages/mcp-relay/tests/test_e2e_sandbox.py`, `required` mode, network `none`): a file outside the listed paths does not exist (`ENOENT`); a write to a listed read-only path is refused (`EACCES`); a TCP connect to a host listener fails; a host Unix socket outside the listed paths does not exist; host processes cannot be signalled or listed (own `/proc`); a file larger than `rlimits.file_size_mb` fails with `EFBIG`; the environment holds only the declared variables. The same probes succeed without the sandbox (control test). The 10 AgentDojo pairs in `test_adapter_e2e.py` give the same tool traces through the sandbox as in memory.
+What a sandboxed server sees (`packages/mcp-relay/tests/test_e2e_sandbox.py`, `required` mode, network `none`): a file outside the listed paths does not exist (`ENOENT`); a write to a listed read-only path is refused (`EACCES`); a TCP connect to a host listener fails; a host Unix socket outside the listed paths does not exist; host processes cannot be signalled or listed (own `/proc`); a System V segment of the host does not exist and a key of the host's session keyring is refused (`EACCES`); a file larger than `rlimits.file_size_mb` fails with `EFBIG`; the environment holds only the declared variables. The same probes succeed without the sandbox (control test). The 10 AgentDojo pairs in `test_adapter_e2e.py` give the same tool traces through the sandbox as in memory.
 
 ## Measured numbers
 
