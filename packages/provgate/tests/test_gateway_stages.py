@@ -384,3 +384,57 @@ async def test_a_secret_argument_name_is_redacted_in_an_approval() -> None:
     shown = approval_json(item, Redactor(("sk-name-99",)))
     assert "sk-name-99" not in json.dumps(shown["authority_labels"])
     assert "[REDACTED]" in json.dumps(shown["authority_labels"])
+
+
+SECRET_FOR_BOB = Label(Integrity.UNTRUSTED, Confidentiality.SECRET, Readers.of("bob"))
+USER_FOR_BOB = Label(Integrity.UNTRUSTED, Confidentiality.USER, Readers.of("bob"))
+
+
+@pytest.mark.parametrize(
+    "body", [SECRET_FOR_BOB, USER_FOR_BOB], ids=["body-is-secret", "only-the-root-is"]
+)
+async def test_a_refusal_of_secret_content_says_that_secret_caused_it(body: Label) -> None:
+    """In the event, the audit record and the approval. The client gets the code only.
+    A root that is secret when no input is says that some input is, but not which."""
+    h = harness()
+    subscription = h.events.subscribe()
+    entries = {"$": SECRET_FOR_BOB, "$['arguments']['to']": BOTTOM, "$['arguments']['body']": body}
+    denied = await h.call("m", "send", {"to": "bob", "body": "x"}, meta=_labelled(entries))
+    assert denied.is_error
+    assert "secret" not in json.dumps([denied.content, denied.meta])
+    shown = approval_json(h.broker.items[str(denied.meta[wire.APPROVAL_REQUEST])], Redactor(()))
+    (record,) = [found for kind, found in h.audit.records if kind == "decision"]
+    (event,) = await drain(subscription, "decision")
+    for written in (shown, record, event):
+        assert written["rule"] == "kernel:P-T"
+        (step,) = written["path"]
+        assert step["source"] == "arg $['body']"
+        assert step["label"]["confidentiality"] == "secret"
+        assert "the content is secret" in step["reason"]
+
+
+async def test_a_secret_root_that_an_input_accounts_for_leaves_other_content_alone() -> None:
+    """The runtime's root is the join of its inputs, so it says nothing about the body."""
+    h = harness()
+    typed_secret = Label(Integrity.TRUSTED_USER, Confidentiality.SECRET, Readers.of("bob"))
+    entries = {
+        "$": SECRET_FOR_BOB,
+        "$['arguments']['to']": typed_secret,
+        "$['arguments']['body']": USER_FOR_BOB,
+    }
+    sent = await h.call("m", "send", {"to": "bob", "body": "x"}, meta=_labelled(entries))
+    assert not sent.is_error
+    whole = {**entries, "$['arguments']": typed_secret}
+    assert (await h.call("m", "send", {"to": "bob", "body": "x"}, meta=_labelled(whole))).is_error
+
+
+async def test_a_secret_root_leaves_trusted_arguments_as_they_are() -> None:
+    """Only an untrusted input may be the secret nobody named; the call still goes through."""
+    h = harness()
+    body = Label(Integrity.TRUSTED_TOOL, Confidentiality.USER, Readers.of("bob"))
+    root = Label(Integrity.TRUSTED_TOOL, Confidentiality.SECRET, Readers.of("bob"))
+    entries = {"$": root, "$['arguments']['to']": BOTTOM, "$['arguments']['body']": body}
+    sent = await h.call("m", "send", {"to": "bob", "body": "x"}, meta=_labelled(entries))
+    assert not sent.is_error
+    (record,) = [found for kind, found in h.audit.records if kind == "decision"]
+    assert record["arg_labels"] == {"$['to']": label_json(BOTTOM), "$['body']": label_json(body)}

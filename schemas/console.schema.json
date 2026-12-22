@@ -252,7 +252,7 @@
               }
             }
           },
-          "description": "Every content argument of a call that waits for approval, trusted or not, with the label the gateway decided on. origin says who wrote the value as far as the label tells: user, trusted_tool (a tool the operator marked trusted) or outside (ADR 0076)."
+          "description": "Every content argument of a call that waits for approval, trusted or not, with the label the gateway decided on. origin says who wrote the value as far as the label tells: user, trusted_tool (a tool the operator marked trusted) or outside (ADR 0076). Empty in mode B, where one label covers the whole call, or when the request stands for several calls."
         },
         "authority_labels": {
           "type": "array",
@@ -280,7 +280,7 @@
               }
             }
           },
-          "description": "Every other named argument of the call, such as a recipient or an amount, in the same form. Empty in mode B, where one label covers the whole call."
+          "description": "Every other named argument of the call, such as a recipient or an amount, in the same form. Empty in mode B, where one label covers the whole call, or when the request stands for several calls."
         },
         "decision_id": {
           "type": "string",

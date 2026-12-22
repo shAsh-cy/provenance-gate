@@ -376,6 +376,14 @@ def authority_labels(spec: ToolSpec, arg_labels: tuple[ArgLabel, ...]) -> tuple[
     )
 
 
+def _trust_reason(sink: CompiledSink, source: str, label: Label, control: ControlSource) -> str:
+    """Why P-T refuses an input, and for a content argument why it is read at all."""
+    reason = f"integrity {label.integrity.wire} is below {sink.required_integrity.wire}"
+    if control == "pc" and argument_name(source.removeprefix("arg ")) in sink.content_args:
+        return f"{reason}; the content is secret, so it is checked like an authority argument"
+    return reason
+
+
 def check_trusted_action(
     sink: CompiledSink, request: PolicyRequest, control: ControlSource
 ) -> Decision:
@@ -384,7 +392,7 @@ def check_trusted_action(
         return Decision(allowed=True, rule=RULE_PT)
     need = sink.required_integrity
     steps = tuple(
-        FlowStep(source, label, f"integrity {label.integrity.wire} is below {need.wire}")
+        FlowStep(source, label, _trust_reason(sink, source, label, control))
         for source, label in _trust_inputs(sink.content_args, request, control)
         if label.integrity < need
     )

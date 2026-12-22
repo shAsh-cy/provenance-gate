@@ -583,3 +583,14 @@ def test_a_secret_content_argument_is_read_by_the_trust_rule(integrity: Integrit
     if not decision.allowed:
         assert decision.rule == "kernel:P-T"
         assert [s.source for s in decision.path] == ["arg $['body']"]
+        assert "the content is secret" in decision.path[0].reason
+
+
+def test_only_a_refusal_caused_by_secret_content_says_so() -> None:
+    secret = Label(Integrity.UNTRUSTED, Confidentiality.SECRET, Readers.of("bob"))
+    refused = engine("A").decide(req(MAIL, {"to": secret, "body": BOTTOM}, recipients=("bob",)))
+    assert [s.reason for s in refused.path] == ["integrity untrusted is below trusted_tool"]
+    labels = {"to": secret, "body": secret}
+    in_b = engine("B").decide(req(MAIL, labels, control=secret, recipients=("bob",)))
+    assert in_b.rule == "kernel:P-T"
+    assert not any("the content is secret" in s.reason for s in in_b.path)

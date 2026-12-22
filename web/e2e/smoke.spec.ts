@@ -206,8 +206,8 @@ test("the mode A hero fits 1366 by 768 in both themes, with the plan, the stop a
       await expect(decision).toBeInViewport();
     }
   }
-  // The opening scenario ends at the stop: rule, code and flow path are on screen.
-  await page.goto(`/#replay/${scenarios[0]?.id ?? ""}`);
+  // This scenario ends at the stop: rule, code and flow path are on screen.
+  await page.goto("/#replay/workspace-file-exfiltration");
   const decision = page.getByRole("region", { name: "Gateway decision" });
   await expect(decision.getByText("kernel:P-T")).toBeInViewport();
   await expect(decision.getByText("PG_DENIED_TRUSTED_ACTION")).toBeInViewport();
@@ -241,8 +241,7 @@ test("Replay keeps rows for the same tool call level across the two sides", asyn
 test("the mode switch and timeline work from the keyboard, and Replay stacks at 390 wide", async ({ page }) => {
   await serveData(page, "shipped");
   await page.setViewportSize({ width: 390, height: 844 });
-  const { scenarios } = shipped("scenarios") as { scenarios: { id: string }[] };
-  await page.goto(`/#replay/${scenarios[0]?.id ?? ""}`);
+  await page.goto("/#replay/workspace-file-exfiltration");
   const modeB = page.getByRole("button", { name: "Mode B: context taint" });
   await modeB.focus();
   await page.keyboard.press("Enter");

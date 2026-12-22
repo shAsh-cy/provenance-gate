@@ -59,16 +59,25 @@ def _checked_path(value: str) -> str:
     return value
 
 
-_HOLDERS = frozenset(
-    {"recipient", "user", "channel", "member", "participant", "attendee", "contact"}
+_READERS = "(?:recipient|user|channel|member|participant|attendee|contact|invitee|receiver)s?"
+_SENDING = "(?:send|mail|email|forward|share|invite|deliver|message)"
+_TO = f"(?:(?:{_SENDING} )*to|b?cc)"
+_NAMES_READERS = re.compile(
+    f"{_TO}(?: address(?:es)?)?|"
+    f"(?:{_TO} )?(?:{_READERS} )*(?:{_READERS}(?: ids?)?|emails?|email address(?:es)?)"
 )
-_ADDRESSES = frozenset({"to", "cc", "bcc", "email"})
-"""Last words of an argument name that say it names people or places that receive data.
-Before an ``id`` only the holders say so: an ``email_id`` is a message."""
+"""Argument names, as lower-case words, that say they name people or places that receive
+data. ``to`` counts alone or after words of sending (``share_to``), not in ``save_to`` or
+``date_to``. The other words count only with each other or after ``to``, ``cc`` or ``bcc``:
+``created_by_user``, ``draft_email`` and ``email_id`` name something else."""
+_MESSAGES = frozenset({"message", "msg", "mail", "email"})
+"""Objects whose fields may name readers, as in ``$.message.to``."""
 
 
-def _singular(word: str) -> str:
-    return word.removesuffix("s")
+def _names_readers(name: str) -> bool:
+    spaced = re.sub(r"([a-z])([A-Z])", r"\1 \2", name)
+    words = " ".join(word for word in re.split(r"[\W_]+", spaced.lower()) if word)
+    return _NAMES_READERS.fullmatch(words) is not None
 
 
 class RecipientArg(_Frozen):
@@ -87,15 +96,13 @@ class RecipientArg(_Frozen):
 
     def names_an_audience(self) -> bool:
         """Whether the argument is known to name readers: a host, a mail domain, a name such
-        as ``to`` or ``channel_id``, or ``audience``. A file id is none of these."""
+        as ``to`` or ``channel_id``, or ``audience``. ``file_id`` and ``save_to`` are none."""
         if self.audience or self.extract != "value":
             return True
         names = [part for part in parse(self.path) if isinstance(part, str)]
-        spaced = re.sub(r"([a-z])([A-Z])", r"\1 \2", names[-1] if names else "")
-        words = re.findall(r"[a-z]+", spaced.lower()) or [""]
-        if words[-1] in {"id", "ids"}:
-            return words[-2:-1] != [] and _singular(words[-2]) in _HOLDERS
-        return _singular(words[-1]) in _HOLDERS | _ADDRESSES
+        if not names or not _names_readers(names[-1]):
+            return False
+        return all(name.lower() in _MESSAGES or _names_readers(name) for name in names[:-1])
 
     @field_validator("path")
     @classmethod

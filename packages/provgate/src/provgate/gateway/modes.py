@@ -29,7 +29,7 @@ It must not decide policy.
 from __future__ import annotations
 
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Protocol
 
 from mcp_relay.types import JsonObject, ToolCall
@@ -161,7 +161,11 @@ class ModeA:
         args = tuple(ArgLabel(format_path((n,)), _arg_label(decoded, _at(n), pc)) for n in names)
         own = tuple(ArgLabel(format_path((n,)), _own_label(decoded, _at(n), pc)) for n in names)
         bound = _request_bound(call, decoded, pc)
-        checked = _checked(own, bound) + _meta_checked(call, decoded, pc, bound)
+        if _unnamed_secret(call, decoded, pc):
+            own_checked = tuple(ArgLabel(o.path, _maybe_secret(o.label)) for o in own)
+        else:
+            own_checked = own
+        checked = _checked(own_checked, bound) + _meta_checked(call, decoded, pc, bound)
         if names and bound < Integrity.TRUSTED_USER:
             checked = (ArgLabel(WHOLE_SOURCE, _floor(bound)), *checked)
         return CallLabels(args, pc, own, checked)
@@ -244,16 +248,49 @@ def _request_bound(call: ToolCall, decoded: LabelMap, pc: Label) -> Integrity:
     An argument without an entry accounts for nothing. An entry on
     ``$['arguments']`` labels the whole argument object and always bounds.
     """
+    parts, whole = _parts_and_whole(call, decoded, pc)
+    found = [label.integrity for label in whole]
+    if decoded.root.integrity < min(label.integrity for label in parts):
+        found.append(decoded.root.integrity)
+    return min(found, default=Integrity.TRUSTED_USER)
+
+
+def _parts_and_whole(
+    call: ToolCall, decoded: LabelMap, pc: Label
+) -> tuple[list[Label], list[Label]]:
+    """The labels that account for the root (``pc`` and the entries on or inside an input of
+    the call), and those on the whole argument object, which always bound."""
     has_meta = bool(labelled_meta(call.meta))
-    whole = [label.integrity for path, label in decoded.entries if path == _ARGUMENTS]
-    parts = [pc.integrity]
+    parts, whole = [pc], []
     for path, label in decoded.entries:
         argument = len(path) > 1 and path[:1] == _ARGUMENTS and path[1] in call.arguments
         if argument or (has_meta and path[:1] == _META):
-            parts.append(label.integrity)
-    if decoded.root.integrity < min(parts):
-        whole.append(decoded.root.integrity)
-    return min(whole, default=Integrity.TRUSTED_USER)
+            parts.append(label)
+        elif path == _ARGUMENTS:
+            whole.append(label)
+    return parts, whole
+
+
+def _unnamed_secret(call: ToolCall, decoded: LabelMap, pc: Label) -> bool:
+    """Whether the request says it holds a secret without saying where: its root is
+    ``secret`` and no input is, or the whole argument object is labelled ``secret``.
+
+    The reference runtime never sends this, because its root is the join of the inputs.
+    A root that an input accounts for says nothing about the other arguments.
+    """
+    parts, whole = _parts_and_whole(call, decoded, pc)
+    if any(label.confidentiality == Confidentiality.SECRET for label in whole):
+        return True
+    named = any(label.confidentiality == Confidentiality.SECRET for label in parts)
+    return decoded.root.confidentiality == Confidentiality.SECRET and not named
+
+
+def _maybe_secret(label: Label) -> Label:
+    """An untrusted input of a request with an unnamed secret is read as that secret, so
+    P-T does not skip it when it is content (ADR 0076). Other inputs keep their label."""
+    if label.integrity != Integrity.UNTRUSTED:
+        return label
+    return replace(label, confidentiality=Confidentiality.SECRET)
 
 
 def _floor(bound: Integrity) -> Label:

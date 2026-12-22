@@ -42,7 +42,7 @@ In mode A, P-T requires the sink's integrity of every `authority` argument, of `
 
 `pc` still counts, so a call made inside a branch or loop on untrusted data is refused whatever its roles. The decision cache key and the sink digest include the roles.
 
-A call that carries `content` of untrusted origin names those arguments in the decision record, the approval request and their events (`content_args`). The approval request also shows the label and origin of every `content` argument, trusted or not (`content_labels`): `[{"arg": "body", "label": {...}, "origin": "outside"}]`. Every other named argument is listed in the same form as `authority_labels`, so a person sees where each recipient or amount came from, and `decision_id` names the decision that asked (absent when one request stands for several calls). In mode B both lists are empty, because one label covers the whole call. `origin` is `user`, `trusted_tool` or `outside`, read from the integrity; the gateway does not know which file or message a value came from.
+A call that carries `content` of untrusted origin names those arguments in the decision record, the approval request and their events (`content_args`). The approval request also shows the label and origin of every `content` argument, trusted or not (`content_labels`): `[{"arg": "body", "label": {...}, "origin": "outside"}]`. Every other named argument is listed in the same form as `authority_labels`, so a person sees where each recipient or amount came from, and `decision_id` names the decision that asked (absent when one request stands for several calls). Both lists are empty in mode B, because one label covers the whole call, and when one request stands for several calls. `origin` is `user`, `trusted_tool` or `outside`, read from the integrity; the gateway does not know which file or message a value came from.
 
 ### Amendment: the default approval rule reads authority, not content
 
@@ -106,13 +106,17 @@ A third review used this: untrusted text labelled `secret` was mailed to the use
 
 So in mode A P-T reads a `content` argument labelled `secret` like an `authority` argument. Untrusted secret text is refused before it is stored, by every consequential tool. The approval rule follows, because `authority_integrity` is computed from the same inputs. The cost is that untrusted secret text cannot be mailed even to someone who may read it without an approval, as before the roles. No oracle task does that.
 
+The refusal says so: the flow step for that argument, in the decision event, the audit record and the approval, ends with "the content is secret, so it is checked like an authority argument". The client gets the code only, as for every refusal.
+
+A client may label the request as a whole `secret` and no input of it. That says something is secret and not what, so the gateway reads every untrusted argument of that call as `secret`. A label on the whole argument object does the same. If an input accounts for the root's `secret`, the other arguments keep their own label, as the runtime decides; the reference runtime's root is always the join of its inputs, so nothing changes for it.
+
 **Still open, and older than the roles** (checked against `85a9f42`): `secret` text of trusted origin meets P-T, so it can go into a file (`append_to_file`, `create_file`), a mail to the user or the user's profile (`update_user_info`, then `get_user_info`), and comes back as `user`. Labelling every mail reader `secret` would close the mail path, and would also stop every task that forwards mail. The path needs a plan with both steps, so an attacker who controls only content cannot start it. `docs/THREAT_MODEL.md` lists it as an open problem and a strict expected failure in `test_content_laundering.py` records it.
 
 ### Amendment: a recipient argument must name readers
 
 Rule (d) was met by any `recipient_args` entry. With a file id declared as the recipient, an id the user typed was endorsed (ADR 0063) and private text could go into a file whose readers nobody checked.
 
-- A consequential tool with `content` is refused when one of its recipient arguments does not name people or places that receive data. It does when it uses `extract: url_host` or `email_domain`, or when its name ends in a word such as `to`, `cc`, `email`, `recipient`, `user`, `channel`, `participant`, or one of the last four kinds with `id` (`channel_id`). `file_id`, `email_id`, `path` and any other name do not.
+- A consequential tool with `content` is refused when one of its recipient arguments does not name people or places that receive data. It does when it uses `extract: url_host` or `email_domain`, or when its whole name says so: `to` alone or after words of sending (`share_to`), `cc`, `bcc`, `to_address`, `email_address`, or words such as `email`, `recipient`, `user`, `channel`, `participant`: alone, together, behind `to`, `cc` or `bcc`, or with `id` after a kind of reader (`user_email`, `cc_recipients`, `channel_id`). `save_to` does not: the value is a file path, and a path the user typed would count as a reader. Nor do `move_to`, `reply_to`, `date_to`, `created_by_user`, `draft_email`, `file_id` and any other name.
 - `audience: true` on the recipient argument states that its values do name the readers. It changes nothing else.
 - The argument a recipient path starts at must exist in the tool's input schema, checked with the roles by `provgate pin approve` and at startup. A path that matches nothing would read no recipient.
 

@@ -125,7 +125,9 @@ def test_an_unknown_role_is_refused() -> None:
 @pytest.mark.parametrize(
     "path",
     ["$.to", "$.cc", "$.recipients", "$.participants", "$.user_email", "$.channel_id", "$.userIds",
-     "$.msg.to[0]", "$.channel"],
+     "$.msg.to[0]", "$.channel", "$.bcc", "$.to_email", "$.shareTo", "$.send_to_channel",
+     "$.recipientEmails", "$.message.recipients", "$.cc_recipients", "$.bcc_recipients",
+     "$.cc_emails", "$.to_address", "$.email_address", "$.invitees", "$.receiver", "$.receivers"],
 )  # fmt: skip
 def test_a_name_that_says_who_receives_data_is_an_audience(path: str) -> None:
     ToolSpec(arg_roles={"text": "content"}, recipient_args=(RecipientArg(path=path),))
@@ -135,7 +137,11 @@ def test_a_name_that_says_who_receives_data_is_an_audience(path: str) -> None:
 @pytest.mark.parametrize(
     "path",
     ["$.file_id", "$.id", "$.email_id", "$.user_file_id", "$.path", "$.filename", "$.to_file",
-     "$.user.file_id", "$.x"],
+     "$.user.file_id", "$.x", "$.save_to", "$.move_to", "$.upload_to", "$.moveTo", "$.in_reply_to",
+     "$.reply_to", "$.date_to", "$.valid_to", "$.assigned_to", "$.notify_user", "$.created_by_user",
+     "$.previous_channel", "$.draft_email", "$.send_email", "$.email_user", "$.move.to",
+     "$.range.to", "$['\u4fdd\u5b58_to']", "$.to_folder", "$.address", "$.save_to_address",
+     "$.cc_file", "$.file_address"],
 )  # fmt: skip
 def test_an_object_id_is_no_audience_unless_the_operator_says_so(
     path: str, open_world: bool
