@@ -143,3 +143,7 @@ class QuotaGate(Protocol):
     def exhausted(self, provider: str, model: str) -> None:
         """Mark the provider exhausted for its current quota day (after repeated 429s)."""
         ...
+
+    def wait(self, provider: str, model: str, seconds: float) -> None:
+        """The provider asks to send nothing for ``seconds``; the day's quota is not spent."""
+        ...

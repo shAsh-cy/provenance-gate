@@ -22,9 +22,9 @@ from provgate.canonical import JsonObject, canonical_json
 from provgate_agent.catalog import ToolCatalog, ToolEntry
 from provgate_agent.dsl.spec import DSL_SPEC
 from provgate_agent.errors import PlanFault
-from provgate_agent.plan_output import plan_output_schema
+from provgate_agent.plan_output import offered_tools, plan_output_schema
 from provgate_agent.ports import LLMClient, LLMMessage, LLMRequest, Usage
-from provgate_agent.sanitize import sanitize_description, sanitize_name, sanitize_schema
+from provgate_agent.sanitize import sanitize_description, sanitize_schema
 
 CATALOG_HEADER = "Approved tools (name, description, input schema, output schema, consequential):"
 
@@ -84,14 +84,14 @@ def feedback_text(fault: PlanFault) -> str:
 
 def system_prompt(catalog: ToolCatalog) -> str:
     lines = [DSL_SPEC, CATALOG_HEADER]
-    lines.extend(canonical_json(tool_summary(entry)) for entry in catalog.entries())
+    lines.extend(canonical_json(tool_summary(entry)) for entry in offered_tools(catalog))
     return "\n".join(lines) + "\n"
 
 
 def tool_summary(entry: ToolEntry) -> JsonObject:
     definition = entry.definition
     return {
-        "name": sanitize_name(definition.name),
+        "name": definition.name,
         "description": sanitize_description(definition.description),
         "input_schema": sanitize_schema(definition.input_schema),
         "output_schema": sanitize_schema(definition.output_schema),

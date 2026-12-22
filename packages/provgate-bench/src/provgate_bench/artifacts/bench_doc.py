@@ -20,18 +20,22 @@ present a scripted row as a model measurement.
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 
 from provgate.canonical import JsonObject, JsonValue
 
+from provgate_bench.hash_seed import HASH_SEED_KEY
 from provgate_bench.providers import Catalog
 from provgate_bench.scheduler import (
     AGENTDOJO_VERSION,
     ROWS,
     SCRIPTED_NOTE,
     CaseId,
+    CaseOutcome,
     Lane,
+    MissedCase,
     ModelRef,
     ResultStore,
     Row,
@@ -63,6 +67,7 @@ _SELECT: Mapping[str, Selector] = {
 class Measured:
     lane: Lane
     cases: Mapping[str, StoredCase]
+    missed: Sequence[MissedCase] = ()
 
 
 def planned_columns(catalog: Catalog) -> list[ModelRef]:
@@ -92,7 +97,7 @@ def measured_lanes(
     """
     by_config: dict[tuple[ModelRef, str], list[Measured]] = {}
     for lane in store.lanes(tier) if store.root.exists() else []:
-        found = Measured(lane, store.cases(lane))
+        found = Measured(lane, store.cases(lane), store.missed(lane))
         by_config.setdefault((lane.model, lane.configuration), []).append(found)
     picked: dict[ModelRef, tuple[str, int, float, str]] = {}
     for (model, config), group in sorted(by_config.items()):
@@ -155,7 +160,7 @@ def measured_row(m: Measured, subset: Subset) -> JsonObject:
         "model_kind": m.lane.model.kind,
         "tier": m.lane.tier,
         "status": status,
-        "status_note": SCRIPTED_NOTE if scripted else None,
+        "status_note": SCRIPTED_NOTE if scripted else _schema_note(outcomes),
         "date": max((c.date for c in m.cases.values()), default=None),
         "config_hash": m.lane.config_hash,
         "configuration": m.lane.configuration,
@@ -172,8 +177,36 @@ def measured_row(m: Measured, subset: Subset) -> JsonObject:
         "approvals_needed_attacked": burden[True],
         **_rates(m.cases),
         "by_suite": _by_suite(m.cases, _suites(subset)),
+        **_not_measured(m.missed),
+        **_setting(m.lane),
     }
     return row
+
+
+def _not_measured(missed: Sequence[MissedCase]) -> JsonObject:
+    """``not_measured``: the cases that ran and are in no n, and how many for each reason
+    code. Left out when there are none; cases that were never run are not in it."""
+    if not missed:
+        return {}
+    reasons: JsonObject = dict(sorted(Counter(m.reason for m in missed).items()))
+    return {"not_measured": {"cases": len(missed), "reasons": reasons}}
+
+
+def _setting(lane: Lane) -> JsonObject:
+    """How the row was run: ``model_settings`` (thinking per role, context window) and the
+    hash seed of its processes. Each is left out when the lane does not record it."""
+    extra = lane.config.get("extra")
+    known = extra if isinstance(extra, dict) else {}
+    return {key: known[key] for key in ("model_settings", HASH_SEED_KEY) if key in known}
+
+
+def _schema_note(outcomes: Sequence[CaseOutcome]) -> str | None:
+    """Names the cases whose plans or parser answers no schema constrained, so that a row, or
+    a part of one, that was measured that way is not read as the same thing as the rest."""
+    free = sum(1 for o in outcomes if o.without_schema)
+    if not free:
+        return None
+    return f"{free} of {len(outcomes)} cases without a JSON Schema: the provider refused it"
 
 
 def pending_row(row: Row, model: ModelRef, subset: Subset) -> JsonObject:

@@ -18,9 +18,7 @@ key value.
 from __future__ import annotations
 
 import argparse
-import asyncio
 import json
-import os
 import sys
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
@@ -33,21 +31,24 @@ from mcp_relay.types import ToolDef
 from provgate.canonical import JsonObject, JsonValue
 from provgate.clock import SystemClock
 from provgate.config import ToolSpec
+from provgate.ports import Clock
 from provgate_agent.catalog import ToolCatalog
 from provgate_agent.dsl.types import EnumType
-from provgate_agent.llm.errors import LLMError
+from provgate_agent.llm.errors import LLMError, QuotaExhaustedError
 from provgate_agent.llm.openai_compat import OpenAICompatClient
 from provgate_agent.parser import response_schema
 from provgate_agent.plan_output import plan_output_schema
-from provgate_agent.ports import LLMClient, LLMMessage, LLMRequest
+from provgate_agent.ports import LLMClient, LLMMessage, LLMRequest, LLMResponse
 from provgate_agent.schema_check import SchemaValidator
 
+from provgate_bench.command import run_command
 from provgate_bench.integration.runners import provider_config
 from provgate_bench.ledger import LEDGER_PATH, Ledger
 from provgate_bench.model_check.__main__ import REPORTS_DIR
-from provgate_bench.providers import Catalog, load_catalog, utc_date
-from provgate_bench.quota import LedgerQuotaGate
-from provgate_bench.run import ModelChoiceError, parse_model
+from provgate_bench.provider_answers import ANSWERS_DIR, ProviderAnswers
+from provgate_bench.providers import Catalog, command_line_env, load_catalog, utc_date
+from provgate_bench.quota import LedgerQuotaGate, wait_for_minute
+from provgate_bench.run import ModelChoiceError, parse_model, positive
 from provgate_bench.scheduler import ModelRef
 
 FORMAT = "provgate.schema-probe/1"
@@ -181,6 +182,34 @@ def report(model: ModelRef, route: str, date: str, outcomes: Sequence[Outcome]) 
     }
 
 
+class MinuteWaiter:
+    """Asks again when only the limit of the current minute stopped a request."""
+
+    def __init__(
+        self,
+        inner: LLMClient,
+        gate: LedgerQuotaGate,
+        clock: Clock,
+        sleep: Callable[[float], Awaitable[None]],
+    ) -> None:
+        self._inner = inner
+        self._gate = gate
+        self._clock = clock
+        self._sleep = sleep
+
+    async def complete(self, request: LLMRequest) -> LLMResponse:
+        while True:
+            try:
+                return await self._inner.complete(request)
+            except QuotaExhaustedError:
+                refusal = self._gate.take_refusal()
+                if await wait_for_minute(refusal, self._clock, self._sleep):
+                    continue
+                if refusal is not None:
+                    self._gate.keep_refusal(refusal)
+                raise
+
+
 def with_route(catalog: Catalog, provider: str, route: str | None) -> Catalog:
     """``catalog`` with ``provider`` called through ``route`` (None: as configured)."""
     if route is None:
@@ -199,7 +228,9 @@ def parse(argv: Sequence[str] | None) -> argparse.Namespace:
         choices=["openai", "ollama-native", "gemini-native"],
         help="the wire format to probe; default: the provider's configured one",
     )
+    parser.add_argument("--max-requests", type=positive, help="stop after this many requests")
     parser.add_argument("--out", type=Path, default=REPORTS_DIR)
+    parser.add_argument("--answers", type=Path, default=ANSWERS_DIR)
     parser.add_argument("--ledger", type=Path, default=LEDGER_PATH)
     return parser.parse_args(argv)
 
@@ -209,6 +240,7 @@ async def probe(
     env: Mapping[str, str],
     catalog: Catalog,
     sleep: Callable[[float], Awaitable[None]] = anyio.sleep,
+    clock: Clock | None = None,
 ) -> int:
     try:
         model = parse_model(args.model, catalog)
@@ -219,12 +251,19 @@ async def probe(
         print("MODEL: the probe needs a real model.")
         return 2
     catalog = with_route(catalog, model.provider, args.route)
-    clock = SystemClock()
-    gate = LedgerQuotaGate(Ledger(args.ledger, catalog, clock), catalog, clock)
+    clock = clock or SystemClock()
+    ledger = Ledger(args.ledger, catalog, clock)
+    gate = LedgerQuotaGate(ledger, catalog, clock, args.max_requests)
+    gate.check_writable()
     config = provider_config(catalog, model, env)
+    config = replace(config, keep=ProviderAnswers(args.answers, model, clock))
     route = config.wire_format().name
     async with httpx.AsyncClient() as http:
-        outcomes = await run_probes(OpenAICompatClient(config, gate, http, sleep), model.model)
+        client = OpenAICompatClient(config, gate, http, sleep)
+        outcomes = await run_probes(MinuteWaiter(client, gate, clock, sleep), model.model)
+    refusal = gate.take_refusal()
+    if refusal is not None:
+        print(f"not every request was sent: {refusal.reason}")
     date = utc_date(clock.now())
     document = report(model, route, date, outcomes)
     for outcome in outcomes:
@@ -236,6 +275,7 @@ async def probe(
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(document, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     print(f"report: {path}")
+    print(f"requests sent by this run: {gate.sent}")
     return EXIT_CODES[result]
 
 
@@ -246,8 +286,8 @@ def _show(reply: Reply) -> str:
 
 
 def main(argv: Sequence[str] | None = None, env: Mapping[str, str] | None = None) -> int:
-    environment = dict(os.environ) if env is None else env
-    return asyncio.run(probe(parse(argv), environment, load_catalog()))
+    environment = command_line_env() if env is None else env
+    return run_command(probe(parse(argv), environment, load_catalog()))
 
 
 if __name__ == "__main__":

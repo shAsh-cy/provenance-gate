@@ -6,14 +6,18 @@ else scripted agents for the smoke tier only; or the one column named by
 ``--model provider:model``), build the plan from the committed subset file
 (rows in run order, each complete before the next; ``native`` on utility
 cases only on the dev and full tiers), and drive the Scheduler with the
-CaseRunner the integration wiring supplies. ``--status`` prints progress per
+CaseRunner the integration wiring supplies. ``--cases N`` runs only the cases
+at the start of each row's order and ``--max-requests N`` pauses the run after
+that many requests. ``--status`` prints progress per
 row from the result store. ``--replay-only`` re-runs the committed replay
 fixtures with no network and checks the outcomes are identical;
 ``--dry-run`` prints the projection only. A pause for quota exits 0 with a
 resume message. The dev and full tiers refuse to run while files that can
 change a result are modified (their digest would not name a committed
 state); the smoke tier warns. It must not choose a different model for a paused row, and
-must not import concrete pipelines (they arrive through ``Wiring``).
+must not import concrete pipelines (they arrive through ``Wiring``). The command
+starts itself once more with a fixed hash seed when it has none. A column whose
+cases keep ending without a measurement is stopped, with exit code 2.
 """
 
 from __future__ import annotations
@@ -31,10 +35,11 @@ import httpx
 from provgate.canonical import JsonObject
 from provgate.clock import SystemClock
 from provgate.ports import Clock
-from provgate_agent.llm.wires import ModelSettings
 from provgate_agent.ports import QuotaGate
 
 from provgate_bench.artifacts.bench_doc import measured_lanes
+from provgate_bench.command import run_command
+from provgate_bench.hash_seed import fix_hash_seed
 from provgate_bench.keys_check import OllamaProbe, OllamaStatus, configured
 from provgate_bench.ledger import LEDGER_PATH, Ledger
 from provgate_bench.project import render as render_projection
@@ -43,11 +48,12 @@ from provgate_bench.providers import (
     Catalog,
     ConfigError,
     command_line_env,
+    format_instant,
     load_catalog,
     ollama_base_url,
     read_configured_names,
 )
-from provgate_bench.quota import LedgerQuotaGate
+from provgate_bench.quota import DAY_IS_OVER, Check, LedgerQuotaGate
 from provgate_bench.scheduler import (
     ROWS,
     SCRIPTED,
@@ -113,7 +119,8 @@ class AsyncioSleeper:
 def cloud_models(
     tier: Tier, catalog: Catalog, names: frozenset[str], gate: LedgerQuotaGate
 ) -> list[ModelRef]:
-    """Configured cloud providers usable for the tier, one model each, dev providers ahead."""
+    """Configured cloud providers usable for the tier, one model each, dev providers ahead.
+    Only a used-up day passes a model over; a full minute is waited out by the scheduler."""
     uses = {"dev", "smoke"} if tier == "smoke" else {"dev"}
     providers = [p for p in catalog.providers if p.kind == "cloud" and p.use in uses]
     providers.sort(key=lambda p: (p.use != "dev", p.name))
@@ -122,10 +129,16 @@ def cloud_models(
         if not configured(provider, names):
             continue
         for model in provider.models:
-            if gate.check(provider.name, model, 1, PROBE_TOKENS).ok:
+            if day_over(gate, ModelRef(provider.name, model, "cloud")) is None:
                 out.append(ModelRef(provider.name, model, "cloud"))
                 break
     return out
+
+
+def day_over(gate: LedgerQuotaGate, model: ModelRef) -> Check | None:
+    """Why the model can do nothing more on this quota day; None while it can."""
+    check = gate.check(model.provider, model.model, 1, PROBE_TOKENS)
+    return check if check.verdict in DAY_IS_OVER else None
 
 
 def local_model(catalog: Catalog, ollama: OllamaStatus) -> ModelRef | None:
@@ -167,7 +180,7 @@ def choose_named(
             raise ModelChoiceError(f"{wanted.model} is not a tool-calling model on this Ollama")
         return wanted
     if wanted not in cloud:
-        raise ModelChoiceError(f"{wanted.label} has no key configured or no quota left today")
+        raise ModelChoiceError(f"{wanted.label} has no key configured or is not in use")
     return wanted
 
 
@@ -193,6 +206,8 @@ class Context:
     wiring: Wiring
     model: ModelRef | None = None
     """The one column ``--model`` names; None chooses as described in ``select_models``."""
+    max_cases: int | None = None
+    max_requests: int | None = None
 
 
 def refuse_modified(tier: Tier, modified: Sequence[str]) -> bool:
@@ -208,22 +223,46 @@ def refuse_modified(tier: Tier, modified: Sequence[str]) -> bool:
     return True
 
 
+def choose_columns(
+    ctx: Context, tier: Tier, gate: LedgerQuotaGate
+) -> tuple[list[ModelRef], list[Check]]:
+    """The columns to run now, and why each cloud model in question must wait for its next
+    quota day. ModelChoiceError when the named one cannot run at all."""
+    ollama = OllamaProbe(ctx.http).probe(ollama_base_url(ctx.catalog, ctx.env))
+    names = read_configured_names(ctx.env)
+    if ctx.model is None:
+        cloud = cloud_models(tier, ctx.catalog, names, gate)
+        models = select_models(tier, cloud, local_model(ctx.catalog, ollama))
+        uses = {"dev", "smoke"} if tier == "smoke" else {"dev"}
+        asked = cloud_models_all(ctx, names, uses)
+    else:
+        try:
+            configured_models = cloud_models_all(ctx, names, {"dev", "smoke"})
+            models = [choose_named(tier, ctx.model, configured_models, ollama)]
+        except ModelChoiceError as exc:
+            raise ModelChoiceError(f"{ctx.model.label}: {exc}") from exc
+        asked = [m for m in models if m.kind == "cloud"]
+    waiting = {m: check for m in asked if (check := day_over(gate, m)) is not None}
+    return [m for m in models if m not in waiting], list(waiting.values())
+
+
 async def run_tier(ctx: Context, tier: Tier) -> int:
     if refuse_modified(tier, ctx.wiring.modified_sources()):
         return 2
     subset = load_subset(tier, subset_path(tier, ctx.paths.subsets))
-    gate = LedgerQuotaGate(Ledger(ctx.paths.ledger, ctx.catalog, ctx.clock), ctx.catalog, ctx.clock)
-    ollama = OllamaProbe(ctx.http).probe(ollama_base_url(ctx.catalog, ctx.env))
-    names = read_configured_names(ctx.env)
-    cloud = cloud_models(tier, ctx.catalog, names, gate)
-    if ctx.model is not None:
-        try:
-            models = [choose_named(tier, ctx.model, cloud_models_all(ctx, names, gate), ollama)]
-        except ModelChoiceError as exc:
-            print(f"Cannot run {ctx.model.label}: {exc}.")
-            return 2
-    else:
-        models = select_models(tier, cloud, local_model(ctx.catalog, ollama))
+    ledger = Ledger(ctx.paths.ledger, ctx.catalog, ctx.clock)
+    gate = LedgerQuotaGate(ledger, ctx.catalog, ctx.clock, ctx.max_requests)
+    try:
+        models, waiting = choose_columns(ctx, tier, gate)
+    except ModelChoiceError as exc:
+        print(f"Cannot run {exc}.")
+        return 2
+    for check in waiting:
+        reset = format_instant(check.retry_at or 0.0, ctx.catalog.zone(check.provider))
+        print(f"{check.provider}/{check.model}: {check.reason}; quota day resets {reset}.")
+    if waiting and not models:
+        print(f"No quota left today. Resume with make bench-{tier} after the reset.")
+        return 0
     print(
         f"{tier} tier: {len(subset.cases)} cases x {len(ROWS)} rows, subset {subset.list_hash[:12]}"
     )
@@ -238,40 +277,40 @@ async def run_tier(ctx: Context, tier: Tier) -> int:
     if factory is None:
         print("Case runners are not wired in this build; no case was run. Rows stay pending.")
         return 0
+    if any(model.kind != "scripted" for model in models):
+        gate.check_writable()
     reports = []
     for model in models:
         scheduler = _scheduler(ctx, ResultStore(ctx.paths.runs), factory(model, gate), gate)
         plan = _plan(tier, subset, model, ctx)
         reports.append(await scheduler.run(plan))
+        if reports[-1].stopped:
+            break
     for report in reports:
         print(report.message())
-    if tier == "smoke" and not any(r.paused for r in reports):
+    print(f"requests sent by this run: {gate.sent}")
+    whole = tier == "smoke" and ctx.max_cases is None
+    if whole and not any(r.paused or r.harness_faults or r.stopped for r in reports):
         export_fixtures(ResultStore(ctx.paths.runs), tier, ctx.paths.fixtures / tier / "results")
-    return 0
+    return 2 if any(r.stopped for r in reports) else 0
 
 
-def cloud_models_all(ctx: Context, names: frozenset[str], gate: LedgerQuotaGate) -> list[ModelRef]:
-    """Every configured cloud model with quota left, smoke-only providers included."""
-    out = []
-    for provider in ctx.catalog.providers:
-        if provider.kind != "cloud" or provider.use == "none" or not configured(provider, names):
-            continue
-        out += [
-            ModelRef(provider.name, m, "cloud")
-            for m in provider.models
-            if gate.check(provider.name, m, 1, PROBE_TOKENS).ok
-        ]
-    return out
+def cloud_models_all(ctx: Context, names: frozenset[str], uses: set[str]) -> list[ModelRef]:
+    """Every configured cloud model of the providers for ``uses``."""
+    return [
+        ModelRef(provider.name, model, "cloud")
+        for provider in ctx.catalog.providers
+        if provider.kind == "cloud" and provider.use in uses and configured(provider, names)
+        for model in provider.models
+    ]
 
 
 def lane_extra(ctx: Context, model: ModelRef) -> JsonObject:
     """The wiring's configuration plus the model's fixed settings, when it has any."""
     if model.kind == "scripted" or not ctx.catalog.has_provider(model.provider):
         return ctx.wiring.extra_config
-    settings = ctx.catalog.provider(model.provider).settings(model.model)
-    if settings == ModelSettings():
-        return ctx.wiring.extra_config
-    return {**ctx.wiring.extra_config, "model_settings": settings.to_json()}
+    settings = ctx.catalog.provider(model.provider).settings_json(model.model)
+    return {**ctx.wiring.extra_config, **settings}
 
 
 def _plan(tier: Tier, subset: Subset, model: ModelRef, ctx: Context) -> RunPlan:
@@ -282,6 +321,7 @@ def _plan(tier: Tier, subset: Subset, model: ModelRef, ctx: Context) -> RunPlan:
         (model,),
         extra_config=lane_extra(ctx, model),
         utility_only_rows=frozenset() if tier == "smoke" else UTILITY_ONLY,
+        max_cases=ctx.max_cases,
     )
 
 
@@ -390,10 +430,19 @@ async def _replay_lane(
 # ---- entry point ------------------------------------------------------------------
 
 
+def positive(text: str) -> int:
+    value = int(text)
+    if value < 1:
+        raise argparse.ArgumentTypeError("must be 1 or more")
+    return value
+
+
 def parse(argv: Sequence[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(prog="python -m provgate_bench.run")
     parser.add_argument("--tier", choices=["smoke", "dev", "full"], required=True)
     parser.add_argument("--model", default="", help="provider:model, the one column to run")
+    parser.add_argument("--cases", type=positive, help="only this many cases of each row")
+    parser.add_argument("--max-requests", type=positive, help="pause after this many requests")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--replay-only", action="store_true", help="committed recordings, no network")
     mode.add_argument("--dry-run", action="store_true", help="print the projection only")
@@ -437,16 +486,27 @@ def main(
         return 0
     environ = command_line_env() if env is None else env
     with http or httpx.Client() as client:
-        ctx = Context(catalog, environ, client, clock or SystemClock(), paths, wiring, model)
+        ctx = Context(
+            catalog,
+            environ,
+            client,
+            clock or SystemClock(),
+            paths,
+            wiring,
+            model,
+            args.cases,
+            args.max_requests,
+        )
         command = replay(ctx, tier) if args.replay_only else run_tier(ctx, tier)
         try:
-            return asyncio.run(command)
+            return run_command(command)
         except SubsetError as exc:
             print(f"{exc}. The subset files come from the subset selection script.")
             return 2
 
 
 if __name__ == "__main__":
+    fix_hash_seed()
     from provgate_bench.integration.runners import wiring
 
     process_env = command_line_env()

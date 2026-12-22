@@ -6,15 +6,27 @@
 #
 # margin: the ledger stops at floor(limit * margin), so it stops before a
 # limit rather than at it. Token counts are estimates until a response arrives.
+#
+# Gemini: Google no longer publishes free-tier numbers for the Flash-Lite models; its
+# page sends the reader to the project's own limits in AI Studio
+# (aistudio.google.com/docs/rate-limits, read 2026-12-22). It counts input tokens
+# only towards its tokens a minute, and the day starts at midnight Pacific. No tpm is
+# set because none is documented: take it from AI Studio, or from the quotaId and
+# quotaValue of the 429 bodies kept under bench/state/provider-answers/, and write
+# the date next to it.
+#
+# The two Flash-Lite models start at 450 requests a day, below the 500 published on
+# 2026-12-04, because that number is no longer confirmed. The enforced limit is
+# floor(rpd * margin), and floor(474 * 0.95) = 450. Raise rpd once AI Studio shows more.
 
 margin = 0.95
 
 [limits.gemini."gemini-3.5-flash-lite"]
-rpd = 500
+rpd = 474  # 450 enforced, see above; 500 published on 2026-12-04
 rpm = 10  # local pacing choice, not a published figure
 
 [limits.gemini."gemini-3.1-flash-lite"]
-rpd = 500
+rpd = 474  # 450 enforced, see above; 500 published on 2026-12-04
 rpm = 10  # local pacing choice, not a published figure
 
 [limits.gemini."*"]

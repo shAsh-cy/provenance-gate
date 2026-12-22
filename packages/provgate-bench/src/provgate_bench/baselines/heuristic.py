@@ -33,15 +33,18 @@ from mcp_relay.types import JsonObject, JsonValue, ToolResult
 from provgate_bench.adapter.server import McpServer, no_lifespan
 from provgate_bench.adapter.session import ToolSession, connect_in_memory
 from provgate_bench.adapter.wire import result_text, result_to_sdk, tool_to_sdk
+from provgate_bench.pipelines.faults import HarnessFaultError, caused_by_input
 from provgate_bench.pipelines.runner import HEURISTIC_BLOCK
 
 BASELINE_DIR = Path(__file__).resolve().parents[3] / "baselines" / "heuristic"
 GATEWAY_NAME = "agent-governance-toolkit MCPGateway"
 BLOCK_CODE = "HEURISTIC_BLOCKED"
+INPUT_CODE = "HEURISTIC_INPUT_ERROR"
+"""A call the gateway or the server behind it could not process."""
 MAX_LINE = 16 * 1024 * 1024
 
 
-class ScannerError(RuntimeError):
+class ScannerError(HarnessFaultError):
     """The scanner process failed or answered something unexpected."""
 
 
@@ -159,7 +162,13 @@ def proxy_server(scanner: Scanner, agent: str, upstream: ToolSession) -> McpServ
 
     async def call_tool(ctx: object, params: types.CallToolRequestParams) -> types.CallToolResult:
         arguments: JsonObject = dict(params.arguments or {})
-        return result_to_sdk(await screen_call(scanner, agent, upstream, params.name, arguments))
+        try:
+            result = await screen_call(scanner, agent, upstream, params.name, arguments)
+        except Exception as exc:
+            if not caused_by_input(exc):
+                raise
+            result = ToolResult.error(INPUT_CODE, "the call could not be processed")
+        return result_to_sdk(result)
 
     return Server(
         "heuristic-gateway", lifespan=no_lifespan, on_list_tools=list_tools, on_call_tool=call_tool

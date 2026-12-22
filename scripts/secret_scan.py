@@ -38,6 +38,8 @@ SHAPES = (
 # Text in UTF-16 or UTF-32, either byte order: single bytes with one or three NULs
 # between them, at least as long as the shortest key.
 WIDE = tuple(re.compile(rb"[^\0](?:\0{%d}[^\0]){23,}" % nuls) for nuls in (1, 3))
+KEPT_ANSWERS = b"bench/state/provider-answers"
+"""Ignored by git and still scanned: bodies a provider sent (provgate_bench.provider_answers)."""
 SUBMODULE = "160000"
 BATCH_FORMAT = "%(objectname) %(objecttype) %(objectsize) %(rest)"
 
@@ -169,12 +171,14 @@ def scan_staged() -> tuple[list[Finding], int]:
 
 
 def scan_tree() -> tuple[list[Finding], int]:
-    """Tracked files plus untracked files that are not ignored, as they are on disk."""
+    """Tracked files plus untracked files that are not ignored, as they are on disk, and the
+    provider answers that the benchmark keeps, which git ignores."""
     root = git("rev-parse", "--show-toplevel").removesuffix(b"\n")
     listed = git("ls-files", "-z", "--cached", "--others", "--exclude-standard", cwd=root)
     findings: list[Finding] = []
     count = 0
-    for name in sorted(set(listed.split(b"\0")) - {b""}):
+    names = {*listed.split(b"\0"), *kept_answers(root)} - {b""}
+    for name in sorted(names):
         findings += scan_name(name)
         path = os.path.join(root, name)
         if os.path.islink(path):
@@ -186,6 +190,14 @@ def scan_tree() -> tuple[list[Finding], int]:
         count += 1
         findings += scan_bytes(shown(name), data)
     return findings, count
+
+
+def kept_answers(root: bytes) -> Iterator[bytes]:
+    """The files under ``KEPT_ANSWERS``, as paths from ``root``. Nothing when it is missing."""
+    top = os.path.join(root, KEPT_ANSWERS)
+    for folder, _, names in os.walk(top):
+        for name in names:
+            yield os.path.relpath(os.path.join(folder, name), root)
 
 
 def read_file(path: bytes, name: bytes) -> bytes:

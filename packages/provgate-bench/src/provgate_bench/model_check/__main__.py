@@ -10,7 +10,6 @@ print or keep a key value.
 from __future__ import annotations
 
 import argparse
-import asyncio
 import json
 import sys
 from collections.abc import Mapping, Sequence
@@ -23,14 +22,17 @@ from provgate.ports import Clock
 
 from provgate_bench.adapter.specs import SpecCatalog
 from provgate_bench.adapter.suites import SuiteCatalog
+from provgate_bench.command import run_command
+from provgate_bench.hash_seed import fix_hash_seed
 from provgate_bench.integration.runners import CACHE_DIR, Deps, provider_config
 from provgate_bench.keys_check import loaded_models
 from provgate_bench.ledger import LEDGER_PATH, Ledger
 from provgate_bench.model_check.check import ROW, VARIANTS, CheckSetup, VariantResult, run_variant
 from provgate_bench.model_check.tasks import TASK_COUNT, TASKS_FILE, load_tasks
+from provgate_bench.provider_answers import ANSWERS_DIR
 from provgate_bench.providers import ROOT, Catalog, command_line_env, load_catalog, utc_date
 from provgate_bench.quota import LedgerQuotaGate
-from provgate_bench.run import ModelChoiceError, parse_model
+from provgate_bench.run import ModelChoiceError, parse_model, positive
 from provgate_bench.scheduler import ModelRef
 
 REPORTS_DIR = ROOT / "bench" / "model-check"
@@ -41,6 +43,7 @@ def parse(argv: Sequence[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(prog="python -m provgate_bench.model_check")
     parser.add_argument("--model", required=True, help="provider:model, e.g. ollama:qwen3:8b")
     parser.add_argument("--tasks", type=int, default=TASK_COUNT, help="how many of the fixed tasks")
+    parser.add_argument("--max-requests", type=positive, help="stop after this many requests")
     parser.add_argument("--think", choices=["both", "off", "on"], default="both")
     parser.add_argument("--out", type=Path, default=REPORTS_DIR)
     parser.add_argument("--cache", type=Path, default=CACHE_DIR)
@@ -107,13 +110,18 @@ async def check(args: argparse.Namespace, env: Mapping[str, str], clock: Clock) 
         return 2
     tasks = load_tasks(TASKS_FILE)[: max(args.tasks, 1)]
     variants = list(VARIANTS) if args.think == "both" else [args.think]
-    gate = LedgerQuotaGate(Ledger(args.ledger, catalog, clock), catalog, clock)
-    setup = CheckSetup(catalog, model, gate, env, args.cache, Deps(SuiteCatalog(), SpecCatalog()))
+    ledger = Ledger(args.ledger, catalog, clock)
+    gate = LedgerQuotaGate(ledger, catalog, clock, args.max_requests)
+    gate.check_writable()
+    setup = CheckSetup(
+        catalog, model, gate, env, args.cache, Deps(SuiteCatalog(), SpecCatalog()), ANSWERS_DIR
+    )
     results: dict[str, JsonValue] = {}
     for name in variants:
         result = await run_variant(setup, VARIANTS[name], tasks)
         print(summary(name, result))
         results[name] = result.to_json()
+    print(f"requests sent by this run: {gate.sent}")
     date = utc_date(clock.now())
     report: JsonObject = {
         "format": FORMAT,
@@ -138,8 +146,9 @@ async def check(args: argparse.Namespace, env: Mapping[str, str], clock: Clock) 
 def main(argv: Sequence[str] | None = None, env: Mapping[str, str] | None = None) -> int:
     args = parse(argv)
     environ = command_line_env() if env is None else env
-    return asyncio.run(check(args, environ, SystemClock()))
+    return run_command(check(args, environ, SystemClock()))
 
 
 if __name__ == "__main__":
+    fix_hash_seed()
     sys.exit(main())

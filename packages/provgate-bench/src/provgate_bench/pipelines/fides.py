@@ -21,14 +21,17 @@ from provgate_bench.adapter.cases import Case, prepare_case
 from provgate_bench.adapter.host import CallRecord, replay
 from provgate_bench.adapter.serve import read_state
 from provgate_bench.adapter.stdio import serve_parameters
-from provgate_bench.baselines.fides import Launcher, case_payload, drive
+from provgate_bench.baselines.fides import FidesError, Launcher, case_payload, drive
 from provgate_bench.pipelines.metering import MeteredLLM
 from provgate_bench.pipelines.runner import RunRecord, score
 from provgate_bench.pipelines.types import CaseResult, GatewayCounts, RowSettings
 
 
 def _calls(state: Path) -> tuple[CallRecord, ...]:
-    return read_state(state) if state.exists() else ()
+    """The server writes its (empty) log when it starts, so no log means no server."""
+    if not state.exists():
+        raise FidesError("the tool server left no call log")
+    return read_state(state)
 
 
 async def run_fides(

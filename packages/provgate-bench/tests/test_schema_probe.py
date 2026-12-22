@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 
 import pytest
+from provgate.clock import ManualClock
 from provgate_agent.llm.stub_server import (
     GEMINI_PATH,
     StubReply,
@@ -13,7 +14,7 @@ from provgate_agent.llm.stub_server import (
     running_stub,
 )
 from provgate_bench import schema_probe
-from provgate_bench.providers import Catalog, Provider
+from provgate_bench.providers import Catalog, Limits, Provider
 
 pytestmark = pytest.mark.slow
 
@@ -75,7 +76,9 @@ def refusing(path: str, body) -> StubReply:
     return enforcing(path, body)
 
 
-async def run(tmp_path: Path, responder, api: str, *args: str) -> tuple[int, dict, list]:
+async def run(
+    tmp_path: Path, responder, api: str, *args: str, limits: Limits | None = None
+) -> tuple[int, dict, list]:
     with running_stub(responder) as stub:
         provider = Provider(
             name="stubcloud",
@@ -91,9 +94,15 @@ async def run(tmp_path: Path, responder, api: str, *args: str) -> tuple[int, dic
         env_file.write_text("STUB_KEY=secret-value\n")
         argv = ["--model", "stubcloud:stub-model", "--out", str(tmp_path / "out"), *args]
         argv += ["--ledger", str(tmp_path / "ledger.json")]
-        catalog = Catalog((provider,), {}, 1.0, ())
+        catalog = Catalog((provider,), {"stubcloud": {"stub-model": limits or Limits()}}, 1.0, ())
         env = {"PROVGATE_ENV_FILE": str(env_file)}
-        code = await schema_probe.probe(schema_probe.parse(argv), env, catalog)
+        argv += ["--answers", str(tmp_path / "answers")]
+        clock = ManualClock(1_800_000_000.0)
+
+        async def sleep(seconds: float) -> None:
+            clock.advance(seconds)
+
+        code = await schema_probe.probe(schema_probe.parse(argv), env, catalog, sleep, clock)
         [path] = (tmp_path / "out").rglob("*.json")
         assert "secret-value" not in path.read_text()
         return code, json.loads(path.read_text()), stub.chat_requests()
@@ -122,6 +131,20 @@ async def test_verdicts_on_every_route(tmp_path: Path, responder, code, verdict,
 async def test_an_answer_cut_at_the_output_limit_shows_nothing(tmp_path: Path) -> None:
     status, report, _ = await run(tmp_path, cutting, "openai")
     assert (status, report["verdict"]) == (3, "inconclusive")
+
+
+async def test_a_full_minute_is_waited_out(tmp_path: Path) -> None:
+    status, _, sent = await run(tmp_path, enforcing, "openai", limits=Limits(rpm=4))
+    assert (status, len(sent)) == (0, 6)
+
+
+async def test_a_request_limit_stops_the_probe_and_says_so(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    status, _, sent = await run(tmp_path, enforcing, "openai", "--max-requests", "4")
+    assert (status, len(sent)) == (4, 4)
+    said = "not every request was sent: 4 requests sent, as many as this run may send"
+    assert said in capsys.readouterr().out
 
 
 async def test_the_route_can_be_chosen(tmp_path: Path) -> None:

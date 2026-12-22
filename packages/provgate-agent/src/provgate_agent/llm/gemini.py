@@ -26,7 +26,8 @@ from provgate_agent.llm.wires import (
     ModelSettings,
     WireName,
     answered_tools,
-    declaration,
+    declarations,
+    ordered,
     read_arguments,
     read_count,
 )
@@ -35,6 +36,10 @@ from provgate_agent.ports import LLMMessage, LLMRequest, LLMResponse, LLMToolCal
 OPENAI_SUFFIX = "/openai"
 """End of the base URL of Google's OpenAI-compatible route; the native route has none."""
 FINISH_REASONS = {"STOP": "stop", "MAX_TOKENS": "length"}
+NOT_THE_MODEL = frozenset({"MISSING_THOUGHT_SIGNATURE", "PUP_LIMITED_DISABLED"})
+"""Reasons to stop that name the request (see also ``lacks_signature``) or the account. Every
+other one, also ``MALFORMED_FUNCTION_CALL``, ``MALFORMED_RESPONSE``, ``UNEXPECTED_TOOL_CALL``
+and ``SAFETY``, is an answer of the model, possibly without text or calls."""
 THINKING_LEVELS = {False: "minimal", True: "high"}
 """Gemini 3 cannot turn thinking off; ``minimal`` is its lowest documented level."""
 
@@ -60,7 +65,7 @@ class GeminiNativeWire:
         if system:
             body["systemInstruction"] = {"parts": system}
         if request.tools:
-            body["tools"] = [{"functionDeclarations": [_tool(t) for t in request.tools]}]
+            body["tools"] = [{"functionDeclarations": [_tool(f) for f in declarations(request)]}]
             if request.tool_choice == "none":
                 body["toolConfig"] = {"functionCallingConfig": {"mode": "NONE"}}
         body["generationConfig"] = _generation(request, settings.think.get(request.purpose))
@@ -70,6 +75,8 @@ class GeminiNativeWire:
         candidates = data.get("candidates")
         candidate = candidates[0] if isinstance(candidates, list) and candidates else None
         if not isinstance(candidate, dict) or "error" in data:
+            raise ProviderHTTPError(provider, HTTP_OK)
+        if candidate.get("finishReason") in NOT_THE_MODEL:
             raise ProviderHTTPError(provider, HTTP_OK)
         content = candidate.get("content")
         raw = content.get("parts") if isinstance(content, dict) else None
@@ -108,8 +115,7 @@ def _generation(request: LLMRequest, think: bool | None) -> JsonObject:
     return config
 
 
-def _tool(tool: JsonObject) -> JsonObject:
-    function = declaration(tool)
+def _tool(function: JsonObject) -> JsonObject:
     out: JsonObject = {k: function[k] for k in ("name", "description") if k in function}
     if "parameters" in function:
         out["parametersJsonSchema"] = function["parameters"]
@@ -146,7 +152,7 @@ def _model_parts(message: LLMMessage) -> list[JsonValue]:
     if message.content or not message.tool_calls:
         parts.append({"text": message.content})
     for call in message.tool_calls:
-        function: JsonObject = {"id": call.id, "name": call.name, "args": call.arguments}
+        function: JsonObject = {"id": call.id, "name": call.name, "args": ordered(call.arguments)}
         part: JsonObject = {"functionCall": function}
         if call.signature is not None:
             part["thoughtSignature"] = call.signature

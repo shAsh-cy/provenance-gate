@@ -17,6 +17,7 @@ from provgate.errors import ErrorCode
 
 from provgate_agent.dsl.ast import Plan, build_plan
 from provgate_agent.errors import StaticCheckError, pointer
+from provgate_agent.model_json import UnreadableJSONError, read_json
 from provgate_agent.schema_check import SchemaValidator
 
 SCHEMA_RESOURCE = "plan.schema.json"
@@ -39,8 +40,8 @@ class PlanLoader:
     def load_text(self, text: str) -> Plan:
         """Parse planner output. A fenced code block around the JSON is accepted."""
         try:
-            document: JsonValue = json.loads(_strip_fence(text))
-        except json.JSONDecodeError as exc:
+            document: JsonValue = read_json(_strip_fence(text))
+        except UnreadableJSONError as exc:
             raise StaticCheckError(ErrorCode.PLAN_INVALID, pointer()) from exc
         return self.load(document)
 

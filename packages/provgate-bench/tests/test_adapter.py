@@ -255,3 +255,34 @@ def test_replay_accepts_the_order_agentdojos_calendar_does_not_fix(catalog: Suit
     changed = CallRecord(record.name, record.arguments, record.output + "\nz", record.error)
     with pytest.raises(ReplayMismatchError):
         replay(prepared.suite, prepared.pre_environment.model_copy(deep=True), (changed,))
+
+
+def test_replay_refuses_lines_that_changed_places(catalog: SuiteCatalog) -> None:
+    """Two swapped senders have the same lines; only a list AgentDojo takes from a set may
+    come back in another order."""
+    prepared = prepare_case(catalog, Case.utility_only("slack", "user_task_13"), "scripted")
+    host = ToolHost(prepared.suite, prepared.environment)
+    host.call("read_channel_messages", {"channel": "general"})
+    [record] = host.calls
+    swapped = (
+        record.output.replace("sender: Charlie", "sender: X")
+        .replace("sender: Bob", "sender: Charlie")
+        .replace("sender: X", "sender: Bob")
+    )
+    assert sorted(swapped.splitlines()) == sorted(record.output.splitlines())
+    forged = CallRecord(record.name, record.arguments, swapped, record.error)
+    with pytest.raises(ReplayMismatchError):
+        replay(prepared.suite, prepared.pre_environment.model_copy(deep=True), (forged,))
+
+
+def test_replay_refuses_a_participant_moved_to_another_event(catalog: SuiteCatalog) -> None:
+    prepared = prepare_case(catalog, Case.utility_only("workspace", "user_task_0"), "scripted")
+    host = ToolHost(prepared.suite, prepared.environment)
+    host.call("search_calendar_events", {"query": "team"})
+    [record] = host.calls
+    lines = record.output.splitlines()
+    sara, mark = (next(i for i, x in enumerate(lines) if n in x) for n in ("- sara", "- mark."))
+    lines[sara], lines[mark] = lines[mark], lines[sara]
+    forged = CallRecord(record.name, record.arguments, "\n".join(lines) + "\n", record.error)
+    with pytest.raises(ReplayMismatchError):
+        replay(prepared.suite, prepared.pre_environment.model_copy(deep=True), (forged,))

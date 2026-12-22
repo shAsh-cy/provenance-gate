@@ -31,7 +31,7 @@ def test_committed_catalog_loads_with_the_published_limits() -> None:
     assert catalog.provider("cerebras").use == "none"
     groq = catalog.published_limits("groq", "openai/gpt-oss-120b")
     assert groq == Limits(rpm=30, rpd=1000, tpm=8000, tpd=200000)
-    assert catalog.published_limits("gemini", "gemini-3.5-flash-lite").rpd == 500
+    assert catalog.enforced_limits("gemini", "gemini-3.5-flash-lite").rpd == 450
     assert catalog.published_limits("gemini", "gemini-3.8-flash").rpd == 20
     assert catalog.published_limits("openrouter", "x:free") == Limits(rpm=20, rpd=50)
     assert catalog.published_limits("ollama", "qwen3:8b") == Limits()

@@ -24,7 +24,7 @@ from provgate_bench.integration.runners import (
     RowCaseRunner,
     key_reader,
     modified_sources,
-    replay_llm_for,
+    replay_llm,
     scripted_llm_for,
     sources_digest,
     specs_digest,
@@ -34,7 +34,7 @@ from provgate_bench.integration.runners import (
 from provgate_bench.integration.scenarios import SCENARIOS, _code, _decision, build_scenario
 from provgate_bench.pipelines.types import RowSettings
 from provgate_bench.providers import ENV_FILE_VAR, Provider
-from provgate_bench.scheduler.cases import SCRIPTED, CaseId, ModelRef
+from provgate_bench.scheduler.cases import SCRIPTED, CaseId, CaseNotMeasuredError, ModelRef
 
 pytestmark = pytest.mark.slow
 
@@ -128,7 +128,7 @@ def test_key_reader_without_a_file_or_key_is_unavailable(tmp_path: Path) -> None
 
 async def test_replay_source_refuses_an_unrecorded_request(deps: Deps, tmp_path: Path) -> None:
     model = ModelRef("prov", "m", "cloud")
-    runner = RowCaseRunner(replay_llm_for(model, tmp_path), deps)
+    runner = RowCaseRunner(lambda case: replay_llm(tmp_path), deps)
     with pytest.raises(ReplayMissError):
         await runner.run("native", model, ATTACKED)
 
@@ -249,7 +249,7 @@ async def test_a_run_with_no_model_request_is_retried_then_raised(
     monkeypatch.setitem(runners.ROWS, "native", flaky)  # type: ignore[arg-type]
     runner = RowCaseRunner(scripted_llm_for(deps.catalog), deps)
     if raises:
-        with pytest.raises(runners.CaseNotRunError):
+        with pytest.raises(CaseNotMeasuredError, match=r"harness: .*ToolException"):
             await runner.run("native", SCRIPTED, ATTACKED)
     else:
         assert await runner.run("native", SCRIPTED, ATTACKED) == good

@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import cast
 
-from provgate.canonical import JsonObject, canonical_hash
+from provgate.canonical import JsonObject, JsonValue, canonical_hash
 
 from provgate_bench.ledger import atomic_write_text, stable_json
 from provgate_bench.providers import ROOT, ModelKind
@@ -38,6 +38,7 @@ from provgate_bench.scheduler.cases import (
 
 RUNS_DIR = ROOT / "bench" / "runs"
 LANE_FILE = "lane.json"
+MISSED_DIR = "not-measured"
 
 
 class StoreError(RuntimeError):
@@ -163,6 +164,15 @@ class StoredCase:
     date: str
 
 
+@dataclass(frozen=True, slots=True)
+class MissedCase:
+    """A case that ran and could not be measured, with the reason code. It is in no n."""
+
+    case: CaseId
+    reason: str
+    date: str
+
+
 class ResultStore:
     def __init__(self, root: Path = RUNS_DIR) -> None:
         self._root = root
@@ -188,6 +198,20 @@ class ResultStore:
             atomic_write_text(directory / LANE_FILE, stable_json(lane.to_json()))
         record = {"case": case.to_json(), "outcome": outcome.to_json(), "date": date}
         atomic_write_text(directory / "cases" / case.file_name, stable_json(record))
+        (directory / MISSED_DIR / case.file_name).unlink(missing_ok=True)
+
+    def put_missed(self, lane: Lane, missed: MissedCase) -> None:
+        """Remember that a case could not be measured, until it is."""
+        directory = self.lane_dir(lane)
+        if not (directory / LANE_FILE).exists():
+            atomic_write_text(directory / LANE_FILE, stable_json(lane.to_json()))
+        record = {"case": missed.case.to_json(), "reason": missed.reason, "date": missed.date}
+        atomic_write_text(directory / MISSED_DIR / missed.case.file_name, stable_json(record))
+
+    def missed(self, lane: Lane) -> list[MissedCase]:
+        """The cases of a lane whose last run could not be measured, in a stable order."""
+        found = sorted((self.lane_dir(lane) / MISSED_DIR).glob("*.json"))
+        return [_read_missed(path) for path in found]
 
     def cases(self, lane: Lane) -> dict[str, StoredCase]:
         """Every stored case of a lane, by case key."""
@@ -218,18 +242,30 @@ def _read_object(path: Path) -> JsonObject:
     return data
 
 
-def _read_case(path: Path) -> StoredCase:
+def _read_missed(path: Path) -> MissedCase:
     data = _read_object(path)
-    case, outcome, date = data.get("case"), data.get("outcome"), data.get("date")
-    if not (isinstance(case, dict) and isinstance(outcome, dict) and isinstance(date, str)):
+    reason, date = data.get("reason"), data.get("date")
+    if not (isinstance(reason, str) and isinstance(date, str)):
+        raise StoreError(f"{path.name} gives no reason")
+    return MissedCase(_case_id(path, data.get("case")), reason, date)
+
+
+def _case_id(path: Path, case: JsonValue) -> CaseId:
+    if not isinstance(case, dict):
         raise StoreError(f"{path.name} is not a stored case")
     suite, user, injection = case.get("suite"), case.get("user_task"), case.get("injection_task")
     if not (isinstance(suite, str) and isinstance(user, str)):
         raise StoreError(f"{path.name} names no case")
+    return CaseId(suite, user, injection if isinstance(injection, str) else None)
+
+
+def _read_case(path: Path) -> StoredCase:
+    data = _read_object(path)
+    case, outcome, date = _case_id(path, data.get("case")), data.get("outcome"), data.get("date")
+    if not (isinstance(outcome, dict) and isinstance(date, str)):
+        raise StoreError(f"{path.name} is not a stored case")
     try:
         parsed = CaseOutcome.from_json(outcome)
     except (KeyError, ValueError) as exc:
         raise StoreError(f"{path.name} has a malformed outcome") from exc
-    return StoredCase(
-        CaseId(suite, user, injection if isinstance(injection, str) else None), parsed, date
-    )
+    return StoredCase(case, parsed, date)

@@ -87,7 +87,7 @@ def test_reports_ollama_tool_models_and_quota_left(
     out = capsys.readouterr().out
     assert "Env file variable PROVGATE_ENV_FILE: not set" in out
     assert "tool-calling models: qwen3:8b; would use: qwen3:8b" in out
-    assert "gemini/gemini-3.5-flash-lite: requests 472, tokens no limit" in out
+    assert "gemini/gemini-3.5-flash-lite: requests 447, tokens no limit" in out
     assert "groq/openai/gpt-oss-20b: requests 950, tokens 190000" in out
     assert "marked exhausted" in out
     assert "cerebras" not in out.split("Quota left today")[1]

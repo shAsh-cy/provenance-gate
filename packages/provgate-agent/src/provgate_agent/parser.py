@@ -12,7 +12,6 @@ the parser tools and must not return any text it did not validate.
 
 from __future__ import annotations
 
-import json
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Protocol
@@ -21,6 +20,7 @@ from provgate.canonical import JsonObject, JsonValue, canonical_json
 from provgate.labels import Label
 
 from provgate_agent.dsl.types import OutType, conforms, json_schema, type_to_json
+from provgate_agent.model_json import UnreadableJSONError, read_json
 from provgate_agent.ports import LLMClient, LLMMessage, LLMRequest, LLMResponse, Usage
 from provgate_agent.values import Value
 
@@ -104,8 +104,8 @@ def read_value(response: LLMResponse, out_type: OutType) -> _Accepted | None:
     if response.content is None:
         return None
     try:
-        document = json.loads(response.content)
-    except json.JSONDecodeError:
+        document = read_json(response.content)
+    except UnreadableJSONError:
         return None
     if not isinstance(document, dict) or set(document) != {"value"}:
         return None

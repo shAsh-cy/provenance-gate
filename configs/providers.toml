@@ -34,7 +34,20 @@ reset = "America/Los_Angeles"
 models = ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite"]
 use = "dev"
 effort_off = "minimal"
+schema_subset = "gemini"
 note = "Model 1. Free-tier limits are per project and change without notice. Free-tier content may be used by Google (AgentDojo data is synthetic)."
+
+# Thinking is set, not left to the default. Gemini 3 cannot turn it off; off is sent
+# as reasoning_effort "minimal" (effort_off), which is also the default level of both
+# models (aistudio.google.com/docs/thinking, read 2026-12-22). The table of the
+# OpenAI-compatible route lists "minimal" for 3.1 Flash-Lite and has no column for
+# 3.5 Flash-Lite (aistudio.google.com/docs/openai, same day). Thinking tokens count
+# against the output limit of a request.
+[providers.gemini.model_settings."gemini-3.5-flash-lite"]
+think = { planner = false, parser = false, agent = false }
+
+[providers.gemini.model_settings."gemini-3.1-flash-lite"]
+think = { planner = false, parser = false, agent = false }
 
 [providers.ollama]
 kind = "local"

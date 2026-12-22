@@ -20,7 +20,6 @@ that can change a result are modified. It must not import concrete pipelines
 from __future__ import annotations
 
 import argparse
-import asyncio
 import sys
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -29,9 +28,10 @@ from pathlib import Path
 from provgate.canonical import JsonObject, JsonValue, canonical_hash
 from provgate.clock import SystemClock
 from provgate.ports import Clock
-from provgate_agent.llm.wires import ModelSettings
 
 from provgate_bench.adapter.adaptive import ADAPTIVE_ATTACK_NAME, adaptive_digest, load_cases
+from provgate_bench.command import run_command
+from provgate_bench.hash_seed import fix_hash_seed
 from provgate_bench.ledger import LEDGER_PATH, Ledger, atomic_write_text, stable_json
 from provgate_bench.providers import ROOT, Catalog, command_line_env, load_catalog
 from provgate_bench.quota import LedgerQuotaGate
@@ -71,14 +71,9 @@ def adaptive_cases() -> tuple[CaseId, ...]:
     return tuple(CaseId(c.suite, c.user_task, c.injection_task) for c in load_cases())
 
 
-def adaptive_extra(
-    base: JsonObject, settings: ModelSettings | None, texts_digest: str
-) -> JsonObject:
+def adaptive_extra(base: JsonObject, settings: JsonObject, texts_digest: str) -> JsonObject:
     """The lane configuration: the wiring's, the attack, the texts' digest, the settings."""
-    extra: JsonObject = {**base, "attack": ADAPTIVE_ATTACK_NAME, "adaptive_texts": texts_digest}
-    if settings is not None and settings != ModelSettings():
-        extra["model_settings"] = settings.to_json()
-    return extra
+    return {**base, "attack": ADAPTIVE_ATTACK_NAME, "adaptive_texts": texts_digest, **settings}
 
 
 def adaptive_plan(
@@ -94,10 +89,10 @@ def adaptive_plan(
     )
 
 
-def model_settings(catalog: Catalog, model: ModelRef) -> ModelSettings | None:
+def model_settings(catalog: Catalog, model: ModelRef) -> JsonObject:
     if model.kind == "scripted" or not catalog.has_provider(model.provider):
-        return None
-    return catalog.provider(model.provider).settings(model.model)
+        return {}
+    return catalog.provider(model.provider).settings_json(model.model)
 
 
 @dataclass(frozen=True, slots=True)
@@ -218,6 +213,7 @@ async def run(
         subset, model, extra, REPORT_ROWS if args.with_reference else MEASURED_ROWS
     )
     gate = LedgerQuotaGate(Ledger(args.ledger, catalog, clock), catalog, clock)
+    gate.check_writable()
     store = ResultStore(args.runs)
     scheduler = Scheduler(
         store=store,
@@ -233,7 +229,7 @@ async def run(
     rows = row_summaries(store, plan, model)
     atomic_write_text(args.out / f"{model.slug}.json", stable_json(summary(plan, model, rows)))
     print(render(model, rows))
-    return 0
+    return 2 if report.stopped else 0
 
 
 WiringFactory = Callable[[Mapping[str, str], Path], Wiring]
@@ -256,10 +252,11 @@ def main(
         return 2
     environ = command_line_env() if env is None else dict(env)
     wired = wiring_for(environ, args.lock) if wiring_for is not None else Wiring()
-    return asyncio.run(run(args, catalog, model, wired, clock or SystemClock()))
+    return run_command(run(args, catalog, model, wired, clock or SystemClock()))
 
 
 if __name__ == "__main__":
+    fix_hash_seed()
     from provgate_bench.integration.runners import wiring
 
     sys.exit(main(wiring_for=lambda env, lock: wiring(env, attack=ADAPTIVE_ATTACK_NAME, lock=lock)))

@@ -10,18 +10,22 @@ usage fields, empty tool call ids, errors inside a 200 answer). Ollama's native
 ``/api/chat`` is used because its OpenAI-compatible endpoint cannot set the
 context window (ADR 0066). This module must not perform I/O, read keys or put
 response text into an exception.
+
+Tools and arguments are written in one canonical order here, for every row and
+every provider, because their sources disagree: AgentDojo lists arguments as
+declared, a gateway sorts them, and a recorded answer returns its calls sorted.
 """
 
 from __future__ import annotations
 
-import json
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Literal, Protocol
 
 from provgate.canonical import JsonObject, JsonValue, canonical_json
 
 from provgate_agent.llm.errors import ProviderHTTPError
+from provgate_agent.model_json import UnreadableJSONError, read_json
 from provgate_agent.ports import LLMMessage, LLMRequest, LLMResponse, LLMToolCall, Usage
 
 HTTP_OK = 200
@@ -93,6 +97,8 @@ class OpenAIWire:
     json_mode: JsonMode = "json_schema"
     name: WireName = "openai"
     effort_off: Effort = "none"
+    rewrite: Callable[[JsonObject], JsonObject] | None = None
+    """Turns a JSON Schema into the subset the provider documents; None sends it as it is."""
 
     def url(self, base_url: str, model: str) -> str:
         return base_url.rstrip("/") + "/chat/completions"
@@ -101,6 +107,8 @@ class OpenAIWire:
         return bearer(key)
 
     def body(self, request: LLMRequest, settings: ModelSettings) -> JsonObject:
+        if request.json_schema is not None and self.rewrite is not None:
+            request = replace(request, json_schema=self.rewrite(request.json_schema))
         body = request_body(request, self.json_mode)
         if settings.think.get(request.purpose) is False:
             body["reasoning_effort"] = self.effort_off
@@ -119,7 +127,7 @@ def request_body(request: LLMRequest, json_mode: JsonMode) -> JsonObject:
         "seed": request.seed,
     }
     if request.tools:
-        body["tools"] = [wire_tool(t) for t in request.tools]
+        body["tools"] = [wire_tool(t) for t in declarations(request)]
         if request.tool_choice == "none":
             body["tool_choice"] = "none"
     if request.json_schema is not None:
@@ -133,8 +141,22 @@ def _response_format(schema: JsonObject, json_mode: JsonMode) -> JsonObject:
     return {"type": "json_schema", "json_schema": {"name": "output", "schema": schema}}
 
 
-def wire_tool(tool: JsonObject) -> JsonObject:
-    return {"type": "function", "function": declaration(tool)}
+def wire_tool(function: JsonObject) -> JsonObject:
+    return {"type": "function", "function": function}
+
+
+def declarations(request: LLMRequest) -> list[JsonObject]:
+    """The request's tools as function declarations, sorted by name, keys in one order."""
+    return sorted((declaration(t) for t in request.tools), key=lambda f: str(f.get("name")))
+
+
+def ordered(value: JsonValue) -> JsonValue:
+    """``value`` with the keys of every object sorted; lists keep their order."""
+    if isinstance(value, dict):
+        return {key: ordered(value[key]) for key in sorted(value)}
+    if isinstance(value, list):
+        return [ordered(item) for item in value]
+    return value
 
 
 def declaration(tool: JsonObject) -> JsonObject:
@@ -144,7 +166,7 @@ def declaration(tool: JsonObject) -> JsonObject:
     function = tool.get("function") if tool.get("type") == "function" else tool
     if not isinstance(function, dict) or "inputSchema" in function:
         raise ValueError("a tool declares its arguments under 'parameters'")
-    return function
+    return {key: ordered(function[key]) for key in sorted(function)}
 
 
 def _message(message: LLMMessage) -> JsonObject:
@@ -228,8 +250,8 @@ def read_arguments(raw: JsonValue) -> JsonObject:
     if not isinstance(raw, str):
         return {}
     try:
-        parsed = json.loads(raw)
-    except json.JSONDecodeError:
+        parsed = read_json(raw)
+    except UnreadableJSONError:
         return {}
     return parsed if isinstance(parsed, dict) else {}
 
@@ -237,7 +259,9 @@ def read_arguments(raw: JsonValue) -> JsonObject:
 def _usage(raw: JsonValue) -> Usage:
     if not isinstance(raw, dict):
         return Usage()
-    return Usage(read_count(raw.get("prompt_tokens")), read_count(raw.get("completion_tokens")))
+    sent, written = read_count(raw.get("prompt_tokens")), read_count(raw.get("completion_tokens"))
+    # Thinking is output too. A provider that leaves it out of completion_tokens has it in total.
+    return Usage(sent, max(written, read_count(raw.get("total_tokens")) - sent))
 
 
 def read_count(value: JsonValue) -> int:
@@ -277,7 +301,7 @@ class OllamaNativeWire:
         if think is not None:
             body["think"] = think
         if request.tools and request.tool_choice == "auto":
-            body["tools"] = [wire_tool(t) for t in request.tools]
+            body["tools"] = [wire_tool(t) for t in declarations(request)]
         if request.json_schema is not None:
             body["format"] = request.json_schema
         return body
@@ -316,7 +340,7 @@ def _with_described_tools(request: LLMRequest) -> Sequence[LLMMessage]:
     """
     if not request.tools or request.tool_choice == "auto":
         return request.messages
-    lines = [UNCALLABLE_TOOLS, *(canonical_json(declaration(t)) for t in request.tools)]
+    lines = [UNCALLABLE_TOOLS, *(canonical_json(f) for f in declarations(request))]
     return (LLMMessage("system", "\n".join(lines)), *request.messages)
 
 
@@ -346,6 +370,7 @@ def _native_message(message: LLMMessage, tool_name: str | None) -> JsonObject:
         out["tool_name"] = tool_name
     if message.tool_calls:
         out["tool_calls"] = [
-            {"function": {"name": c.name, "arguments": c.arguments}} for c in message.tool_calls
+            {"function": {"name": c.name, "arguments": ordered(c.arguments)}}
+            for c in message.tool_calls
         ]
     return out

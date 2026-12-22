@@ -79,10 +79,11 @@ CONTINUE = "Continue with the task."
 def with_open_turn(messages: Sequence[LLMMessage]) -> tuple[LLMMessage, ...]:
     """The messages, ending with a turn for the model to answer.
 
-    AgentDojo's tool filter leaves its answer as the last message. OpenAI starts a new
-    assistant turn after it; Ollama continues that message instead, and the model ended it
-    at once with no text and no call. Added here and not in a wire format, so the record
-    cache key covers it.
+    Only the ``tool_filter`` row needs it: AgentDojo's filter leaves its answer as the last
+    message. OpenAI starts a new assistant turn after it. Ollama continues that message
+    instead (measured: the model ended it at once, with no text and no call), and Groq and
+    OpenRouter document the same. The turn is added for every provider, so that the row
+    sends one conversation in every column.
     """
     if messages and messages[-1].role == "assistant":
         return (*messages, LLMMessage("user", CONTINUE))
@@ -94,10 +95,9 @@ def tool_specs(runtime: FunctionsRuntime) -> tuple[JsonObject, ...]:
 
     ``parameters`` is the key chat APIs read; under MCP's ``inputSchema`` the model never
     saw an argument name (docs/BENCHMARK.md, "Why the local model completed 1 of 28").
-    Sorted by name, as an MCP listing is, so ``native`` and ``native-mcp`` send the same
-    request for the same conversation and get the same recorded answer.
+    The wire format puts tools and arguments in one order for every row.
     """
-    return tuple(_declaration(f) for _, f in sorted(runtime.functions.items()))
+    return tuple(_declaration(f) for f in runtime.functions.values())
 
 
 def _declaration(function: Function) -> JsonObject:

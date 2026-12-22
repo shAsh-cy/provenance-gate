@@ -17,7 +17,6 @@ from provgate_agent.llm.cache import RecordReplayLLM
 from provgate_agent.llm.errors import (
     ContextExceededError,
     ProviderHTTPError,
-    ProviderResponseTooLargeError,
     ProviderTransportError,
     QuotaExhausted,
 )
@@ -62,6 +61,9 @@ class Gate:
 
     def exhausted(self, provider, model):
         self.events.append(("exhausted", provider, model))
+
+    def wait(self, provider, model, seconds):
+        self.events.append(("wait", seconds))
 
 
 @pytest.fixture
@@ -207,14 +209,16 @@ async def test_429_waits_for_retry_after_then_succeeds(stub: StubProvider) -> No
     assert llm.stats.requests_sent == 2
 
 
-async def test_long_retry_after_marks_exhausted_without_retrying(stub: StubProvider) -> None:
+async def test_a_long_retry_after_pauses_without_retrying_or_ending_the_day(
+    stub: StubProvider,
+) -> None:
     stub.queue(StubReply(429, b"{}", {"Retry-After": "3600"}))
     gate = Gate()
     llm, sleeps = make_client(stub, gate)
     with pytest.raises(QuotaExhausted):
         await llm.complete(agent_request())
     assert sleeps == []
-    assert gate.events[-1] == ("exhausted", "stub", "stub-model")
+    assert gate.events[-1] == ("wait", 3600.0)
     assert len(stub.chat_requests()) == 1
 
 
@@ -223,7 +227,7 @@ async def test_three_429s_mark_exhausted(stub: StubProvider) -> None:
     llm, sleeps = make_client(stub, backoff_seconds=(1.0, 2.0))
     with pytest.raises(QuotaExhausted):
         await llm.complete(agent_request())
-    assert sleeps == [1.0, 2.0]
+    assert sleeps == [1.0, 60.0]
 
 
 async def test_slow_answer_is_a_transport_error(stub: StubProvider) -> None:
@@ -252,7 +256,7 @@ async def test_slow_answer_within_the_timeout_is_timed(stub: StubProvider) -> No
     ],
 )
 async def test_malformed_or_error_answers_are_typed(stub: StubProvider, reply) -> None:
-    stub.queue(reply)
+    stub.queue(*[reply] * 4)
     llm, _ = make_client(stub)
     with pytest.raises(ProviderHTTPError) as info:
         await llm.complete(agent_request())
@@ -260,12 +264,15 @@ async def test_malformed_or_error_answers_are_typed(stub: StubProvider, reply) -
     assert "upstream failed" not in str(info.value)
 
 
-async def test_oversized_answer_is_not_read(stub: StubProvider) -> None:
+async def test_oversized_answer_is_a_bad_answer_and_not_read(
+    stub: StubProvider, tmp_path: Path
+) -> None:
     stub.queue(StubReply(200, b'{"pad": "' + b"x" * 200_000 + b'"}'))
     llm, _ = make_client(stub, max_response_bytes=50_000)
-    with pytest.raises(ProviderResponseTooLargeError) as info:
-        await llm.complete(agent_request())
-    assert info.value.limit == 50_000
+    answer = await RecordReplayLLM(llm, tmp_path).complete(agent_request())
+    assert (answer.content, answer.tool_calls, answer.finish_reason) == ("", (), "invalid_output")
+    assert (llm.stats.requests_sent, llm.stats.answered) == (1, 1)
+    assert await RecordReplayLLM(None, tmp_path).complete(agent_request()) == answer
 
 
 async def test_default_answers_follow_the_request_shape(stub: StubProvider) -> None:
@@ -396,7 +403,9 @@ async def test_gemini_answers_that_are_not_text(stub: StubProvider) -> None:
     cut = gemini_content("{", usage=(1, 2, 3))
     cut["candidates"][0]["finishReason"] = "MAX_TOKENS"
     refused = {"candidates": [{"finishReason": "SAFETY"}]}
-    stub.queue(StubReply.of(cut), StubReply.of(refused), StubReply.of({"promptFeedback": {}}))
+    stub.queue(
+        StubReply.of(cut), StubReply.of(refused), *[StubReply.of({"promptFeedback": {}})] * 4
+    )
     assert (await llm.complete(agent_request())).finish_reason == "length"
     empty = await llm.complete(agent_request())
     assert (empty.content, empty.finish_reason, empty.usage) == (None, "safety", Usage())

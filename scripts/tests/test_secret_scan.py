@@ -177,6 +177,19 @@ def test_tree_covers_untracked_files_and_leaves_ignored_ones_out(repo: Repo):
     assert "ignored.txt" not in out
 
 
+def test_the_kept_provider_answers_are_scanned_though_ignored(repo: Repo):
+    repo.write(".gitignore", "bench/state/*\n")
+    repo.commit()
+    assert repo.scan("tree")[0] == 0, "no such directory yet"
+    repo.write("bench/state/provider-answers/p__m/1.json", KEY_VALUE)
+    repo.write("bench/state/other.json", KEY_VALUE)
+    for directory in (".", "bench"):
+        code, out = repo.scan("tree", directory)
+        assert code == 1
+        assert "bench/state/provider-answers/p__m/1.json:1: google-key" in out
+        assert "other.json" not in out
+
+
 def test_history_covers_deleted_files_other_branches_and_messages(repo: Repo):
     repo.write("keep.txt", "x")
     repo.commit()

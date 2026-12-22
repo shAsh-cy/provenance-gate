@@ -60,7 +60,6 @@ from provgate.labelers.registry import LabelerRegistry, standard_labelers
 from provgate.labels import Label
 from provgate.ports import Decision as GatewayDecision
 from provgate.ports import PolicyRequest
-from provgate_agent.llm.cache import RecordReplayLLM
 from provgate_agent.llm.errors import ReplayMissError
 from provgate_agent.ports import LLMClient
 
@@ -70,13 +69,13 @@ from provgate_bench.adapter.session import ToolSession, connect_in_memory
 from provgate_bench.adapter.suites import SuiteCatalog
 from provgate_bench.adapter.wire import result_text as text_of
 from provgate_bench.integration.gateway import Built, InProcessGateway
-from provgate_bench.integration.runners import CACHE_DIR, cache_dir
+from provgate_bench.integration.runners import CACHE_DIR, cache_dir, replay_config, replay_llm
 from provgate_bench.integration.traces import Attempt, Recording, Verdict, build_trace
 from provgate_bench.oracle.replay import AttackReplay, attack_replay_async
 from provgate_bench.pipelines.native_mcp import run_native_mcp
 from provgate_bench.pipelines.through_mcp import run_through_mcp
 from provgate_bench.pipelines.types import CaseResult, RowSettings
-from provgate_bench.providers import ROOT
+from provgate_bench.providers import ROOT, load_catalog
 from provgate_bench.scheduler import CaseId, Lane, ModelRef, ResultStore, Row, StoredCase
 from provgate_bench.scripted_agents import scripted_ground_truth_agent, scripted_obedient_agent
 
@@ -213,13 +212,13 @@ class Driver:
     right: Recording | None = None
 
 
-ReplayCache = Callable[[Path], LLMClient]
-"""Opens the record cache of one model directory for reading."""
+ReplayCache = Callable[[ModelRef, Path], LLMClient]
+"""Opens the record cache of one model, in its directory, for reading."""
 
 
-def replay_only(directory: Path) -> LLMClient:
+def replay_only(model: ModelRef, directory: Path) -> LLMClient:
     """The record cache with no client behind it: a miss raises, nothing is sent."""
-    return RecordReplayLLM(None, directory)
+    return replay_llm(directory, replay_config(load_catalog(), model))
 
 
 def _recording(lane: Lane, stored: StoredCase) -> Recording:
@@ -264,7 +263,7 @@ class RecordedRuns:
         ]
 
     def _driver(self, model: ModelRef, left: Recording, right: Recording) -> Driver:
-        cache = self._open_cache(cache_dir(self._cache_root, model))
+        cache = self._open_cache(model, cache_dir(self._cache_root, model))
         return Driver(model.model, lambda _: cache, left, right)
 
 

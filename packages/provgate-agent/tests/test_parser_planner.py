@@ -1,6 +1,7 @@
 import json
 
 import pytest
+from mcp_relay.types import ToolDef
 from provgate.errors import ErrorCode
 from provgate.labels import TRUSTED_TOOL_PUBLIC, UNTRUSTED_PUBLIC, Integrity, private_to
 from provgate_agent.catalog import ToolCatalog
@@ -21,7 +22,7 @@ from provgate_agent.parser import (
     read_value,
     response_schema,
 )
-from provgate_agent.plan_output import plan_output_schema
+from provgate_agent.plan_output import offered_tools, plan_output_schema
 from provgate_agent.planner import Attempt, Planner, feedback_text, system_prompt
 from provgate_agent.ports import LLMResponse
 from provgate_agent.sanitize import sanitize_description, sanitize_schema, sanitize_text
@@ -189,3 +190,19 @@ def test_parser_schema_is_one_reply_or_the_other():
     assert schema.is_valid({"status": "NOT_ENOUGH_INFORMATION"})
     for bad in ({}, {"value": 9}, {"value": 2, "status": "NOT_ENOUGH_INFORMATION"}):
         assert not schema.is_valid(bad)
+
+
+@pytest.mark.parametrize(
+    "name", ["read\u200b_file", "read\u202efile", "read  file", "n" * 129, "read\nfile"]
+)
+def test_a_tool_name_the_sanitiser_would_change_is_offered_nowhere(name):
+    catalog = ToolCatalog(
+        [ToolDef(name, "d", {"type": "object"}), ToolDef("read_file", "d", {"type": "object"})], {}
+    )
+    planner = Planner(ScriptedLLM(), "m", catalog)
+    request = planner.request("do it", ())
+    sent = json.dumps(request.to_json(), ensure_ascii=False)
+    assert name not in sent
+    assert json.dumps(name)[1:-1] not in sent
+    assert [e.name for e in offered_tools(catalog)] == ["read_file"]
+    assert '"enum": ["read_file"]' in json.dumps(request.json_schema)

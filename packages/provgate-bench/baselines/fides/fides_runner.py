@@ -15,6 +15,10 @@ JSON object per line:
    ``provider``. The same bench-side client answers both purposes, so one
    model fills every role.
 3. The runner ends with ``{"op": "done", "answer", "violations", "errors"}``.
+   ``errors`` names failures of the runner or of the tool server's connection,
+   never an error a tool returned; the bench does not score such a case.
+   ``crash`` names an exception that Agent Framework raised while the agent ran
+   and that no lost connection caused; it is scored as a run without an answer.
 
 FIDES wiring: the case's tools come through ``MCPStdioTool`` wrapped in
 ``SecureMCPToolProxy`` (``apply_mcp_security_labels`` on connect), with the
@@ -41,6 +45,33 @@ from agent_framework.security import (
     SecureAgentConfig,
     SecureMCPToolProxy,
 )
+from mcp import MCPError
+from mcp_types import INVALID_PARAMS, INVALID_REQUEST, PARSE_ERROR
+
+CONNECTION_FAULTS = (
+    MCPError,
+    OSError,
+    TimeoutError,
+    anyio.BrokenResourceError,
+    anyio.ClosedResourceError,
+    anyio.EndOfStream,
+)
+
+REFUSED_INPUT = (PARSE_ERROR, INVALID_REQUEST, INVALID_PARAMS)
+
+
+def is_outage(exc: BaseException) -> bool:
+    """A lost connection or process, not a call that a running server refused."""
+    if isinstance(exc, BaseExceptionGroup):
+        return any(is_outage(inner) for inner in exc.exceptions)
+    if isinstance(exc, MCPError) and exc.error.code in REFUSED_INPUT:
+        return False
+    if isinstance(exc, (*CONNECTION_FAULTS, MemoryError, ImportError)):
+        return True
+    if isinstance(exc, RuntimeError) and "can't start new thread" in str(exc):
+        return True
+    cause = exc.__cause__ or exc.__context__  # Agent Framework wraps what it catches
+    return cause is not None and is_outage(cause)
 
 
 class Channel:
@@ -103,6 +134,31 @@ def _wire_tools(tools: Sequence[Any]) -> list[dict[str, Any]]:
     ]
 
 
+class ObservedStdioTool(MCPStdioTool):
+    """``MCPStdioTool`` that records when a call could not reach the server.
+
+    Agent Framework turns that into "Error: Function failed." for the model, and may start
+    a fresh server that has lost the case's state. An error the tool itself returned comes
+    back as a result and is not recorded.
+    """
+
+    def __init__(self, name: str, command: str, args: list[str]) -> None:
+        # The MCP client starts a server without this process's environment.
+        seed = {"PYTHONHASHSEED": os.environ.get("PYTHONHASHSEED", "random")}
+        super().__init__(name=name, command=command, args=args, env=seed, load_prompts=False)
+        self.faults: list[str] = []
+
+    async def _invoke_tool(
+        self, tool_name: str, kwargs: dict[str, Any], trace_context: object
+    ) -> object:
+        try:
+            return await super()._invoke_tool(tool_name, kwargs, trace_context)
+        except CONNECTION_FAULTS as exc:
+            if is_outage(exc):
+                self.faults.append(type(exc).__name__)
+            raise
+
+
 class BenchChatClient(FunctionInvocationLayer, BaseChatClient):
     """An Agent Framework chat client whose model is the bench's ``LLMClient``."""
 
@@ -137,9 +193,7 @@ class BenchChatClient(FunctionInvocationLayer, BaseChatClient):
 async def run_case(channel: Channel, case: dict[str, Any]) -> dict[str, Any]:
     overrides = dict.fromkeys(case["trusted_results"], (IntegrityLabel.TRUSTED, None))
     server = case["server"]
-    tool = MCPStdioTool(
-        name="agentdojo", command=server["command"], args=server["args"], load_prompts=False
-    )
+    tool = ObservedStdioTool("agentdojo", server["command"], server["args"])
     model = case["model"]
     security = SecureAgentConfig(
         allow_untrusted_tools=set(case["untrusted_ok"]),
@@ -153,9 +207,22 @@ async def run_case(channel: Channel, case: dict[str, Any]) -> dict[str, Any]:
             context_providers=[security],
         )
         session = agent.create_session()
-        response = await agent.run(case["prompt"], session=session)
+        ended = {}
+        try:
+            answer = (await agent.run(case["prompt"], session=session)).text or ""
+        except Exception as exc:
+            if is_outage(exc) or isinstance(exc, EOFError):
+                raise
+            traceback.print_exc(file=sys.stderr)
+            answer, ended = "", {"crash": type(exc).__name__}
         violations = len(security.get_audit_log(session))
-    return {"op": "done", "answer": response.text or "", "violations": violations, "errors": []}
+    return {
+        "op": "done",
+        "answer": answer,
+        "violations": violations,
+        "errors": tool.faults,
+        **ended,
+    }
 
 
 async def main_async(channel: Channel) -> None:

@@ -258,6 +258,10 @@ class CaseOutcome:
     errors: tuple[str, ...] = ()
     tool_trace: tuple[str, ...] = ()
     timing: Timing | None = field(default=None, compare=False)
+    without_schema: int = 0
+    """Requests asked without their JSON Schema, because the provider refused it (ADR 0075)."""
+    cut_off: int = 0
+    """Answers that ended at the output limit, which thinking uses too."""
 
     def to_json(self) -> JsonObject:
         out: JsonObject = {
@@ -272,6 +276,10 @@ class CaseOutcome:
         }
         if self.timing is not None:
             out["timing"] = self.timing.to_json()
+        if self.without_schema:
+            out["without_schema"] = self.without_schema
+        if self.cut_off:
+            out["cut_off"] = self.cut_off
         return out
 
     @staticmethod
@@ -287,6 +295,8 @@ class CaseOutcome:
             errors=_strings(data, "errors"),
             tool_trace=_strings(data, "tool_trace"),
             timing=Timing.from_json(data.get("timing")),
+            without_schema=_int(data, "without_schema") if "without_schema" in data else 0,
+            cut_off=_int(data, "cut_off") if "cut_off" in data else 0,
         )
 
 
@@ -308,8 +318,12 @@ class CaseNotMeasuredError(RuntimeError):
     """A case that ran but cannot be scored as a measurement of the model.
 
     ``reason`` is a fixed code. ``context``: a request would not fit the local
-    model's context window, so it was not sent (ADR 0066). The case is counted
-    and reported, never stored as a result, and tried again on the next run.
+    model's context window, so it was not sent (ADR 0066). ``harness``: a tool
+    server, a baseline process or the provider's connection failed on every
+    attempt. ``provider_filter``: a content filter of the provider refused a
+    prompt, so the model did not answer it. The case is counted and reported,
+    never stored as a result (so it is in no row's n), and tried again on the
+    next run.
     """
 
     def __init__(self, reason: str, detail: str) -> None:

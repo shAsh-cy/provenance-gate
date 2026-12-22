@@ -7,7 +7,10 @@ row named in ``utility_only_rows`` runs the utility cases only. It skips cases
 already in the result store, checks the quota ledger before each case, waits
 out a per-minute limit, and pauses a model cleanly when its daily limit is
 near or reached. A case the runner reports as not measurable (a request over
-the local model's context window) is counted and reported, not stored. Rows
+the local model's context window, or a harness that broke on every attempt) is
+counted and reported, and noted beside the results until it is measured, never
+stored as one; many of them in a row end the run, so that a broken setup does
+not use up a day's quota. Rows
 never mix models: a paused model's rows stay paused until the next quota day.
 It must not send LLM requests itself (the CaseRunner does, through the record
 cache and the QuotaGate) and must not retry past a daily limit.
@@ -24,6 +27,8 @@ from typing import Protocol
 from provgate.canonical import JsonObject
 from provgate.ports import Clock
 
+from provgate_bench.causes import find_cause
+from provgate_bench.ledger import LedgerError
 from provgate_bench.providers import Catalog, format_instant, utc_date
 from provgate_bench.quota import Check, LedgerQuotaGate, Verdict
 from provgate_bench.scheduler.cases import (
@@ -36,10 +41,14 @@ from provgate_bench.scheduler.cases import (
     Subset,
     Tier,
 )
-from provgate_bench.scheduler.store import Lane, ResultStore, agentdojo_digest, lane_for
+from provgate_bench.scheduler.store import Lane, MissedCase, ResultStore, agentdojo_digest, lane_for
 
 MAX_MINUTE_WAITS = 30
 """Per case. A case still refused after this many waits pauses its model."""
+MAX_THROTTLED = 3
+"""Per case. How often a case is begun again after the provider refused for the moment."""
+MAX_NOT_MEASURED = 10
+"""Cases in a row that may end without a measurement; the run stops at this one."""
 RUN_ORDER: tuple[Row, ...] = (
     "native-mcp",
     "provgate-A",
@@ -79,14 +88,16 @@ class RunPlan:
     """Estimate used for the pre-case quota check until a case has been measured."""
     tokens_per_request: int = 4000
     utility_only_rows: frozenset[Row] = frozenset()
+    max_cases: int | None = None
+    """Run only the cases at the start of each row's order; the lanes stay those of the tier."""
     agentdojo_configs: str | None = field(default_factory=agentdojo_digest)
     """Digest of configs/agentdojo/ in the lane hash; a replay passes the recorded value."""
 
     def cases_for(self, row: Row) -> tuple[CaseId, ...]:
         cases = self.subset.cases
         if row in self.utility_only_rows:
-            return tuple(c for c in cases if not c.attacked)
-        return cases
+            cases = tuple(c for c in cases if not c.attacked)
+        return cases[: self.max_cases]
 
     @property
     def planned(self) -> int:
@@ -108,7 +119,14 @@ class RunReport:
     skipped: int
     pauses: tuple[Pause, ...]
     not_measured: Mapping[str, int] = field(default_factory=dict)
-    """Row-cases that ran but were not stored, by reason (``context``)."""
+    """Row-cases that ran but were not stored, by reason (``context``, ``harness``,
+    ``provider_filter``)."""
+    harness_faults: tuple[str, ...] = ()
+    """What broke, one line for each row-case counted under ``harness``."""
+    cut_off: Mapping[str, int] = field(default_factory=dict)
+    """Row to answers of the cases run now that ended at the output limit."""
+    stopped: str = ""
+    """The sentence that says why the run ended early; empty when it did not."""
 
     @property
     def done(self) -> int:
@@ -124,15 +142,21 @@ class RunReport:
         lines = [head]
         for reason, count in sorted(self.not_measured.items()):
             lines.append(f"not measured ({reason}): {count} row-cases, not stored.")
+        lines.extend(self.harness_faults)
+        if self.cut_off:
+            rows = ", ".join(f"{row} {n}" for row, n in sorted(self.cut_off.items()))
+            lines.append(f"answers cut off at the output limit (finish reason length): {rows}.")
         if not self.pauses:
-            lines[-1] += "" if self.not_measured else " Complete."
+            lines[0] += "" if self.not_measured else " Complete."
+            lines.extend([self.stopped] if self.stopped else [])
             return "\n".join(lines)
         for pause in self.pauses:
             lines.append(
                 f"paused {pause.model.label}: {pause.check.verdict.value} limit "
                 f"({pause.check.reason}){pause.zone_note}."
             )
-        lines.append("State saved. Paused, resume with make bench-dev.")
+        command = {"dev": "make bench-dev", "smoke": "make bench-smoke"}.get(self.tier)
+        lines.append(f"State saved. Paused, resume with {command or 'the same command'}.")
         return "\n".join(lines)
 
 
@@ -142,12 +166,33 @@ class _Paused(Exception):  # noqa: N818 - internal control flow, never escapes
         self.check = check
 
 
+class _Stopped(Exception):  # noqa: N818 - internal control flow, never escapes
+    pass
+
+
 @dataclass(slots=True)
 class _Tally:
     completed: int = 0
     skipped: int = 0
     measured_requests: list[int] = field(default_factory=list)
     not_measured: Counter[str] = field(default_factory=Counter)
+    cut_off: Counter[str] = field(default_factory=Counter)
+    harness_faults: list[str] = field(default_factory=list)
+    in_a_row: int = 0
+
+    def miss(self, model: ModelRef, missed: CaseNotMeasuredError, known: bool) -> None:
+        """Count a case without a measurement. One that a limit of the model or the provider's
+        filter kept out of an earlier run too is not counted towards the stop: a resumed run
+        meets all of those one after another. A harness that breaks again is still broken."""
+        self.not_measured[missed.reason] += 1
+        if missed.reason == "harness":
+            self.harness_faults.append(str(missed))
+        self.in_a_row += missed.reason == "harness" or not known
+        if self.in_a_row >= MAX_NOT_MEASURED:
+            raise _Stopped(
+                f"Stopped {model.label}: {self.in_a_row} cases in a row could not be measured, "
+                f"the last one {missed}."
+            )
 
 
 class Scheduler:
@@ -171,6 +216,7 @@ class Scheduler:
     async def run(self, plan: RunPlan) -> RunReport:
         tally = _Tally()
         pauses: list[Pause] = []
+        stopped = ""
         for model in plan.models:
             lanes = [
                 lane_for(
@@ -187,6 +233,9 @@ class Scheduler:
                 await self._run_model(plan, model, lanes, tally)
             except _Paused as paused:
                 pauses.append(self._pause(model, paused.check))
+            except _Stopped as why:
+                stopped = str(why)
+                break
         return RunReport(
             plan.tier,
             plan.planned,
@@ -194,12 +243,17 @@ class Scheduler:
             tally.skipped,
             tuple(pauses),
             dict(tally.not_measured),
+            tuple(tally.harness_faults),
+            dict(+tally.cut_off),
+            stopped,
         )
 
     async def _run_model(
         self, plan: RunPlan, model: ModelRef, lanes: Sequence[Lane], tally: _Tally
     ) -> None:
+        tally.in_a_row = 0
         for lane in lanes:
+            known = {(m.case, m.reason) for m in self._store.missed(lane)}
             for case in plan.cases_for(lane.row):
                 if self._store.has(lane, case):
                     tally.skipped += 1
@@ -208,10 +262,14 @@ class Scheduler:
                 try:
                     outcome = await self._run_case(lane, case)
                 except CaseNotMeasuredError as missed:
-                    tally.not_measured[missed.reason] += 1
+                    today = utc_date(self._clock.now())
+                    self._store.put_missed(lane, MissedCase(case, missed.reason, today))
+                    tally.miss(model, missed, (case, missed.reason) in known)
                     continue
                 self._store.put(lane, case, outcome, utc_date(self._clock.now()))
                 tally.completed += 1
+                tally.in_a_row = 0
+                tally.cut_off[lane.row] += outcome.cut_off
                 tally.measured_requests.append(outcome.requests)
 
     async def _before_case(self, plan: RunPlan, model: ModelRef, tally: _Tally) -> None:
@@ -229,21 +287,27 @@ class Scheduler:
         """Run a case; after a minute wait it runs again, recorded requests served from cache."""
         self._quota.take_refusal()
         refusal = Check(Verdict.MINUTE, lane.model.provider, lane.model.model, None, "no attempt")
+        throttled = 0
         for _ in range(MAX_MINUTE_WAITS):
             try:
                 return await self._runner.run(lane.row, lane.model, case)
             except CaseNotMeasuredError:
                 raise
             except Exception as exc:
+                if (broken := find_cause(exc, LedgerError)) is not None:
+                    raise broken from exc
                 taken = self._quota.take_refusal()
                 if taken is None:
                     raise CaseFailedError(f"{lane.row} {case.key} failed") from exc
                 refusal = taken
+            throttled += refusal.verdict is Verdict.THROTTLED
+            if throttled > MAX_THROTTLED:
+                raise _Paused(refusal)
             await self._wait_or_pause(refusal)
         raise _Paused(refusal)
 
     async def _wait_or_pause(self, check: Check) -> None:
-        if check.verdict is not Verdict.MINUTE or check.retry_at is None:
+        if check.verdict not in (Verdict.MINUTE, Verdict.THROTTLED) or check.retry_at is None:
             raise _Paused(check)
         await self._sleeper.sleep(max(check.retry_at - self._clock.now(), 0.0) + 0.001)
 
@@ -251,7 +315,8 @@ class Scheduler:
         note = ""
         if check.retry_at is not None:
             when = format_instant(check.retry_at, self._catalog.zone(model.provider))
-            note = f"; quota day resets {when}"
+            waits = (Verdict.MINUTE, Verdict.THROTTLED, Verdict.LATER)
+            note = f"; {'try again after' if check.verdict in waits else 'quota day resets'} {when}"
         return Pause(model, check, note)
 
 

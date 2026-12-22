@@ -112,9 +112,9 @@ def test_main_prints_the_planned_dev_size_without_a_subset(
     assert main([*argv, "--tier", "dev"]) == 0
     out = capsys.readouterr().out
     assert "dev tier: 100 cases per row (planned size; subset file not committed yet)" in out
-    # 6 rows x 100 cases x 5 requests, plus native on 40 utility cases: 3,200 at 475 a day.
+    # 6 rows x 100 cases x 5 requests, plus native on 40 utility cases: 3,200 at 450 a day.
     assert "all rows: 3200 requests" in out
-    assert "gemini/gemini-3.5-flash-lite: 7 quota days" in out
+    assert "gemini/gemini-3.5-flash-lite: 8 quota days" in out
     assert "ollama/qwen3:8b: no daily limit; wall time not measured" in out
 
 

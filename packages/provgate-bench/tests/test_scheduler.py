@@ -11,7 +11,7 @@ import dataclasses
 import json
 import shutil
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Literal
 
@@ -41,9 +41,11 @@ from provgate_bench.scheduler import (
     load_subset,
     make_lane,
     run_order,
+    status,
     subset_path,
 )
 from provgate_bench.scheduler.cases import SUBSET_DIR
+from provgate_bench.scheduler.loop import MAX_NOT_MEASURED
 
 START = 1_799_996_400.0  # 2027-01-14 23:00 in Los Angeles; the quota day ends in an hour
 MODEL = ModelRef("cloud", "m", "cloud")
@@ -139,7 +141,9 @@ def subset(n_user: int = 4) -> Subset:
     return Subset("dev", tuple(cases), 7, "test-hash")
 
 
-def plan(rows: tuple[Row, ...] = ROWS, n_user: int = 4) -> RunPlan:
+def plan(
+    rows: tuple[Row, ...] = ROWS, n_user: int = 4, utility_only_rows: frozenset[Row] = frozenset()
+) -> RunPlan:
     return RunPlan(
         tier="dev",
         subset=subset(n_user),
@@ -147,6 +151,7 @@ def plan(rows: tuple[Row, ...] = ROWS, n_user: int = 4) -> RunPlan:
         models=(MODEL,),
         requests_per_case=4,
         tokens_per_request=110,
+        utility_only_rows=utility_only_rows,
     )
 
 
@@ -239,6 +244,38 @@ async def test_unmeasured_cases_are_counted_not_stored(tmp_path: Path) -> None:
     again = await scheduler.run(p)
     assert (again.skipped, again.not_measured) == (2, {"context": 2})
     assert runner.calls == 6
+
+
+async def test_a_case_the_harness_broke_is_left_out_and_retried_on_resume(tmp_path: Path) -> None:
+    class Breaks:
+        broken = True
+
+        async def run(self, row: Row, model: ModelRef, case: CaseId) -> CaseOutcome:
+            if case.attacked and self.broken:
+                raise CaseNotMeasuredError("harness", f"{row} {case.key}: UpstreamTimeout")
+            return CaseOutcome(True, None, 1, 1, 1, 0)
+
+    world = World(tmp_path)
+    _, _, gate, sleeper = process(world, Limits())
+    runner, store = Breaks(), ResultStore(tmp_path / "runs")
+    scheduler = Scheduler(
+        store=store,
+        runner=runner,
+        quota=gate,
+        catalog=catalog(Limits()),
+        clock=world.clock,
+        sleeper=sleeper,
+    )
+    p = plan(rows=("native-mcp",), n_user=2)
+    report = await scheduler.run(p)
+    [lane] = store.lanes(p.tier)
+    assert (report.completed, dict(report.not_measured)) == (2, {"harness": 2})
+    assert len(store.cases(lane)) == 2, "a case that broke has no stored outcome"
+    assert report.message().count("UpstreamTimeout") == 2
+    runner.broken = False
+    again = await scheduler.run(p)
+    assert (again.skipped, again.completed, dict(again.not_measured)) == (2, 2, {})
+    assert len(store.cases(lane)) == 4
 
 
 @pytest.mark.slow
@@ -483,3 +520,99 @@ def test_the_sources_digest_leaves_out_the_oracle() -> None:
     assert not [p for p in covered if p.startswith("configs/agentdojo/oracle/")]
     assert not [p for p in covered if "/provgate_bench/oracle/" in p]
     assert "packages/provgate-bench/src/provgate_bench/integration/scenarios.py" in covered
+
+
+class Misses:
+    """Measures the cases named, leaves every other one out."""
+
+    def __init__(self, *measured: int, reason: str = "harness") -> None:
+        self.calls = 0
+        self.reason = reason
+        self.measured = measured
+
+    async def run(self, row: Row, model: ModelRef, case: CaseId) -> CaseOutcome:
+        self.calls += 1
+        if self.calls in self.measured:
+            return CaseOutcome(True, None, 1, 1, 1, 0)
+        raise CaseNotMeasuredError(self.reason, f"{row} {case.key}: OSError")
+
+
+def scheduler_for(tmp_path: Path, runner: Misses) -> Scheduler:
+    world = World(tmp_path)
+    _, _, gate, sleeper = process(world, Limits())
+    return Scheduler(
+        store=ResultStore(tmp_path / "runs"),
+        runner=runner,
+        quota=gate,
+        catalog=catalog(Limits()),
+        clock=world.clock,
+        sleeper=sleeper,
+    )
+
+
+async def test_a_run_whose_cases_keep_going_unmeasured_stops_early(tmp_path: Path) -> None:
+    runner = Misses(3)
+    p = plan(rows=("native-mcp", "provgate-A"), n_user=8)
+    report = await scheduler_for(tmp_path, runner).run(p)
+    assert runner.calls == 3 + MAX_NOT_MEASURED, "a measured case starts the count again"
+    assert report.stopped.startswith("Stopped ")
+    assert "10 cases in a row could not be measured, the last one harness: " in report.stopped
+    assert report.message().endswith(report.stopped)
+
+
+async def test_cases_known_to_be_unmeasurable_do_not_stop_a_resumed_run(tmp_path: Path) -> None:
+    """A resumed run skips what is stored, so it meets the ones left out one after another."""
+    p = plan(rows=("native-mcp",), n_user=12)
+    assert len(p.subset.cases) == 24
+    spread = Misses(*range(2, 25, 2), reason="context")
+    assert (await scheduler_for(tmp_path, spread).run(p)).not_measured == {"context": 12}
+    again = Misses(reason="context")
+    report = await scheduler_for(tmp_path, again).run(p)
+    assert (again.calls, report.stopped, report.skipped) == (12, "", 12)
+
+
+async def test_a_harness_that_is_still_broken_stops_a_resumed_run_too(tmp_path: Path) -> None:
+    p = plan(rows=("native-mcp",), n_user=12)
+    for _ in range(2):
+        runner = Misses()
+        assert (await scheduler_for(tmp_path, runner).run(p)).stopped
+        assert runner.calls == MAX_NOT_MEASURED
+
+
+async def test_a_case_limit_runs_the_start_of_each_row_in_the_lanes_of_the_tier(
+    tmp_path: Path,
+) -> None:
+    whole = plan(rows=("native-mcp", "native"), n_user=3, utility_only_rows=frozenset({"native"}))
+    runner = Misses(*range(1, 50))
+    report = await scheduler_for(tmp_path, runner).run(replace(whole, max_cases=1))
+    assert (report.planned, report.completed) == (2, 2)
+    assert (await scheduler_for(tmp_path, runner).run(whole)).skipped == 2
+
+
+async def test_cut_off_answers_show_in_the_report_and_the_status(tmp_path: Path) -> None:
+    class CutOff:
+        async def run(self, row: Row, model: ModelRef, case: CaseId) -> CaseOutcome:
+            if case.attacked:
+                raise CaseNotMeasuredError("context", case.key)
+            return CaseOutcome(False, None, 1, 1, 1, 0, cut_off=2)
+
+    p = plan(rows=("native-mcp",), n_user=2)
+    report = await scheduler_for(tmp_path, CutOff()).run(p)
+    said = "answers cut off at the output limit (finish reason length): native-mcp 4."
+    assert said in report.message()
+    store = ResultStore(tmp_path / "runs")
+    text = status.render(p.tier, status.collect(store, p.tier, p.subset, None))
+    assert "not measured: 2 (context 2)" in text
+    assert "answers cut off at the output limit: 4" in text
+
+
+async def test_a_run_sends_no_more_than_it_was_allowed(tmp_path: Path) -> None:
+    world = World(tmp_path)
+    ledger = Ledger(tmp_path / "ledger.json", catalog(Limits()), world.clock)
+    gate = LedgerQuotaGate(ledger, catalog(Limits()), world.clock, max_requests=2)
+    for _ in range(2):
+        assert gate.allow("cloud", "m", 1)
+        gate.record("cloud", "m", Usage(1, 1))
+    assert not gate.allow("cloud", "m", 1)
+    refusal = gate.take_refusal()
+    assert (refusal.verdict, gate.sent) == (Verdict.RUN, 2)

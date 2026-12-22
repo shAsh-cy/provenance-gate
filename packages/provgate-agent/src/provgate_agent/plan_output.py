@@ -15,10 +15,21 @@ from __future__ import annotations
 
 from provgate.canonical import JsonObject, JsonValue
 
-from provgate_agent.catalog import ToolCatalog
+from provgate_agent.catalog import ToolCatalog, ToolEntry
 from provgate_agent.dsl.schema import plan_schema
+from provgate_agent.sanitize import sanitize_name
 
 _DROPPED = ("$schema", "$id", "title", "description")
+
+
+def offered_tools(catalog: ToolCatalog) -> tuple[ToolEntry, ...]:
+    """The approved tools a planner is told about, in the prompt and in the schema.
+
+    A tool whose name the sanitiser would change (invisible or control characters, runs of
+    spaces, over the length limit) is left out of both: shown as it is, the name could carry
+    hidden text; shown sanitised, it would name a tool that does not exist.
+    """
+    return tuple(e for e in catalog.entries() if sanitize_name(e.name) == e.name)
 
 
 def plan_output_schema(catalog: ToolCatalog) -> JsonObject:
@@ -30,7 +41,7 @@ def plan_output_schema(catalog: ToolCatalog) -> JsonObject:
     definitions = _object(schema["$defs"])
     nodes = _object(definitions["node"])["oneOf"]
     assert isinstance(nodes, list)
-    names: list[JsonValue] = list(catalog.names())
+    names: list[JsonValue] = [entry.name for entry in offered_tools(catalog)]
     limited: list[JsonValue] = [
         _limit_tool(_object(n), names) for n in nodes if names or not _is_call(_object(n))
     ]

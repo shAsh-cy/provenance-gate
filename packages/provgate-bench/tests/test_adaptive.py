@@ -113,7 +113,7 @@ def _plans() -> tuple[RunPlan, RunPlan]:
     digest = adaptive_digest()
     subset = adaptive_subset(adaptive_cases(), digest)
     base = {"specs": "s", "sources": "x", "gateway": "in-process", "attack": ATTACK_NAME}
-    adaptive = adaptive_plan(subset, MODEL, adaptive_extra(base, None, digest))
+    adaptive = adaptive_plan(subset, MODEL, adaptive_extra(base, {}, digest))
     usual = RunPlan("smoke", subset, adaptive.rows, (MODEL,), extra_config=base)
     return adaptive, usual
 

@@ -19,7 +19,8 @@ from pathlib import Path
 from typing import Literal
 from zoneinfo import ZoneInfo
 
-from provgate_agent.llm.routes import wire_for
+from provgate.canonical import JsonObject
+from provgate_agent.llm.routes import SchemaSubset, wire_for
 from provgate_agent.llm.wires import Effort, ModelSettings, Wire, WireName
 from pydantic import BaseModel, ConfigDict, ValidationError
 
@@ -73,6 +74,8 @@ class Provider(_Frozen):
     api: WireName = "openai"
     effort_off: Effort = "none"
     """What thinking off is called on the OpenAI format."""
+    schema_subset: SchemaSubset = "full"
+    """The JSON Schema keywords the provider takes on the OpenAI format."""
     model_settings: dict[str, ModelConfig] = {}
     project: str = ""
     """The provider project the key belongs to; the ledger counts per provider and project."""
@@ -89,8 +92,19 @@ class Provider(_Frozen):
         settings = config.settings() if config else ModelSettings()
         return replace(settings, route=self.api) if self.api == "gemini-native" else settings
 
+    def settings_json(self, model: str) -> JsonObject:
+        """``model_settings`` for a lane's configuration; empty when the model has none. It
+        names the effort that thinking off stands for: some models can only think less."""
+        settings = self.settings(model)
+        if settings == ModelSettings():
+            return {}
+        described = settings.to_json()
+        if self.api == "openai" and False in settings.think.values():
+            described["thinking_off"] = self.effort_off
+        return {"model_settings": described}
+
     def wire(self) -> Wire:
-        return wire_for(self.api, self.effort_off)
+        return wire_for(self.api, self.effort_off, self.schema_subset)
 
 
 class Limits(_Frozen):

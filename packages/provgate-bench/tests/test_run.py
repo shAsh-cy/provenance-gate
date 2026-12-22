@@ -7,12 +7,12 @@ import httpx
 import pytest
 from provgate.canonical import canonical_hash
 from provgate.clock import ManualClock
-from provgate_agent.ports import QuotaGate
+from provgate_agent.ports import QuotaGate, Usage
 from provgate_bench import run as run_module
 from provgate_bench.keys_check import OllamaStatus
 from provgate_bench.ledger import Ledger
 from provgate_bench.providers import ConfigError, load_catalog
-from provgate_bench.quota import LedgerQuotaGate
+from provgate_bench.quota import LedgerQuotaGate, Verdict
 from provgate_bench.run import (
     ModelChoiceError,
     Paths,
@@ -324,3 +324,67 @@ def test_smoke_warns_about_modified_result_files(
     assert invoke(["--tier", "smoke"], p, wiring) == 0
     assert "Warning: files that change results are modified" in capsys.readouterr().out
     assert runner.models
+
+
+def spent_ledger(p: Paths, tmp_path: Path, requests: int) -> dict[str, str]:
+    """A Gemini key, and ``requests`` sent within the current minute."""
+    catalog, clock = load_catalog(), ManualClock(1_800_000_000.0)
+    gate = LedgerQuotaGate(Ledger(p.ledger, catalog, clock), catalog, clock)
+    for _ in range(requests):
+        gate.record("gemini", GEMINI.model, Usage(1, 1))
+    env_file = tmp_path / "env"
+    env_file.write_text("GEMINI_API_KEY=made-up\n")
+    return {"PROVGATE_ENV_FILE": str(env_file)}
+
+
+@pytest.mark.parametrize("named", [True, False])
+def test_a_full_minute_neither_refuses_a_model_nor_moves_on_to_another(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], named: bool
+) -> None:
+    p = paths(tmp_path)
+    env = spent_ledger(p, tmp_path, 9)
+    runner = Deterministic()
+    seen: list[Verdict] = []
+
+    def live(model: ModelRef, gate: QuotaGate) -> Deterministic:
+        assert isinstance(gate, LedgerQuotaGate)
+        seen.append(gate.check(model.provider, model.model, 1, 1).verdict)
+        return runner
+
+    monkey = pytest.MonkeyPatch()
+    waits: list[float] = []
+
+    async def sleep(self: object, seconds: float) -> None:
+        waits.append(seconds)
+        raise KeyboardInterrupt
+
+    monkey.setattr(run_module.AsyncioSleeper, "sleep", sleep)
+    argv = ["--tier", "smoke", *(["--model", "gemini:gemini-3.5-flash-lite"] if named else [])]
+    with monkey.context(), pytest.raises(KeyboardInterrupt):
+        invoke(argv, p, Wiring(live_runner=live), env=env)
+    monkey.undo()
+    assert seen == [Verdict.MINUTE]
+    assert 0 < waits[0] <= 61
+    assert "column: gemini/gemini-3.5-flash-lite" in capsys.readouterr().out
+
+
+def test_a_used_up_day_ends_with_the_reset_time_and_exit_code_0(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    p = paths(tmp_path)
+    env = spent_ledger(p, tmp_path, 450)
+    wiring = Wiring(live_runner=lambda model, gate: Deterministic())
+    assert (
+        invoke(["--tier", "dev", "--model", "gemini:gemini-3.5-flash-lite"], p, wiring, env=env)
+        == 0
+    )
+    out = capsys.readouterr().out
+    assert "daily requests 450 of 450 enforced; quota day resets 20" in out
+    assert "Resume with make bench-dev" in out
+    assert "column:" not in out
+
+
+def test_the_flash_lite_models_start_at_450_requests_a_day() -> None:
+    catalog = load_catalog()
+    for model in ("gemini-3.5-flash-lite", "gemini-3.1-flash-lite"):
+        assert catalog.enforced_limits("gemini", model).rpd == 450

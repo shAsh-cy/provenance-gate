@@ -36,6 +36,7 @@ from provgate_bench.scheduler.loop import (
 )
 from provgate_bench.scheduler.store import (
     Lane,
+    MissedCase,
     ResultStore,
     StoredCase,
     StoreError,
@@ -57,6 +58,7 @@ __all__ = [
     "CaseOutcome",
     "CaseRunner",
     "Lane",
+    "MissedCase",
     "ModelRef",
     "Pause",
     "ResultStore",

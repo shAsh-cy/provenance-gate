@@ -60,6 +60,8 @@ class LLMUsage:
     tokens_in: int
     tokens_out: int
     provenance: Provenance
+    cut_off: int = 0
+    """Answers that ended at the output limit."""
 
 
 @dataclass(frozen=True, slots=True)

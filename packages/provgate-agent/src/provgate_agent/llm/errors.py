@@ -38,22 +38,37 @@ class ProviderHTTPError(LLMError):
         self.status = status
 
 
+class SchemaRefusedError(ProviderHTTPError):
+    """The provider cannot constrain an answer to the JSON Schema that was sent: it does not
+    support one, or this one is too complex. The same request without it may work."""
+
+
 class ProviderTransportError(LLMError):
     """The request could not be sent or its response not received."""
 
     def __init__(self, provider: str, kind: str) -> None:
         super().__init__(f"provider {provider} transport error: {kind}")
         self.provider = provider
+        self.kind = kind
 
 
-class ProviderResponseTooLargeError(ProviderHTTPError):
-    """The answer was larger than the client accepts; it was not read further."""
+class ProviderFaultError(ProviderHTTPError):
+    """Nobody answered: the provider failed on every attempt, or the request lacked something
+    this client should have sent. It says nothing about the model."""
 
-    def __init__(self, provider: str, limit: int) -> None:
-        LLMError.__init__(self, f"provider {provider} answer exceeds {limit} bytes")
+    def __init__(self, provider: str, status: int, what: str) -> None:
+        LLMError.__init__(self, f"provider {provider} {what}")
         self.provider = provider
-        self.status = 200
-        self.limit = limit
+        self.status = status
+
+
+class PromptBlockedError(ProviderHTTPError):
+    """A content filter of the provider refused the prompt, so the model did not answer it."""
+
+    def __init__(self, provider: str, status: int) -> None:
+        LLMError.__init__(self, f"provider {provider} blocked the prompt by its content filter")
+        self.provider = provider
+        self.status = status
 
 
 class ContextExceededError(LLMError):

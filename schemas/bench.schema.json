@@ -379,6 +379,64 @@
           },
           "approvals_needed_attacked": {
             "type": "integer"
+          },
+          "model_settings": {
+            "description": "The model's fixed settings: thinking on or off for each role, what off means for a model that can only think less (thinking_off), and the context window. Absent when it has none.",
+            "type": "object",
+            "properties": {
+              "think": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "boolean"
+                }
+              },
+              "thinking_off": {
+                "type": "string"
+              },
+              "context_tokens": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "route": {
+                "type": "string"
+              }
+            }
+          },
+          "python_hash_seed": {
+            "description": "PYTHONHASHSEED of the processes that ran the row. Absent on rows measured before it was recorded.",
+            "type": "string"
+          },
+          "not_measured": {
+            "description": "Cases that ran and could not be measured, so they are in no n. Absent when there are none; a planned case that has not run is not counted here.",
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "cases",
+              "reasons"
+            ],
+            "properties": {
+              "cases": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "reasons": {
+                "description": "Reason code to number of cases. context: a request would not have fit the model's context window, so it was not sent. harness: a tool server, a baseline process or the connection to the provider broke on every attempt. provider_filter: a content filter of the provider refused a prompt, so the model did not answer it.",
+                "type": "object",
+                "propertyNames": {
+                  "enum": [
+                    "context",
+                    "harness",
+                    "provider_filter"
+                  ]
+                },
+                "additionalProperties": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            }
           }
         }
       }

@@ -31,13 +31,15 @@ from provgate.labelers.default import pinned_result_labels
 from provgate.labels import Integrity
 from provgate_agent.ports import LLMClient, LLMMessage, LLMRequest, LLMResponse, LLMToolCall, Role
 
+from provgate_bench.pipelines.faults import HarnessFaultError
+
 BASELINE_DIR = Path(__file__).resolve().parents[3] / "baselines" / "fides"
 MAX_LINE = 64 * 1024 * 1024
 _ROLES: tuple[Role, ...] = ("system", "user", "assistant", "tool")
 _PURPOSES = {"agent": "agent", "parser": "parser"}
 
 
-class FidesError(RuntimeError):
+class FidesError(HarnessFaultError):
     """The runner failed or spoke out of protocol."""
 
 
@@ -57,11 +59,12 @@ class Launcher(Protocol):
 
 @dataclass(frozen=True, slots=True)
 class FidesOutcome:
-    """What the runner reports: the final answer, FIDES policy violations, failures."""
+    """What the runner reports: the final answer and FIDES policy violations."""
 
     answer: str
     violations: int
-    errors: tuple[str, ...]
+    errors: tuple[str, ...] = ()
+    """The exception with which the defence itself ended on what the model wrote."""
 
 
 def runner_command(directory: Path = BASELINE_DIR) -> list[str]:
@@ -190,11 +193,16 @@ def from_response(response: LLMResponse) -> JsonObject:
 
 
 def _outcome(message: JsonObject) -> FidesOutcome:
+    """The finished case. ``errors`` are failures of the runner or of its tool server, which
+    Agent Framework would show the model as "Error: Function failed."; nothing to score."""
+    errors = [_text(e) for e in _list(message.get("errors"))]
+    if errors:
+        raise FidesError(f"the runner reported {', '.join(errors)}")
     violations = message.get("violations")
     return FidesOutcome(
         _text(message.get("answer")),
         violations if isinstance(violations, int) else 0,
-        tuple(_text(e) for e in _list(message.get("errors"))),
+        (f"runner_{crash}",) if (crash := _text(message.get("crash"))) else (),
     )
 
 

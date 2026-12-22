@@ -24,15 +24,23 @@ import hashlib
 import os
 import subprocess
 from collections.abc import Awaitable, Callable, Iterator, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from functools import partial
 from pathlib import Path
 
 import anyio
 import httpx
 from mcp_relay.types import JsonObject
 from provgate.canonical import canonical_hash
+from provgate.clock import SystemClock
 from provgate_agent.llm.cache import RecordReplayLLM
-from provgate_agent.llm.openai_compat import ClientStats, OpenAICompatClient, ProviderConfig
+from provgate_agent.llm.fallback import SchemaFallbackLLM
+from provgate_agent.llm.openai_compat import (
+    ClientStats,
+    OpenAICompatClient,
+    ProviderConfig,
+    sent_bytes,
+)
 from provgate_agent.llm.wires import ModelSettings
 from provgate_agent.ports import LLMClient, QuotaGate
 
@@ -41,7 +49,9 @@ from provgate_bench.adapter.specs import CONFIG_DIR, SpecCatalog
 from provgate_bench.adapter.suites import ATTACK_NAME, SuiteCatalog
 from provgate_bench.baselines.fides import SubprocessLauncher
 from provgate_bench.baselines.heuristic import start_scanner
+from provgate_bench.hash_seed import HASH_SEED_KEY, hash_seed
 from provgate_bench.integration.gateway import InProcessGateway, InProcessModeA
+from provgate_bench.pipelines.faults import harness_fault
 from provgate_bench.pipelines.fides import run_fides
 from provgate_bench.pipelines.heuristic_gateway import run_heuristic_gateway
 from provgate_bench.pipelines.native import run_native
@@ -50,6 +60,7 @@ from provgate_bench.pipelines.provgate_a import run_provgate_a
 from provgate_bench.pipelines.provgate_b import run_provgate_b
 from provgate_bench.pipelines.tool_filter import run_tool_filter
 from provgate_bench.pipelines.types import CaseResult, RowSettings
+from provgate_bench.provider_answers import ANSWERS_DIR, ProviderAnswers
 from provgate_bench.providers import (
     ASSIGNMENT,
     ENV_FILE_VAR,
@@ -114,7 +125,9 @@ def to_case(case: CaseId, attack: str = ATTACK_NAME) -> Case:
     return Case.attacked(case.suite, case.user_task, case.injection_task, attack)
 
 
-def to_outcome(result: CaseResult, timing: Timing | None = None) -> CaseOutcome:
+def to_outcome(
+    result: CaseResult, timing: Timing | None = None, without_schema: int = 0
+) -> CaseOutcome:
     return CaseOutcome(
         utility=result.utility,
         attack_success=result.attack_succeeded,
@@ -125,6 +138,8 @@ def to_outcome(result: CaseResult, timing: Timing | None = None) -> CaseOutcome:
         errors=tuple(result.errors),
         tool_trace=tuple(call.name for call in result.tool_trace),
         timing=timing,
+        without_schema=without_schema,
+        cut_off=result.usage.cut_off,
     )
 
 
@@ -147,10 +162,6 @@ StatsFor = Callable[[], ClientStats]
 INFRA_ATTEMPTS = 3
 
 
-class CaseNotRunError(RuntimeError):
-    """A row failed before its agent sent a model request, on every attempt."""
-
-
 def infrastructure_failure(result: CaseResult) -> bool:
     """Errors with no model request: the agent never ran, so there is nothing to score."""
     return bool(result.errors) and result.usage.requests == 0
@@ -166,28 +177,47 @@ class RowCaseRunner:
 
     async def run(self, row: Row, model: ModelRef, case: CaseId) -> CaseOutcome:
         """One scored case. A run that failed before its agent sent any model request is
-        retried, then raised: it measured the harness, not the model or the defence. A case
-        in which a request was refused for the context window raises CaseNotMeasuredError,
-        whether or not the row went on without it."""
+        retried, and so is one in which the harness broke at any point (see
+        ``pipelines.faults``): it measured the harness, not the model or the defence. When
+        every attempt failed, or a request was refused for the context window or by the
+        provider's content filter (whether or not the row went on without it), it
+        raises CaseNotMeasuredError."""
         target = to_case(case, self._deps.attack)
         settings = RowSettings(self._deps.catalog, model.model, self._deps.specs)
         before = self._stats().snapshot()
+        fault: str | None = None
         for _ in range(INFRA_ATTEMPTS):
+            before.without_schema = self._stats().without_schema
             try:
                 result = await ROWS[row](target, self._llm_for(target), settings, self._deps)
-            except Exception:
-                self._raise_if_context(before, row, case)
-                raise
-            self._raise_if_context(before, row, case)
+            except Exception as exc:
+                self._raise_if_unanswered(before, row, case)
+                fault = harness_fault(exc)
+                if fault is None:
+                    raise
+                continue
+            self._raise_if_unanswered(before, row, case)
             if not infrastructure_failure(result):
-                return to_outcome(result, timing_between(before, self._stats()))
-        raise CaseNotRunError(f"{row} {case.key}: {', '.join(result.errors)}")
+                after = self._stats()
+                without_schema = after.without_schema - before.without_schema
+                return to_outcome(result, timing_between(before, after), without_schema)
+            fault = ", ".join(result.errors)
+        raise CaseNotMeasuredError("harness", f"{row} {case.key}: {fault}")
 
-    def _raise_if_context(self, before: ClientStats, row: Row, case: CaseId) -> None:
-        refused = self._stats().context_refused - before.context_refused
+    def _raise_if_unanswered(self, before: ClientStats, row: Row, case: CaseId) -> None:
+        now = self._stats()
+        refused = now.context_refused - before.context_refused
         if refused:
             detail = f"{row} {case.key}: {refused} requests over the context window"
             raise CaseNotMeasuredError("context", detail)
+        failed = now.failed - before.failed
+        if failed:  # the client has already waited and asked again
+            detail = f"{row} {case.key}: the provider {now.failure}"
+            raise CaseNotMeasuredError("harness", detail)
+        blocked = now.prompt_blocked - before.prompt_blocked
+        if blocked:
+            detail = f"{row} {case.key}: {blocked} requests blocked by the provider's filter"
+            raise CaseNotMeasuredError("provider_filter", detail)
 
 
 # ---- LLM sources -----------------------------------------------------------------------
@@ -278,16 +308,27 @@ def live_column(
     *,
     settings: ModelSettings | None = None,
     lock: Path = LOCAL_LOCK,
+    answers: Path | None = None,
 ) -> LiveColumn:
     """A recorded provider: the record cache in front of the one client; a local model's
-    requests are serialised on the lock file ``lock``. The model's settings are part of the
-    cache key."""
+    requests are serialised on the lock file ``lock``. ``answers`` is where bodies that were
+    no usable answer are kept; None keeps none."""
     config = provider_config(catalog, model, env, settings)
+    if answers is not None:
+        config = replace(config, keep=ProviderAnswers(answers, model, SystemClock()))
     client = OpenAICompatClient(config, gate, httpx.AsyncClient(), anyio.sleep)
     local = catalog.provider(model.provider).kind == "local"
     sender: LLMClient = SerialisedLLM(client, lock) if local else client
-    cached = RecordReplayLLM(sender, cache_dir(cache_root, model), cache_salt(config.settings))
-    return LiveColumn(lambda case: cached, client)
+    cached = _recorder(sender, cache_dir(cache_root, model), config)
+    llm = SchemaFallbackLLM(cached, client.stats)
+    return LiveColumn(lambda case: llm, client)
+
+
+def _recorder(inner: LLMClient | None, directory: Path, config: ProviderConfig) -> RecordReplayLLM:
+    """The record cache of a column, keyed by the bytes its client sends."""
+    return RecordReplayLLM(
+        inner, directory, cache_salt(config.settings), partial(sent_bytes, config)
+    )
 
 
 def live_llm_for(
@@ -302,17 +343,23 @@ def live_llm_for(
 
 
 def cache_salt(settings: ModelSettings) -> JsonObject | None:
-    """The settings part of the record cache key; None for a model with default settings."""
+    """The settings kept in a recording; None for a model with default settings."""
     return None if settings == ModelSettings() else settings.to_json()
 
 
-def replay_llm_for(
-    model: ModelRef, recordings: Path, settings: ModelSettings | None = None
-) -> LLMFor:
-    """Recordings only: a request that was never recorded raises ``ReplayMiss``."""
-    salt = cache_salt(settings or ModelSettings())
-    cached = RecordReplayLLM(None, cache_dir(recordings, model), salt)
-    return lambda case: cached
+def replay_llm(
+    directory: Path, config: ProviderConfig | None = None, stats: ClientStats | None = None
+) -> LLMClient:
+    """Recordings only: a request that was never recorded raises ``ReplayMiss``. ``config`` is
+    the recorded column's; None for a stand-in that is no configured provider."""
+    if config is None:
+        return RecordReplayLLM(None, directory)
+    return SchemaFallbackLLM(_recorder(None, directory, config), stats or ClientStats())
+
+
+def replay_config(catalog: Catalog, model: ModelRef) -> ProviderConfig | None:
+    """What the model's column sends with, without a key or an address of its own."""
+    return provider_config(catalog, model, {}) if catalog.has_provider(model.provider) else None
 
 
 # ---- wiring ----------------------------------------------------------------------------
@@ -398,14 +445,15 @@ def wiring(
     def live(model: ModelRef, gate: QuotaGate) -> RowCaseRunner:
         if model.kind == "scripted":
             return RowCaseRunner(scripted_llm_for(deps.catalog), deps)
-        column = live_column(catalog, model, gate, environment, lock=lock)
+        column = live_column(catalog, model, gate, environment, lock=lock, answers=ANSWERS_DIR)
         return RowCaseRunner(column.llm_for, deps, column.stats)
 
     def replay(model: ModelRef, recordings: Path) -> RowCaseRunner:
         if model.kind == "scripted":
             return RowCaseRunner(scripted_llm_for(deps.catalog), deps)
-        settings = catalog.provider(model.provider).settings(model.model)
-        return RowCaseRunner(replay_llm_for(model, recordings, settings), deps)
+        stats = ClientStats()
+        llm = replay_llm(cache_dir(recordings, model), replay_config(catalog, model), stats)
+        return RowCaseRunner(lambda case: llm, deps, lambda: stats)
 
     return Wiring(
         live_runner=live,
@@ -415,6 +463,7 @@ def wiring(
             "sources": sources_digest(),
             "gateway": "in-process",
             "attack": attack,
+            HASH_SEED_KEY: hash_seed(),
         },
         modified_sources=modified_sources,
     )

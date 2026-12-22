@@ -108,7 +108,7 @@ def built(recorded: tuple[Path, ResultStore]) -> Built:
     cache_root, store = recorded
     networks: list[NoNetwork] = []
 
-    def open_cache(directory: Path) -> LLMClient:
+    def open_cache(model: ModelRef, directory: Path) -> LLMClient:
         networks.append(NoNetwork())
         return RecordReplayLLM(networks[-1], directory)
 

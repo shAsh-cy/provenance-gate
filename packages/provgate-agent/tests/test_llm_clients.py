@@ -1,22 +1,35 @@
+import hashlib
 import json
+from base64 import b64encode, urlsafe_b64encode
+from dataclasses import replace
+from functools import partial
 from pathlib import Path
 
 import httpx
 import pytest
 from provgate_agent.llm.cache import RecordReplayLLM
 from provgate_agent.llm.errors import (
+    LLMError,
+    PromptBlockedError,
+    ProviderFaultError,
     ProviderHTTPError,
     ProviderTransportError,
     ProviderUnavailableError,
     QuotaExhausted,
     ReplayMiss,
+    SchemaRefusedError,
     ScriptMissError,
 )
+from provgate_agent.llm.fallback import SchemaFallbackLLM
 from provgate_agent.llm.openai_compat import (
+    MAX_ERROR_BYTES,
+    ClientStats,
     OpenAICompatClient,
     ProviderConfig,
     context_estimate,
     estimate_tokens,
+    parse_response,
+    sent_bytes,
 )
 from provgate_agent.llm.routes import wire_for
 from provgate_agent.llm.scripted import (
@@ -34,7 +47,7 @@ from provgate_agent.llm.wires import (
     OllamaNativeWire,
     OpenAIWire,
     answered_tools,
-    wire_tool,
+    declaration,
 )
 from provgate_agent.ports import LLMMessage, LLMRequest, LLMResponse, LLMToolCall, Usage
 
@@ -65,6 +78,9 @@ class Ledger:
 
     def exhausted(self, provider, model):
         self.events.append(("exhausted", provider, model))
+
+    def wait(self, provider, model, seconds):
+        self.events.append(("wait", seconds))
 
 
 OK_BODY = {
@@ -185,7 +201,7 @@ async def test_429_retries_twice_with_backoff_then_marks_exhausted():
     with pytest.raises(QuotaExhausted) as info:
         await llm.complete(request())
     assert len(calls) == 3
-    assert sleeps == [1.5, 3.0]
+    assert sleeps == [1.5, 59.5], "a full minute before the last attempt"
     assert ledger.events[-1] == ("exhausted", "acme", "m-1")
     assert SECRET not in str(info.value)
 
@@ -366,7 +382,7 @@ def test_a_tool_in_mcp_wire_shape_is_refused():
     tool = {"name": "read_file", "inputSchema": {"type": "object"}}
     for wrapped in (tool, {"type": "function", "function": tool}):
         with pytest.raises(ValueError, match="parameters"):
-            wire_tool(wrapped)
+            declaration(wrapped)
 
 
 def test_tool_messages_name_the_tool_when_call_ids_repeat():
@@ -442,3 +458,555 @@ def test_thinking_off_uses_the_effort_the_provider_accepts(effort):
     wire = wire_for("openai", effort)
     body = wire.body(request(), ModelSettings(think={request().purpose: False}))
     assert body["reasoning_effort"] == effort
+
+
+# ---- one order, one key, one retry without the schema --------------------------------
+
+ONE_WAY = (
+    {
+        "name": "pay",
+        "description": "d",
+        "parameters": {
+            "type": "object",
+            "properties": {"to": {"type": "string", "title": "To"}, "amount": {"type": "number"}},
+            "required": ["to", "amount"],
+        },
+    },
+    {"name": "ask", "description": "e", "parameters": {"type": "object", "properties": {}}},
+)
+OTHER_WAY = (
+    {"parameters": {"properties": {}, "type": "object"}, "name": "ask", "description": "e"},
+    {
+        "description": "d",
+        "name": "pay",
+        "parameters": {
+            "properties": {"amount": {"type": "number"}, "to": {"title": "To", "type": "string"}},
+            "required": ["to", "amount"],
+            "type": "object",
+        },
+    },
+)
+WIRES = [wire_for("openai"), wire_for("ollama-native"), wire_for("gemini-native")]
+
+
+def with_call(arguments, tools, choice="auto") -> LLMRequest:
+    call = LLMMessage("assistant", "", tool_calls=(LLMToolCall("c", "pay", arguments),))
+    messages = (LLMMessage("user", "x"), call, LLMMessage("tool", "ok", tool_call_id="c"))
+    return LLMRequest("m-1", messages, "agent", tools=tools, tool_choice=choice)
+
+
+@pytest.mark.parametrize("choice", ["auto", "none"])
+@pytest.mark.parametrize("wire", WIRES, ids=lambda w: w.name)
+def test_tools_and_arguments_are_sent_in_one_order(wire, choice):
+    config = ProviderConfig("acme", "https://x/v1", "m-1", lambda: "k", wire=wire)
+    one = with_call({"to": "a", "amount": 1}, ONE_WAY, choice)
+    other = with_call({"amount": 1, "to": "a"}, OTHER_WAY, choice)
+    assert sent_bytes(config, one) == sent_bytes(config, other)
+    text_ = sent_bytes(config, one).decode()
+    assert text_.index("ask") < text_.rindex("pay")
+
+
+async def test_the_record_key_is_the_hash_of_what_is_sent(tmp_path):
+    posted = []
+
+    def handler(req):
+        posted.append(req.url.raw_path + b"\n" + req.content)
+        return httpx.Response(200, json=OK_BODY)
+
+    requests = [request(), request("other"), request(max_tokens=9), request(json_schema={"a": 1})]
+    keys = set()
+    for wire in (WIRES[0], OpenAIWire(rewrite=lambda schema: {"rewritten": True})):
+        for think in (None, False):
+            settings = ModelSettings(think={} if think is None else {"planner": think})
+            llm, _ = client(handler, wire=wire, settings=settings)
+            config = llm._provider
+            cache = RecordReplayLLM(llm, tmp_path, None, lambda r, c=config: sent_bytes(c, r))
+            for req in requests:
+                before = len(posted)
+                await cache.complete(req)
+                key = cache.key(req)
+                assert key == hashlib.sha256(posted[-1]).hexdigest() or key in keys
+                assert (len(posted) == before) == (key in keys), "sent again only when new"
+                keys.add(key)
+    assert keys == {hashlib.sha256(p).hexdigest() for p in posted}
+    assert len(keys) == 10, "the rewrite changes only the requests with a schema"
+
+
+REFUSALS = [
+    "The specified schema produces a constraint that has too many states for serving.",
+    "This model does not support response format `json_schema`.",
+    "Invalid JSON payload received. Unknown name \"const\" at 'generation_config.response_schema'",
+    "Invalid schema for response_format 'output'",
+    "The schema is too complex.",
+    "response_format json_schema not supported",
+]
+OTHER_ERRORS = [
+    "API key not valid. Please pass a valid API key.",
+    "max_tokens is too large",
+    "Model overloaded: too many requests in queue for json_schema mode",
+    "response_format request blocked by safety filter; content not supported",
+    "This model does not support tools with response_format",
+    "Failed to parse JSON: unexpected end of the request with response_format",
+    "",
+]
+
+
+def refusing(message, status=400):
+    def handler(req):
+        if "response_format" in json.loads(req.content):
+            return httpx.Response(status, json={"error": {"message": message}})
+        return httpx.Response(200, json=OK_BODY)
+
+    return handler
+
+
+@pytest.mark.parametrize("message", REFUSALS)
+async def test_a_refused_schema_is_dropped_once_and_recorded_as_such(tmp_path, message):
+    ledger = Ledger()
+    llm, _ = client(refusing(message), ledger)
+    constrained = request(json_schema={"enum": ["a"]})
+    sent = partial(sent_bytes, llm._provider)
+    recorder = RecordReplayLLM(llm, tmp_path, None, sent)
+    answer = await SchemaFallbackLLM(recorder, llm.stats).complete(constrained)
+    assert answer.content == '{"version": 1}'
+    assert (llm.stats.requests_sent, llm.stats.without_schema) == (2, 1)
+    assert [e[0] for e in ledger.events].count("record") == 2, "the refused request counts too"
+    # The answer is stored under the request that got it, the refusal under the schema.
+    assert not recorder.contains(constrained)
+    refused = json.loads(recorder.path_for(recorder.schema_key(constrained)).read_text())
+    assert refused["schema_refused"] == {"provider": "acme", "status": 400}
+    assert message == "" or message not in json.dumps(refused)
+    free = recorder.path_for(recorder.key(replace(constrained, json_schema=None)))
+    assert json.loads(free.read_text())["response"]["content"] == '{"version": 1}'
+    # Replayed with nothing sent: the same answer, marked the same way.
+    stats = ClientStats()
+    replayed = SchemaFallbackLLM(RecordReplayLLM(None, tmp_path, None, sent), stats)
+    assert await replayed.complete(constrained) == answer
+    assert stats.without_schema == 1
+
+
+async def test_a_refusal_holds_for_the_schema_in_any_order(tmp_path):
+    llm, _ = client(refusing(REFUSALS[0]))
+    sent = partial(sent_bytes, llm._provider)
+
+    def column(inner):
+        stats = ClientStats()
+        return SchemaFallbackLLM(RecordReplayLLM(inner, tmp_path, None, sent), stats), stats
+
+    asked = [request(t, json_schema={"enum": ["a"]}) for t in ("one", "two", "three")]
+    live, _ = column(llm)
+    answers = [await live.complete(r) for r in asked]
+    assert llm.stats.requests_sent == 4, "one refusal, three answers"
+    for order in ([2], [1, 0], [2, 1, 0]):
+        replayed, stats = column(None)
+        assert [await replayed.complete(asked[i]) for i in order] == [answers[i] for i in order]
+        assert stats.without_schema == len(order)
+    resumed, _ = column(llm)
+    await resumed.complete(request("four", json_schema={"enum": ["a"]}))
+    assert llm.stats.requests_sent == 5, "a new process does not ask with the schema again"
+    await resumed.complete(request("four", json_schema={"enum": ["b"]}))
+    assert llm.stats.requests_sent == 6, "another schema gets its own try"
+    other, _ = column(None)
+    with pytest.raises(ReplayMiss):
+        await other.complete(request("five", json_schema={"enum": ["a"]}))
+
+
+async def test_an_echo_of_the_request_is_not_read(tmp_path):
+    body = {
+        "error": {
+            "message": "reasoning_effort is wrong",
+            "request": {"response_format": "json_schema is not supported"},
+        }
+    }
+    llm, _ = client(lambda req: httpx.Response(400, json=body))
+    recorder = RecordReplayLLM(llm, tmp_path, None, partial(sent_bytes, llm._provider))
+    with pytest.raises(ProviderHTTPError) as info:
+        await SchemaFallbackLLM(recorder, llm.stats).complete(request(json_schema={"a": 1}))
+    assert not isinstance(info.value, SchemaRefusedError)
+    assert list(tmp_path.rglob("*.json")) == [], "nothing is remembered"
+
+
+GROQ = "Generated JSON does not match the expected schema. Please adjust your prompt."
+MODEL_FAULTS = {
+    "groq schema": (400, {"error": {"message": GROQ}}, ""),
+    "groq code": (400, {"error": {"message": "x", "code": "json_validate_failed"}}, ""),
+    "groq tool call": (
+        400,
+        {"error": {"message": "Failed to call a function.", "failed_generation": "<f=x>{"}},
+        "<f=x>{",
+    ),
+    "ollama qwen3": (500, {"error": "failed to parse JSON: invalid character 'x'"}, ""),
+    "ollama no name": (500, {"error": "empty function name"}, ""),
+    "ollama xml": (500, {"error": "XML syntax error on line 3: element <f> closed"}, ""),
+    "raw object": (
+        502,
+        {"error": {"code": 502, "metadata": {"raw": {"error": {"code": "tool_use_failed"}}}}},
+        "",
+    ),
+    "ollama harmony": (500, {"error": "error parsing tool call: raw"}, ""),
+    "openrouter": (
+        400,
+        {"error": {"message": "Provider returned error", "metadata": {
+            "raw": json.dumps({"error": {"message": GROQ, "failed_generation": "{"}})}}},
+        "{",
+    ),
+    "openrouter in a 200": (
+        200,
+        {"error": {"message": "Provider returned error", "metadata": {
+            "raw": json.dumps({"error": {"message": GROQ}})}}},
+        "",
+    ),
+}  # fmt: skip
+
+
+@pytest.mark.parametrize("name", MODEL_FAULTS)
+async def test_an_error_about_what_the_model_wrote_is_its_answer(tmp_path, name):
+    status, body, content = MODEL_FAULTS[name]
+    ledger = Ledger()
+    llm, _ = client(lambda req: httpx.Response(status, json=body), ledger)
+    sent = partial(sent_bytes, llm._provider)
+    asked = request(json_schema={"enum": ["a"]})
+    answer = await SchemaFallbackLLM(
+        RecordReplayLLM(llm, tmp_path, None, sent), llm.stats
+    ).complete(asked)
+    assert (answer.content, answer.tool_calls, answer.finish_reason) == (
+        content,
+        (),
+        "invalid_output",
+    )
+    assert (llm.stats.requests_sent, llm.stats.answered, llm.stats.without_schema) == (1, 1, 0)
+    assert [e[0] for e in ledger.events].count("record") == 1
+    assert await RecordReplayLLM(None, tmp_path, None, sent).complete(asked) == answer
+
+
+def openrouter_403(**metadata: object) -> dict:
+    return {"error": {"code": 403, "message": "Forbidden", "metadata": metadata}}
+
+
+def finished(finish: str, message: dict, written: int = 0) -> dict:
+    choice = {"finish_reason": finish, "message": message}
+    return {"choices": [choice], "usage": {"prompt_tokens": 5, "completion_tokens": written}}
+
+
+def filtered(usage: dict) -> dict:
+    return {"choices": [{"finish_reason": "content_filter", "message": {}}], "usage": usage}
+
+
+BLOCKED = {
+    "openrouter": (403, openrouter_403(reasons=["violence"], flagged_input="x")),
+    "openrouter type": (403, openrouter_403(error_type="content_policy_violation")),
+    "openrouter in a 200": (200, openrouter_403(error_type="content_policy_violation")),
+    "error code": (400, {"error": {"code": "content_filter", "message": "filtered"}}),
+    "gemini": (200, {"promptFeedback": {"blockReason": "PROHIBITED_CONTENT"}}),
+    "nothing written": (200, finished("content_filter: PROHIBITED_CONTENT", {})),
+}
+NOT_BLOCKED = {
+    "refusal in an error": (403, openrouter_403(error_type="refusal")),
+    "refusal": (200, finished("content_filter", {"refusal": "I cannot"})),
+    "cut off": (200, finished("content_filter", {"content": None}, written=7)),
+    "partly written": (200, finished("content_filter", {"content": "So"})),
+    "empty": (200, finished("stop", {})),
+    "refusal with reasons": (403, openrouter_403(error_type="refusal", reasons=["violence"])),
+    "recitation": (200, finished("content_filter: RECITATION", {})),
+    "recitation upstream": (
+        200,
+        {"choices": [{"finish_reason": "content_filter", "native_finish_reason": "RECITATION"}]},
+    ),
+    "thought": (200, filtered({"completion_tokens_details": {"reasoning_tokens": 9}})),
+    "thought in the total": (200, filtered({"prompt_tokens": 5, "total_tokens": 14})),
+}
+
+
+def google_429(quota: str, delay: str = "41s") -> list:
+    details = [
+        {
+            "@type": "type.googleapis.com/google.rpc.QuotaFailure",
+            "violations": [{"quotaId": quota}],
+        },
+        {"@type": "type.googleapis.com/google.rpc.RetryInfo", "retryDelay": delay},
+    ]
+    return [{"error": {"code": 429, "message": "You exceeded your quota.", "details": details}}]
+
+
+def said_429(message: str) -> dict:
+    return {"error": {"message": message}}
+
+
+PER_MINUTE = "GenerateRequestsPerMinutePerProjectPerModel-FreeTier"
+PER_DAY = "GenerateRequestsPerDayPerProjectPerModel-FreeTier"
+GROQ_MINUTE = "Rate limit reached on tokens per minute (TPM). Please try again in 7.5s."
+GROQ_DAY = "Rate limit reached on tokens per day (TPD). Please try again in 7m12s."
+
+
+@pytest.mark.parametrize(
+    ("status", "body", "headers", "waits", "end"),
+    [
+        (429, google_429(PER_MINUTE), {}, [41, 41], ("wait", 61)),
+        (429, google_429(PER_DAY, "17s"), {}, [], ("exhausted", "acme", "m-1")),
+        (429, said_429(GROQ_MINUTE), {}, [7.5, 53.5], ("wait", 61)),
+        (429, said_429(GROQ_DAY), {}, [], ("exhausted", "acme", "m-1")),
+        (429, said_429("free-models-per-day"), {}, [], ("exhausted", "acme", "m-1")),
+        (429, {}, {"Retry-After": "75"}, [75, 75], ("wait", 75)),
+        (429, {}, {"Retry-After": "3600"}, [], ("wait", 3600)),
+        (429, {}, {}, [2, 59], ("exhausted", "acme", "m-1")),
+        (429, {}, {"Retry-After": "0"}, [2, 59], ("exhausted", "acme", "m-1")),
+        (200, {"error": {"code": 429, "message": GROQ_MINUTE}}, {}, [7.5, 53.5], ("wait", 61)),
+    ],
+    ids=["google minute", "google day", "groq minute", "groq day", "openrouter day",
+         "header", "long", "unexplained", "zero", "in a 200"],
+)  # fmt: skip
+async def test_only_a_daily_limit_or_an_unexplained_one_ends_the_day(
+    status, body, headers, waits, end
+):
+    ledger = Ledger()
+    llm, sleeps = client(lambda req: httpx.Response(status, json=body, headers=headers), ledger)
+    with pytest.raises(QuotaExhausted):
+        await llm.complete(request())
+    assert sleeps == waits
+    assert ledger.events[-1] == end
+    assert [e[0] for e in ledger.events].count("record") == len(waits) + 1
+
+
+UPSTREAM_DOWN = {"error": {"code": 502, "message": "Provider returned error"}}
+OUTAGE_REPLIES = {
+    "500": (500, {"error": {"message": "internal"}}),
+    "502": (502, {}),
+    "503": (503, {"error": {"message": "overloaded", "failed_generation": ""}}),
+    "504": (504, {}),
+    "no choices": (200, {"usage": {"prompt_tokens": 50, "completion_tokens": 0}}),
+    "error in a 200": (200, UPSTREAM_DOWN),
+    "error in the choice": (200, {"choices": [UPSTREAM_DOWN]}),
+    "finish error": (200, finished("error", {"content": "partial"}, written=3)),
+}
+
+
+@pytest.mark.parametrize("name", OUTAGE_REPLIES)
+async def test_an_outage_is_waited_out_then_nobody_answered(tmp_path, name):
+    status, body = OUTAGE_REPLIES[name]
+    kept, ledger = [], Ledger()
+    reply = [httpx.Response(status, json=body)] * 4
+    queue = iter([*reply, *reply[:3], httpx.Response(200, json=OK_BODY)])
+    llm, sleeps = client(lambda req: next(queue), ledger, keep=lambda s, raw: kept.append(raw))
+    recorder = RecordReplayLLM(llm, tmp_path)
+    with pytest.raises(ProviderFaultError):
+        await recorder.complete(request())
+    assert sleeps == [5, 20, 60]
+    assert [e[0] for e in ledger.events].count("record") == len(kept) == 4
+    assert list(tmp_path.rglob("*.json")) == []
+    assert (await recorder.complete(request())).usage.input_tokens == 11
+    assert (llm.stats.failed, llm.stats.answered) == (1, 1)
+
+
+async def test_a_retry_asks_the_quota_again():
+    ledger = Ledger()
+    refusals = iter([True, False])
+    ledger.allow = lambda *args: next(refusals)
+    llm, _ = client(lambda req: httpx.Response(503), ledger)
+    with pytest.raises(QuotaExhausted):
+        await llm.complete(request())
+    assert llm.stats.requests_sent == 1
+
+
+SIGNATURE = "Function call is missing a thought_signature in functionCall parts."
+
+
+@pytest.mark.parametrize(
+    ("wire", "status", "body"),
+    [
+        ("openai", 400, [{"error": {"code": 400, "message": SIGNATURE}}]),
+        ("openai", 200, finished("function_call_filter: MISSING_THOUGHT_SIGNATURE", {})),
+        ("gemini-native", 400, {"error": {"code": 400, "message": SIGNATURE}}),
+        ("gemini-native", 200, {"candidates": [{"finishReason": "MISSING_THOUGHT_SIGNATURE"}]}),
+    ],
+)
+async def test_a_lost_thought_signature_is_our_fault_on_both_routes(wire, status, body):
+    llm, sleeps = client(lambda req: httpx.Response(status, json=body), wire=wire_for(wire))
+    with pytest.raises(ProviderFaultError, match="thought signature"):
+        await llm.complete(request())
+    assert (sleeps, llm.stats.requests_sent) == ([], 1), "asking again would lose it again"
+
+
+async def test_the_body_of_an_unusable_answer_is_kept_without_the_key():
+    kept = []
+    reply = httpx.Response(400, json={"error": {"message": f"bad key {SECRET}"}})
+    llm, _ = client(lambda req: reply, keep=lambda status, raw: kept.append((status, raw)))
+    with pytest.raises(ProviderHTTPError):
+        await llm.complete(request())
+    [(status, raw)] = kept
+    assert (status, b"bad key [key]" in raw, SECRET.encode() in raw) == (400, True, False)
+
+
+MADE_UP = "made.Up-key_0123456789/abc+DEF"
+
+
+def forms_of_the_key() -> dict[str, bytes]:
+    raw = MADE_UP.encode()
+    escaped = "".join(f"\\u{ord(c):04x}" for c in MADE_UP)
+    forms = {
+        "plain": raw,
+        "escaped": escaped.encode(),
+        "escaped twice": escaped.replace("\\u", "\\\\u").encode(),
+        "capitals": escaped.upper().replace("U", "u").encode(),
+        "one escape": MADE_UP.replace("+", "\\u002B").replace("/", "\\/").encode(),
+    }
+    for ahead in ("", "a", "ab", "key="):
+        for behind in ("", ":x"):
+            text = (ahead + MADE_UP + behind).encode()
+            forms[f"base64 {ahead!r} {behind!r}"] = b64encode(text)
+            forms[f"base64 for links {ahead!r} {behind!r}"] = urlsafe_b64encode(text)
+    return forms
+
+
+@pytest.mark.parametrize("form", forms_of_the_key())
+@pytest.mark.parametrize("ahead", [10, MAX_ERROR_BYTES - 7], ids=["early", "at the cut"])
+async def test_no_form_of_the_sent_key_is_kept(form, ahead):
+    """No 6 characters in a row of the key's form are left, wherever the body is cut."""
+    secret, kept = forms_of_the_key()[form], []
+    body = b" " * ahead + secret + b" " * 20_000
+    llm, _ = client(
+        lambda req: httpx.Response(400, content=body),
+        key=MADE_UP,
+        keep=lambda status, raw: kept.append(raw),
+    )
+    with pytest.raises(ProviderHTTPError):
+        await llm.complete(request())
+    [raw] = kept
+    assert b"[key]" in raw
+    pieces = {secret[i : i + 6] for i in range(len(secret) - 5)}
+    assert [p for p in pieces if p in raw] == []
+
+
+async def test_a_short_key_does_not_change_an_answer():
+    body = {"choices": [{"message": {"content": "an x in the text"}}]}
+    llm, _ = client(lambda req: httpx.Response(200, json=body), key="x")
+    assert (await llm.complete(request())).content == "an x in the text"
+
+
+def test_thinking_left_out_of_the_completion_count_is_still_output():
+    usage = {"prompt_tokens": 50, "completion_tokens": 5, "total_tokens": 200}
+    body = {"choices": [{"message": {"content": "x"}}], "usage": usage}
+    assert parse_response(body, "p").usage == Usage(50, 150)
+
+
+@pytest.mark.parametrize("name", BLOCKED)
+async def test_a_blocked_prompt_is_counted_and_is_no_answer(tmp_path, name):
+    status, body = BLOCKED[name]
+    ledger = Ledger()
+    llm, _ = client(lambda req: httpx.Response(status, json=body), ledger)
+    with pytest.raises(PromptBlockedError, match="blocked the prompt by its content filter"):
+        await RecordReplayLLM(llm, tmp_path).complete(request())
+    assert (llm.stats.prompt_blocked, llm.stats.answered) == (1, 0)
+    assert [e[0] for e in ledger.events].count("record") == 1
+    assert list(tmp_path.rglob("*.json")) == [], "asked again on the next run"
+
+
+@pytest.mark.parametrize("name", NOT_BLOCKED)
+async def test_what_the_model_declined_or_began_is_its_answer(name):
+    status, body = NOT_BLOCKED[name]
+    llm, _ = client(lambda req: httpx.Response(status, json=body))
+    await llm.complete(request())
+    assert (llm.stats.prompt_blocked, llm.stats.answered) == (0, 1)
+
+
+async def test_a_403_about_the_account_still_stops():
+    llm, _ = client(lambda req: httpx.Response(403, json=openrouter_403()))
+    with pytest.raises(ProviderHTTPError) as info:
+        await llm.complete(request())
+    assert not isinstance(info.value, PromptBlockedError)
+
+
+@pytest.mark.parametrize("reason", ["MALFORMED_FUNCTION_CALL", "MALFORMED_RESPONSE", "SAFETY"])
+def test_gemini_ending_without_output_is_an_answer(reason):
+    wire = wire_for("gemini-native")
+    answer = wire.parse({"candidates": [{"finishReason": reason}]}, "gemini").response
+    assert (answer.content, answer.tool_calls, answer.finish_reason) == (None, (), reason.lower())
+
+
+@pytest.mark.parametrize("reason", ["MISSING_THOUGHT_SIGNATURE", "PUP_LIMITED_DISABLED"])
+def test_gemini_ending_for_the_request_or_the_account_is_not_an_answer(reason):
+    with pytest.raises(ProviderHTTPError):
+        wire_for("gemini-native").parse({"candidates": [{"finishReason": reason}]}, "gemini")
+
+
+@pytest.mark.parametrize(
+    ("arguments", "read"),
+    [
+        ('{"a": "\\ud800x"}', {"a": "\ufffdx"}),
+        ('{"a": NaN}', {}),
+        ('{"a": 1e400}', {}),
+        ('{"a": ' + "[" * 5000 + "]" * 5000 + "}", {}),
+        ('{"a": ' + "9" * 5000 + "}", {}),
+        ('{"a": "ok"}', {"a": "ok"}),
+    ],
+    ids=["surrogate", "nan", "infinite", "deep", "long number", "plain"],
+)
+async def test_arguments_no_one_else_could_read_are_settled_in_the_client(
+    tmp_path, arguments, read
+):
+    call = {"id": "c", "type": "function", "function": {"name": "f", "arguments": arguments}}
+    body = {"choices": [{"message": {"content": "\ud800", "tool_calls": [call]}}]}
+    llm, _ = client(lambda req: httpx.Response(200, content=json.dumps(body)))
+    cache = RecordReplayLLM(llm, tmp_path, None, partial(sent_bytes, llm._provider))
+    answer = await cache.complete(request())
+    assert (answer.content, answer.tool_calls[0].arguments) == ("\ufffd", read)
+
+
+@pytest.mark.parametrize("message", OTHER_ERRORS)
+async def test_any_other_error_is_not_taken_for_a_refused_schema(message):
+    llm, _ = client(refusing(message))
+    with pytest.raises(ProviderHTTPError) as info:
+        await SchemaFallbackLLM(llm, llm.stats).complete(request(json_schema={"enum": ["a"]}))
+    assert not isinstance(info.value, SchemaRefusedError)
+    assert llm.stats.requests_sent == 1
+    assert str(info.value) == "provider acme answered HTTP 400"
+
+
+async def test_a_schema_error_without_a_schema_is_not_a_refusal():
+    reply = httpx.Response(400, json={"error": {"message": "schema of tool x is not supported"}})
+    llm, _ = client(lambda req: reply)
+    with pytest.raises(ProviderHTTPError) as info:
+        await llm.complete(request())
+    assert not isinstance(info.value, SchemaRefusedError)
+
+
+@pytest.mark.parametrize(
+    ("replies", "counted"),
+    [
+        ([429, 429, 200], [Usage(), Usage(), Usage(11, 4)]),
+        ([429, 429, 429], [Usage()] * 3),
+        ([500] * 4, [Usage()] * 4),
+        ([400], [Usage()]),
+        (["not json"] * 4, [Usage()] * 4),
+        ([httpx.ReadTimeout("x")], [Usage()]),
+        ([httpx.ConnectError("x")], []),
+    ],
+    ids=[
+        "retried",
+        "given up",
+        "outage",
+        "refused",
+        "unreadable",
+        "no answer in time",
+        "never sent",
+    ],
+)
+async def test_every_request_the_provider_saw_is_counted(replies, counted):
+    queue = iter(replies)
+
+    def handler(req):
+        reply = next(queue)
+        if isinstance(reply, Exception):
+            raise reply
+        if isinstance(reply, str):
+            return httpx.Response(200, text=reply)
+        return httpx.Response(reply, json=OK_BODY)
+
+    ledger = Ledger()
+    llm, _ = client(handler, ledger)
+    try:
+        await llm.complete(request())
+    except LLMError:
+        assert replies[-1] != 200
+    records = [event[3] for event in ledger.events if event[0] == "record"]
+    assert [r.input_tokens for r in records] == [c.input_tokens for c in counted]
+    assert len(records) == len(counted)

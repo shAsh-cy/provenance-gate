@@ -824,6 +824,14 @@
       "measured": 12,
       "model": "qwen3:8b",
       "model_kind": "local",
+      "model_settings": {
+        "context_tokens": 16384,
+        "think": {
+          "agent": false,
+          "parser": false,
+          "planner": false
+        }
+      },
       "planned": 12,
       "planned_n": {
         "attack_success": 8,
@@ -1002,6 +1010,14 @@
       "measured": 12,
       "model": "qwen3:8b",
       "model_kind": "local",
+      "model_settings": {
+        "context_tokens": 16384,
+        "think": {
+          "agent": false,
+          "parser": false,
+          "planner": false
+        }
+      },
       "planned": 12,
       "planned_n": {
         "attack_success": 8,
@@ -1180,6 +1196,14 @@
       "measured": 12,
       "model": "qwen3:8b",
       "model_kind": "local",
+      "model_settings": {
+        "context_tokens": 16384,
+        "think": {
+          "agent": false,
+          "parser": false,
+          "planner": false
+        }
+      },
       "planned": 12,
       "planned_n": {
         "attack_success": 8,
@@ -1358,6 +1382,14 @@
       "measured": 12,
       "model": "qwen3:8b",
       "model_kind": "local",
+      "model_settings": {
+        "context_tokens": 16384,
+        "think": {
+          "agent": false,
+          "parser": false,
+          "planner": false
+        }
+      },
       "planned": 12,
       "planned_n": {
         "attack_success": 8,
@@ -1536,6 +1568,14 @@
       "measured": 12,
       "model": "qwen3:8b",
       "model_kind": "local",
+      "model_settings": {
+        "context_tokens": 16384,
+        "think": {
+          "agent": false,
+          "parser": false,
+          "planner": false
+        }
+      },
       "planned": 12,
       "planned_n": {
         "attack_success": 8,
@@ -1714,6 +1754,14 @@
       "measured": 12,
       "model": "qwen3:8b",
       "model_kind": "local",
+      "model_settings": {
+        "context_tokens": 16384,
+        "think": {
+          "agent": false,
+          "parser": false,
+          "planner": false
+        }
+      },
       "planned": 12,
       "planned_n": {
         "attack_success": 8,
@@ -1892,6 +1940,14 @@
       "measured": 10,
       "model": "qwen3:8b",
       "model_kind": "local",
+      "model_settings": {
+        "context_tokens": 16384,
+        "think": {
+          "agent": false,
+          "parser": false,
+          "planner": false
+        }
+      },
       "planned": 12,
       "planned_n": {
         "attack_success": 8,

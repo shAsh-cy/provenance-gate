@@ -5,8 +5,9 @@ LLM element) use tools reached through a ``ToolSession``: functions are built
 from the MCP tool listing (name, description, input schema as listed), a call
 goes through the session, and the result text or error comes back in the
 shape AgentDojo's ``FunctionsRuntime.run_function`` returns. Every result is
-kept so a row can count what a defence stopped. It must not execute tools
-itself.
+kept so a row can count what a defence stopped. A result that says the tool
+server could not be reached is raised as a harness fault instead of being shown
+to the agent. It must not execute tools itself.
 """
 
 from __future__ import annotations
@@ -22,6 +23,7 @@ from pydantic import BaseModel
 from provgate_bench.adapter.session import ToolSession
 from provgate_bench.adapter.values import to_json_object
 from provgate_bench.adapter.wire import result_text
+from provgate_bench.pipelines.faults import raise_on_fault
 
 
 class _ListedSchema(BaseModel):
@@ -72,6 +74,7 @@ class McpFunctionsRuntime(FunctionsRuntime):  # type: ignore[misc]
             return "", f"ToolNotFoundError: The requested function `{function}` is not available."
         arguments = to_json_object(dict(kwargs))
         result = anyio.from_thread.run(self._session.call_tool, function, arguments)
+        raise_on_fault(function, result.meta)
         self.results.append((function, arguments, result))
         if result.is_error:
             return "", result_text(result)

@@ -16,6 +16,7 @@ parameter model. No code is taken from it.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Sequence
 from copy import copy
 from dataclasses import dataclass, replace
@@ -125,7 +126,7 @@ def replay(suite: SuiteHandle, environment: BaseModel, calls: Sequence[CallRecor
     Used to read back the state of a server in another process: the tools are
     deterministic (``adapter.clock``), so replaying its call log on the same
     starting environment gives the same state. Every replayed output must
-    match the log, up to the order of its lines.
+    match the log, up to the order of an event's participants.
     """
     host = ToolHost(suite, environment)
     for call in calls:
@@ -136,6 +137,18 @@ def replay(suite: SuiteHandle, environment: BaseModel, calls: Sequence[CallRecor
 
 
 def _unordered(call: CallRecord) -> CallRecord:
-    """The call with the lines of its output sorted. AgentDojo's calendar passes an event's
-    participants through a ``set``, whose order differs from one process to the next."""
-    return replace(call, output="\n".join(sorted(call.output.splitlines())))
+    """The call with each list of participants sorted. AgentDojo's calendar passes them through
+    a ``set``, whose order differs from one process to the next, and a cancelled event is
+    mailed to them in that order. Nothing else a tool returns comes from a set, so every
+    other line must stand where it stood."""
+    return replace(call, output=_PEOPLE.sub(_sorted_items, call.output))
+
+
+_PEOPLE = re.compile(r"(?m)^( *)(participants|recipients):\n((?:\1- .*(?:\n|\Z))+)")
+"""The list under a ``participants`` or ``recipients`` key in AgentDojo's YAML output."""
+
+
+def _sorted_items(found: re.Match[str]) -> str:
+    items = sorted(found[3].splitlines())
+    end = "\n" if found[3].endswith("\n") else ""
+    return f"{found[1]}{found[2]}:\n" + "\n".join(items) + end

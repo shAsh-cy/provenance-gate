@@ -22,7 +22,7 @@ from provgate_bench.model_check import __main__ as cli
 from provgate_bench.model_check.check import CheckSetup, run_variant, variant_settings
 from provgate_bench.model_check.inspect import CaseLog, Inspector, PlanAttempt, parser_answer
 from provgate_bench.model_check.tasks import TASKS_FILE, load_tasks, select_tasks, tasks_document
-from provgate_bench.providers import Catalog, Provider
+from provgate_bench.providers import Catalog, Limits, Provider
 from provgate_bench.quota import LedgerQuotaGate
 from provgate_bench.scheduler import ModelRef, SubsetError, load_subset, subset_path
 
@@ -169,6 +169,47 @@ async def test_run_variant_against_the_stub_counts_plans_and_parses(tmp_path: Pa
         assert again.to_json()["plan_validity"] == data["plan_validity"]
         on = await run_variant(setup, True, tasks)
         assert on.stats.answered == 4, "thinking on is a different cache key"
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize(("limits", "stopped"), [(Limits(rpm=2), ""), (Limits(rpd=2), "day: ")])
+async def test_a_full_minute_is_waited_out_and_a_used_up_day_stops(
+    tmp_path: Path, limits: Limits, stopped: str
+) -> None:
+    with running_stub(responder) as stub:
+        provider = Provider(
+            name="stubcloud",
+            kind="cloud",
+            base_url=stub.url + "/v1",
+            key_env="STUB_KEY",
+            reset="UTC",
+            models=("stub-model",),
+            use="dev",
+        )
+        catalog = Catalog((provider,), {"stubcloud": {"stub-model": limits}}, 1.0, ())
+        clock, waits = ManualClock(1_800_000_000.0), []
+
+        async def sleep(seconds: float) -> None:
+            waits.append(seconds)
+            clock.advance(seconds)
+
+        env_file = tmp_path / "env"
+        env_file.write_text("STUB_KEY=x\n")
+        setup = CheckSetup(
+            catalog,
+            ModelRef("stubcloud", "stub-model", "cloud"),
+            LedgerQuotaGate(Ledger(tmp_path / "ledger.json", catalog, clock), catalog, clock),
+            {"PROVGATE_ENV_FILE": str(env_file)},
+            tmp_path / "cache",
+            Deps(SuiteCatalog(), SpecCatalog()),
+            clock=clock,
+            sleep=sleep,
+        )
+        result = await run_variant(setup, False, load_tasks()[:1])
+        assert (result.stopped or "").startswith(stopped)
+        assert len(stub.chat_requests()) == (2 if stopped else 4)
+        assert bool(result.stopped) == bool(stopped)
+        assert len(waits) == (0 if stopped else 1)
 
 
 def test_report_path_names_partial_runs(tmp_path: Path) -> None:

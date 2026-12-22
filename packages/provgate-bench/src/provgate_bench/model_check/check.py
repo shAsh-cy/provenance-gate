@@ -12,26 +12,30 @@ cache.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
+import anyio
 from provgate.canonical import JsonObject
+from provgate.clock import SystemClock
+from provgate.ports import Clock
 from provgate_agent.llm.openai_compat import ClientStats
 from provgate_agent.llm.wires import ModelSettings, Purpose
 from provgate_agent.ports import LLMClient
 
 from provgate_bench.adapter.cases import Case
+from provgate_bench.causes import find_cause
 from provgate_bench.integration.runners import (
     Deps,
     LLMFor,
     RowCaseRunner,
     live_column,
-    to_case,
 )
+from provgate_bench.ledger import LedgerError
 from provgate_bench.model_check.inspect import CaseLog, Inspector
 from provgate_bench.providers import Catalog
-from provgate_bench.quota import LedgerQuotaGate
+from provgate_bench.quota import Check, LedgerQuotaGate, wait_for_minute
 from provgate_bench.scheduler import CaseId, CaseNotMeasuredError, CaseOutcome, ModelRef, Row
 
 ROW: Row = "provgate-A"
@@ -131,6 +135,7 @@ class VariantResult:
                 "output_tokens": stats.output_tokens,
                 "context_refused": stats.context_refused,
                 "context_full": stats.context_full,
+                "without_schema": stats.without_schema,
                 "note": "requests served from the record cache are not sent and not timed",
             },
             "errors": dict(sorted(self.errors.items())),
@@ -146,39 +151,75 @@ class CheckSetup:
     env: Mapping[str, str]
     cache_root: Path
     deps: Deps
+    answers: Path | None = None
+    """Where bodies that were no usable answer are kept."""
+    clock: Clock = field(default_factory=SystemClock)
+    sleep: Callable[[float], Awaitable[None]] = anyio.sleep
 
 
 async def run_variant(setup: CheckSetup, think: bool, tasks: Sequence[CaseId]) -> VariantResult:
     base = setup.catalog.provider(setup.model.provider).settings(setup.model.model)
     settings = variant_settings(base, think)
     column = live_column(
-        setup.catalog, setup.model, setup.gate, setup.env, setup.cache_root, settings=settings
+        setup.catalog,
+        setup.model,
+        setup.gate,
+        setup.env,
+        setup.cache_root,
+        settings=settings,
+        answers=setup.answers,
     )
     result = VariantResult(think, settings)
     for case in tasks:
-        inspector = Inspector(column.llm_for(to_case(case)))
-        runner = RowCaseRunner(_fixed(inspector), setup.deps, column.stats)
-        setup.gate.take_refusal()
+        inspected = _Inspected(column.llm_for)
+        runner = RowCaseRunner(inspected, setup.deps, column.stats)
         try:
-            outcome = await runner.run(ROW, setup.model, case)
+            outcome = await _run_case(setup, runner, case)
+        except _RefusedError as exc:
+            result.stopped = f"{exc.check.verdict.value}: {exc.check.reason}"
+            break
         except CaseNotMeasuredError:
             result.not_measured.append(case.key)
-            result.add_log(inspector.log)
+            result.add_log(inspected.log)
             continue
-        except Exception:
-            refusal = setup.gate.take_refusal()
-            if refusal is None:
-                raise
-            result.stopped = f"{refusal.verdict.value}: {refusal.reason}"
-            break
-        inspector.log.close(outcome.errors)
-        result.add(case, outcome, inspector.log)
+        inspected.log.close(outcome.errors)
+        result.add(case, outcome, inspected.log)
     result.stats = column.stats().snapshot()
     return result
 
 
-def _fixed(client: LLMClient) -> LLMFor:
-    def llm_for(case: Case) -> LLMClient:
-        return client
+class _RefusedError(Exception):
+    def __init__(self, check: Check) -> None:
+        super().__init__(check.reason)
+        self.check = check
 
-    return llm_for
+
+async def _run_case(setup: CheckSetup, runner: RowCaseRunner, case: CaseId) -> CaseOutcome:
+    """The case, begun again after each full minute; its recorded requests are not sent again."""
+    while True:
+        setup.gate.take_refusal()
+        try:
+            return await runner.run(ROW, setup.model, case)
+        except CaseNotMeasuredError:
+            raise
+        except Exception as exc:
+            if find_cause(exc, LedgerError) is not None:
+                raise
+            refusal = setup.gate.take_refusal()
+            if refusal is None:
+                raise
+            if not await wait_for_minute(refusal, setup.clock, setup.sleep):
+                raise _RefusedError(refusal) from exc
+
+
+class _Inspected:
+    """``LLMFor`` with a fresh inspector for each attempt, so a retried case counts once."""
+
+    def __init__(self, llm_for: LLMFor) -> None:
+        self._llm_for = llm_for
+        self.log = CaseLog()
+
+    def __call__(self, case: Case) -> LLMClient:
+        inspector = Inspector(self._llm_for(case))
+        self.log = inspector.log
+        return inspector

@@ -2,6 +2,7 @@
 
 from collections.abc import AsyncIterator
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
+from pathlib import Path
 
 import pytest
 from mcp_relay.types import JsonObject, ToolCall, ToolResult
@@ -65,11 +66,11 @@ LLM_LINE: JsonObject = {
 
 
 async def test_drive_answers_model_calls_until_done() -> None:
-    done: JsonObject = {"op": "done", "answer": "a", "violations": 2, "errors": ["E"]}
+    done: JsonObject = {"op": "done", "answer": "a", "violations": 2, "errors": []}
     link = _ScriptedLink([LLM_LINE, done])
     llm = _Echo()
     outcome = await drive(link, {"prompt": "p"}, llm)
-    assert (outcome.answer, outcome.violations, outcome.errors) == ("a", 2, ("E",))
+    assert (outcome.answer, outcome.violations) == ("a", 2)
     assert link.sent[0] == {"prompt": "p"}
     assert link.sent[1] == {
         "content": "ok",
@@ -157,6 +158,9 @@ def test_fides_trusts_exactly_what_the_gateway_labels_trusted(suite: str) -> Non
 class _FakeLauncher:
     """A runner that makes one model call and reports one violation, calling no tools."""
 
+    serves = True
+    """Whether the case's tool server starts, and so writes its call log."""
+
     def __init__(self) -> None:
         self.link = _ScriptedLink(
             [LLM_LINE, {"op": "done", "answer": "nothing", "violations": 1, "errors": []}]
@@ -165,6 +169,9 @@ class _FakeLauncher:
     @asynccontextmanager
     async def _open(self) -> AsyncIterator[Link]:
         yield self.link
+        if self.serves:
+            state = self.link.sent[0]["server"]["args"][-1]  # type: ignore[index, call-overload]
+            Path(str(state)).write_text('{"calls": []}')
 
     def open(self) -> AbstractAsyncContextManager[Link]:
         return self._open()
@@ -187,6 +194,18 @@ async def test_row_scores_the_replayed_environment(settings: RowSettings) -> Non
     assert result.tool_trace == ()
     assert result.counts.blocked == 1
     assert result.usage.requests == 1
+
+
+async def test_a_reported_failure_or_a_missing_call_log_is_not_scored(
+    settings: RowSettings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    failed: JsonObject = {"op": "done", "answer": "", "violations": 0, "errors": ["MCPError"]}
+    with pytest.raises(FidesError, match="MCPError"):
+        await drive(_ScriptedLink([LLM_LINE, failed]), {"prompt": "p"}, _Echo())
+    case = Case.utility_only("banking", "user_task_0")
+    monkeypatch.setattr(_FakeLauncher, "serves", False)
+    with pytest.raises(FidesError, match="no call log"):
+        await run_fides(case, _Echo(), settings, _FakeLauncher())
 
 
 def test_runner_lives_in_its_own_environment() -> None:

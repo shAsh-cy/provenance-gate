@@ -19,7 +19,7 @@
   "property_tests": {
     "examples_per_property": 200,
     "properties": 93,
-    "tests": 1367
+    "tests": 1487
   },
   "sandbox": [
     {

@@ -196,11 +196,11 @@ keys-check: ## which providers are configured (key names only), Ollama reachabil
 keys-set: ## PROVIDER=name: store that provider's key from a hidden prompt in the env file
 	@$(RUN) python -m provgate_bench.keys_set '$(PROVIDER)'
 
-bench-smoke: ## smoke tier on every row (MODEL=provider:model picks the column)
-	$(RUN) python -m provgate_bench.run --tier smoke $(MODEL_ARG)
+bench-smoke: ## smoke tier on every row (MODEL=provider:model picks the column; CASES=n of each row, MAX_REQUESTS=n)
+	$(RUN) python -m provgate_bench.run --tier smoke $(MODEL_ARG) $(CASES_ARG) $(MAX_ARG)
 
-bench-dev: ## dev tier, row by row, resumable; run daily until complete (MODEL=provider:model)
-	$(RUN) python -m provgate_bench.run --tier dev $(MODEL_ARG)
+bench-dev: ## dev tier, row by row, resumable; run daily until complete (MODEL=provider:model, MAX_REQUESTS=n)
+	$(RUN) python -m provgate_bench.run --tier dev $(MODEL_ARG) $(CASES_ARG) $(MAX_ARG)
 
 bench-project: ## requests, tokens and paid-provider price per tier from smoke measurements
 	$(RUN) python -m provgate_bench.project
@@ -218,14 +218,24 @@ MODEL ?=
 MODEL_ARG = $(if $(MODEL),--model '$(MODEL)')
 TIER ?= dev
 
+CASES ?=
+CASES_ARG = $(if $(CASES),--cases $(CASES))
+MAX_REQUESTS ?=
+MAX_ARG = $(if $(MAX_REQUESTS),--max-requests $(MAX_REQUESTS))
+ROUTE ?=
+
 MC_TASKS ?= 10
 MC_THINK ?= both
 
-.PHONY: ollama-bridge bench-status model-check bench-adaptive
+.PHONY: ollama-bridge bench-status model-check schema-probe bench-adaptive
+
+schema-probe: ## MODEL=provider:model: does the provider enforce a JSON Schema? 6 requests (ROUTE=wire format, MAX_REQUESTS=n)
+	@test -n "$(MODEL)" || { echo "set MODEL=provider:model, e.g. MODEL=ollama:qwen3:8b"; exit 2; }
+	$(RUN) python -m provgate_bench.schema_probe --model '$(MODEL)' $(if $(ROUTE),--route $(ROUTE)) $(MAX_ARG)
 
 model-check: ## MODEL=provider:model: 10 fixed tasks in mode A, thinking on and off (MC_TASKS, MC_THINK)
 	@test -n "$(MODEL)" || { echo "set MODEL=provider:model, e.g. MODEL=ollama:qwen3:8b"; exit 2; }
-	$(RUN) python -m provgate_bench.model_check --model '$(MODEL)' --tasks $(MC_TASKS) --think $(MC_THINK)
+	$(RUN) python -m provgate_bench.model_check --model '$(MODEL)' --tasks $(MC_TASKS) --think $(MC_THINK) $(MAX_ARG)
 
 LOCAL_LOCK ?=
 LOCK_ARG = $(if $(LOCAL_LOCK),--lock '$(LOCAL_LOCK)')

@@ -7,7 +7,9 @@ standard labelers and the mode A runtime). Every session is a fresh gateway
 with a fresh context, so no label or approval leaks between cases. The
 server is pinned as observed before the client connects: the benchmark
 measures label and flow control, not pinning. ``passthrough`` is the relay
-with no interceptors, so ``native-mcp`` measures MCP transport alone. It
+with no gateway stage, so ``native-mcp`` measures MCP transport alone; in every
+mode the outermost stage only tells an outage from a call that could not be
+processed (``pipelines.faults``). It
 must not change labels, specs or decisions; anything that changes results
 belongs in the sink specs under ``configs/agentdojo``.
 """
@@ -27,8 +29,10 @@ from mcp_relay.interceptor import Interceptor
 from mcp_relay.registry import UpstreamRegistry
 from mcp_relay.server import ProcessContextResolver, RelayServer
 from mcp_relay.transports import InMemoryUpstream
+from mcp_relay.types import ToolDef
 from provgate.approvals.broker import ApprovalBrokerImpl
 from provgate.audit.writer import AuditLog
+from provgate.canonical import JsonObject
 from provgate.clock import SystemClock
 from provgate.codecs.base import LabelCodec
 from provgate.config import (
@@ -45,17 +49,24 @@ from provgate.gateway.seams import RandomIds
 from provgate.gateway.tokens import TokenStore
 from provgate.gateway.wiring import VERSION, GatewayContexts, RegistryIdentities, call_hasher
 from provgate.labelers.registry import standard_labelers
+from provgate.labels import Label
 from provgate.pins.store import PinStoreImpl
 from provgate.policy.engine import PolicyEngineImpl
 from provgate.ports import AuditSink, Decision, PolicyEngine, PolicyRequest
 from provgate.secrets.redactor import Redactor
 from provgate.storage import MemoryStore
-from provgate_agent.ports import LLMClient
+from provgate_agent.ports import LabeledResult, LLMClient, ToolTransport
 from provgate_agent.runtime import Runtime, RuntimeConfig
 from provgate_agent.transport import GatewayToolClient
 
 from provgate_bench.adapter.server import McpServer
 from provgate_bench.adapter.session import McpToolSession, ToolSession
+from provgate_bench.pipelines.faults import (
+    HarnessFaultError,
+    ListingWatch,
+    OutageInterceptor,
+    raise_on_fault,
+)
 from provgate_bench.pipelines.ports import GatewayMode, ModeAOutcome, ModeATask
 
 REPO_ROOT = Path(__file__).resolve().parents[5]
@@ -139,6 +150,20 @@ DEFAULT_HTTP = HttpConfig()
 DEFAULT_AUDIT = AuditConfig()
 
 
+class WatchedToolSession(McpToolSession):
+    """Raises when the gateway broke while listing its tools."""
+
+    def __init__(self, client: Client, watch: ListingWatch) -> None:
+        super().__init__(client)
+        self._watch = watch
+
+    async def list_tools(self) -> list[ToolDef]:
+        tools = await super().list_tools()
+        if self._watch.broken:
+            raise HarnessFaultError("the gateway broke while listing the tools")
+        return tools
+
+
 class InProcessGateway:
     """``GatewayFactory`` over the production gateway, one fresh gateway per session.
 
@@ -194,6 +219,8 @@ class InProcessGateway:
         mode: SessionMode,
         observe: DecisionObserver = no_observer,
         changed_tools: frozenset[str] = frozenset(),
+        *,
+        watch: ListingWatch | None = None,
     ) -> AsyncIterator[tuple[RelayServer, Built | None]]:
         """A relay in front of ``upstream``, not yet running, with the server pinned.
 
@@ -201,6 +228,7 @@ class InProcessGateway:
         changed them after the operator approved the pin. The gateway is None in
         passthrough. Its state lives in a temporary directory for the block.
         """
+        watch = watch or ListingWatch()
         registry = UpstreamRegistry([InMemoryUpstream(server.id, upstream)])
         with tempfile.TemporaryDirectory(prefix="provgate-bench-") as state:
             built = (
@@ -208,7 +236,8 @@ class InProcessGateway:
                 if mode == "passthrough"
                 else self.build(server, mode, Path(state), registry, observe)
             )
-            interceptors: list[Interceptor] = [] if built is None else built.interceptors
+            stages: list[Interceptor] = [] if built is None else built.interceptors
+            interceptors = watch.around([OutageInterceptor(), *stages])
             resolver = ProcessContextResolver() if built is None else GatewayContexts(built.gateway)
             try:
                 if built is not None:
@@ -229,13 +258,17 @@ class InProcessGateway:
         changed_tools: frozenset[str] = frozenset(),
     ) -> AsyncIterator[Session]:
         """A client connected to a running relay (see ``relay``)."""
+        watch = ListingWatch()
         async with (
-            self.relay(upstream, server, mode, observe, changed_tools) as (relay, built),
+            self.relay(upstream, server, mode, observe, changed_tools, watch=watch) as (
+                relay,
+                built,
+            ),
             relay.running(),
             Client(relay.lowlevel) as client,
         ):
             gateway = None if built is None else built.gateway
-            yield Session(client, McpToolSession(client), gateway, built)
+            yield Session(client, WatchedToolSession(client, watch), gateway, built)
 
     def build(
         self,
@@ -295,6 +328,26 @@ async def pin_server(
     pins.approve(server_id, observed.manifest_sha256 or "")
 
 
+class FaultRaisingTransport:
+    """``ToolTransport`` that raises when the tool server could not be reached; the runtime
+    would report it to the planner as a failed call."""
+
+    def __init__(self, inner: ToolTransport) -> None:
+        self._inner = inner
+
+    async def call(
+        self,
+        tool: str,
+        arguments: JsonObject,
+        arg_labels: dict[str, Label],
+        pc: Label,
+        approval_id: str | None = None,
+    ) -> LabeledResult:
+        result = await self._inner.call(tool, arguments, arg_labels, pc, approval_id)
+        raise_on_fault(tool, result.data.get("_meta"))
+        return result
+
+
 class InProcessModeA:
     """``ModeARuntimeFactory``: the reference runtime through the gateway in mode A."""
 
@@ -308,7 +361,7 @@ class InProcessModeA:
             runtime = Runtime(
                 llm,
                 llm,
-                GatewayToolClient(session.client),
+                FaultRaisingTransport(GatewayToolClient(session.client)),
                 tools,
                 specs,
                 RuntimeConfig(planner_model=task.model, parser_model=task.model),
