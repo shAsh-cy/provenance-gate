@@ -90,7 +90,7 @@ async def test_list_and_call_through_chain_in_order(fake, text):
     )
     async with server.running(), Client(server.lowlevel, cache=None) as client:
         listed = await client.list_tools()
-        assert [t.name for t in listed.tools] == ["fs.read", "mail.read", "send"]
+        assert [t.name for t in listed.tools] == ["fs.read", "mail.read", "mail.send"]
         assert ("a", "fs", ["read"]) in log
         assert ("b", "mail", ["read", "send"]) in log
         log.clear()
@@ -163,8 +163,8 @@ async def test_interceptor_bugs_fail_closed(fake, text):
     server = relay([fake("mail", send=text("sent")), fake("fs", read=text("r"))], [Exploder()])
     async with server.running(), Client(server.lowlevel, cache=None) as client:
         listed = await client.list_tools()
-        assert [t.name for t in listed.tools] == ["read"]
-        result = await client.call_tool("read", {})
+        assert [t.name for t in listed.tools] == ["fs.read"]
+        result = await client.call_tool("fs.read", {})
     assert result.content[0].text.startswith(errors.INTERNAL_ERROR)
 
 

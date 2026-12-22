@@ -1418,6 +1418,13 @@ def test_pin_approve_names_its_own_fix(site: Site, capsys: pytest.CaptureFixture
     assert main(["--config", str(site.config), "pin", "diff", "other"]) == 0
     problem, step = explained(site, capsys, "pin", "approve", "other", "--sha256", "a" * 64)
     assert "has not seen a server other" in problem
+    assert "the server has not answered so far" in problem
+    assert "wait until the server is up" in step
+    assert "Traceback" not in problem + step
+    for command in (["pin", "diff", "other"], ["pin", "list"]):
+        assert main(["--config", str(site.config), *command]) == 0
+        shown = capsys.readouterr().out
+        assert f"{problem.removeprefix('error: ')} Next: {step}" in shown
     assert "start the gateway" in step
     problem, step = explained(site, capsys, "pin", "approve", "mail", "--sha256", "zz")
     assert "not the one given" in problem

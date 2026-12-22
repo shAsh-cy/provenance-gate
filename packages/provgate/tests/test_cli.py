@@ -67,6 +67,9 @@ class Pins:
     def diff_text(self, server_id: str) -> str:
         return '  tool send: changed description\n    -"Send mail."\n    +"Send mail.\x1b[2J"'
 
+    def unseen(self) -> list[str]:
+        return []
+
     def approved_tool_names(self, server_id: str) -> list[str]:
         return ["read"]
 
@@ -267,7 +270,20 @@ def test_context_reset(capsys: pytest.CaptureFixture[str]) -> None:
     assert _run(services, "context", "reset", "client:b") == 0
     out = capsys.readouterr().out
     assert "reset client:a" in out
-    assert "nothing to clear" in out
+    assert "nothing to clear; there is no client b" in out
+    services.clients.add("b", "mcp")
+    assert _run(services, "context", "reset", "client:b") == 0
+    assert capsys.readouterr().out.endswith("nothing to clear\n")
+
+
+@pytest.mark.parametrize("name", ["alice", "clients:alice", ":alice"])
+def test_context_reset_says_what_a_context_id_looks_like(
+    name: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert _run(FakeServices(), "context", "reset", name) != 0
+    printed = capsys.readouterr()
+    assert "nothing to clear" not in printed.out + printed.err
+    assert "context reset client:alice" in printed.err
 
 
 _PATH = (

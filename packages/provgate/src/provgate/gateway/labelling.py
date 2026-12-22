@@ -23,6 +23,7 @@ Neither stage may decide policy.
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Sequence
 from dataclasses import replace
 
@@ -34,14 +35,17 @@ from provgate.codecs.agent_framework import IFC_KEY
 from provgate.codecs.base import LabelCodec
 from provgate.codecs.sep1913 import META_KEY as SEP_META_KEY
 from provgate.gateway.modes import CARRIED, ControlLabels
+from provgate.gateway.readerbound import OVERSIZED, bounded_map
 from provgate.gateway.recorder import Recorder
 from provgate.gateway.upstream_labels import UpstreamLabels, strip_keys
 from provgate.jsonpath import JsonPathError, format_path, parse
 from provgate.labelers.base import UNTRUSTED_CAP, PinView, label_map
 from provgate.labelers.registry import LabelerRegistry
 from provgate.labelmap import LabelMap
-from provgate.labels import BOTTOM, Confidentiality, Integrity, Label
+from provgate.labels import BOTTOM, TOP, Confidentiality, Integrity, Label
 from provgate.secrets.redactor import Redactor
+
+_log = logging.getLogger(__name__)
 
 REDACTED_PATHS = f"{wire.NS}/redacted-paths"
 """Internal: set by the redaction stage, removed by the labelling stage."""
@@ -94,6 +98,7 @@ class LabellingStage:
         "_registry",
         "_trusting",
         "_upstream",
+        "_warned",
     )
 
     def __init__(
@@ -114,6 +119,8 @@ class LabellingStage:
         self._encoders = tuple(encoders)
         self._control = control
         self._recorder = recorder
+        self._warned: set[str] = set()
+        """Servers whose readers were too many. One entry per configured server at most."""
 
     def on_list_tools(self, server_id: str, tools: Sequence[ToolDef]) -> list[ToolDef]:
         return list(tools)
@@ -124,9 +131,27 @@ class LabellingStage:
         meta = strip_keys(raw.meta, INTERPRETED_KEYS, wire.NS)
         for encoder in self._encoders:
             meta.update(encoder.encode(labels))
-        self._control.observe(call.context_id, labels.whole_label())
+        whole = labels.whole_label()
+        oversized_by = call.server_id if whole == TOP and self._oversized(call, raw) else None
+        await self._control.observe(call.context_id, whole, oversized_by)
         self._recorder.labelled(call.context_id, call.server_id, call.tool, labels)
         return replace(raw, meta=meta)
+
+    def _oversized(self, call: ToolCall, raw: ToolResult) -> bool:
+        """Whether a label of ``raw`` became TOP because it names too many readers. It
+        labels ``raw`` again, which only a result whose label is TOP pays for."""
+        compiled = self._registry.lookup(call.server_id, call.tool)
+        own = compiled.labeler.label(call, raw, compiled.spec)
+        found = bounded_map(own) is not own or self._upstream.oversized(raw)
+        if found and call.server_id not in self._warned:
+            self._warned.add(call.server_id)
+            _log.warning(
+                "server %s: %s, so the result counts as untrusted and secret; further ones of "
+                "this server are not logged",
+                call.server_id,
+                OVERSIZED,
+            )
+        return found
 
     def label(self, call: ToolCall, raw: ToolResult) -> LabelMap:
         """The final label map of ``raw`` (redacted already) for ``call``."""
@@ -143,4 +168,4 @@ class LabellingStage:
         secrets = _secret_map(raw.meta)
         if secrets is not None:
             labels = labels.restrict(secrets)
-        return labels if pinned else labels.restrict(UNTRUSTED_CAP)
+        return bounded_map(labels if pinned else labels.restrict(UNTRUSTED_CAP))

@@ -39,6 +39,19 @@ Switch: `policy.declassify_user_recipients` (gateway config) and `RuntimeConfig.
 - Mode A: label-aware client (the reference runtime). Every value carries a label; the gateway checks argument labels and `pc`.
 - Mode B: label-unaware client. The gateway keeps one context label per client context: the join of every result returned in that context.
 
+## Upstream servers that fail
+
+- Every upstream connection has its own task. The MCP SDK runs an HTTP request in the task group of its connection, and an error there cancels the task that opened it, so that task must not be the gateway's.
+- A failed, malformed, late or oversized answer ends its own call with a fixed code. Calls in progress on the same HTTP server go on; the calls of a stdio server that exits end with it.
+- A lost connection is opened again by the next call or listing. A stdio server that ran for less than 30 s counts as failing, as does any attempt that does not connect; after the second failure in a row attempts wait 0.5 s, then twice as long each time up to 5 s, and calls in between are refused with `RELAY_UPSTREAM_ERROR`.
+- A new connection carries no call until its tool list has passed the pin gate, whatever `pin_ttl_seconds` says. A call is sent at most once: it is never repeated, since it may have run.
+- The gateway serves at once and connects its servers in the background. A server that cannot be reached is named in the log and its tools are refused until it is back. No other server's tool changes its name: with more than one configured server every tool is `<server id>.<tool>`, with one it keeps its own name (ADR 0080). A server that this host cannot start (no such program or working directory, a required sandbox the kernel does not offer) stops `provgate serve` before it serves.
+- A hung server delays no call to another server. It delays a client's listing by at most 3 s, once, and is then shown with its last list that passed the pin gate, or since the start with its approved tools. When it answers later and its tools differ from what the client was shown, a client on stdio gets `notifications/tools/list_changed` once and should list again; the gateway announces this with `tools.listChanged` in its capabilities. Over HTTP nothing is sent and `listChanged` is false, because each request stands alone there: a client must list again by itself. The same holds for a stdio client that speaks the protocol version 2026-07-28, which takes such news only on a subscription that the gateway does not offer (ADR 0080).
+- One answer may take `http.upstream_timeout_seconds` (default 30), or the `timeout_seconds` of the server's transport. A stdio server gets at least 60 s to start. All pages of a tool list are one answer. An HTTP answer that still arrives 5 s after that is closed, and an HTTP server's event stream is opened again at most once a second, whatever delay the server asks for.
+- When a stdio server exits or is stopped, its whole process group gets SIGTERM and after 2 s SIGKILL, so what it started ends with it. A process that made a session of its own escapes this unless the sandbox's PID namespace holds it.
+- When the gateway ends, on a signal or because its client left, every server gets the end of its input, after 2 s SIGTERM and after 2 more SIGKILL; a second Ctrl-C goes to SIGTERM at once and to SIGKILL after 1 s. When the gateway is killed with SIGKILL or crashes, the kernel kills each server process itself (`PR_SET_PDEATHSIG`, set by the sandbox launcher in every mode), and with a PID namespace everything in it. Without one (`sandbox.mode: off`, or `best_effort` on a kernel that lacks it) the processes that a server started remain and must be ended by hand; so does a server whose program is set-user-ID or has file capabilities, for which the kernel drops the setting.
+- The MCP SDK's own log lines can quote a server. The relay replaces each with its place in the code and the class of the exception.
+
 ## The plan DSL
 
 JSON, validated by `schemas/plan.schema.json`. Node types: `call`, `extract`, `let`, `if`, `for_each`, `answer`.
@@ -91,12 +104,16 @@ It imports nothing from the other packages (import-linter). `schemas/console.sch
 
 The audit log is closed before the process ends, on stdio and on HTTP, after SIGTERM, Ctrl-C (SIGINT) or the client leaving. Closing writes every queued record, and a closed log refuses the decision of a later call, so that call is not forwarded. Every call a server received therefore has its decision in the log, unless the log cannot be written (below). `tests/acceptance/test_stopping.py` compares the log with the server's own journal, call by call.
 
-- On HTTP, a signal ends the event streams and stops new connections. Calls in progress have 5 seconds to finish. A call still waiting then gets an error result with the code `PG_OUTCOME_UNKNOWN` and its decision id: it was forwarded, and the server may have carried it out, so check before repeating it. The log then holds an `outcome` record with the decision id, the call hash and that code, after the decision. A log from before this record kind verifies as before; a gateway older than it reports a log that holds one as damaged and does not start with it. Before going back to an older version, move the audit log away and keep it.
+- On HTTP, a signal ends the event streams and stops new connections. Calls in progress have 5 seconds to finish. A call still waiting then gets an error result with the code `PG_OUTCOME_UNKNOWN` and its decision id: it was forwarded, and the server may have carried it out, so check before repeating it. The log then holds an `outcome` record with the decision id, the call hash and that code, after the decision. A log from before this record kind verifies as before; a gateway older than it reports a log that holds one as damaged and does not start with it. It also reports every log with a `writer` field as broken (ADR 0082). Before going back to an older version, move the audit log away and keep it.
 - A second Ctrl-C ends the process at once, without answering the calls in progress; the exit status is 130.
-- On stdio, a signal ends the process without waiting for calls in progress. The client sees the end of the stream, which says as little about those calls as `PG_OUTCOME_UNKNOWN` does. Neither these calls nor those that a second Ctrl-C cuts off get an `outcome` record: the log shows their decisions only.
+- On stdio, a signal does not wait for calls in progress: they are answered with `PG_OUTCOME_UNKNOWN` and get an `outcome` record, as on HTTP. The process ends when its servers have, after at most 6 seconds. The calls that a second Ctrl-C cuts off get neither: the log shows their decisions only.
 - When the log cannot be written (a full disk, a directory without write permission), the records queued since the last write are lost. The process then prints one line that starts with `error: the audit log could not be written` and ends with status 1, whether a signal, a second Ctrl-C or the client leaving ended it. This status is the only sign of the loss: `provgate audit verify` cannot see it, since what is left is a whole chain.
 - A signal before the servers are connected ends the process too, also when a server never answers. Until `serve` has opened the log, Ctrl-C ends the process as an unhandled signal does (status 130 in a shell).
 - SIGKILL, a crash and the out-of-memory killer leave no time to close the log. The records queued since the last write are lost: those of the last `audit.fsync_interval_ms` (50 ms by default) and of the write in progress (ADR 0016, 0062). The server may have received the calls they describe, and `provgate audit verify` cannot tell, since what is left is a whole chain.
+
+## Several gateways on one `state_dir`
+
+Two windows of one client start two stdio gateways, and both may use one `state_dir`. Their audit records form one chain: each process writes a batch under the lock `audit/lock`, behind the newest record of any process, and every record names its process in `writer` (ADR 0082). A process that dies with the lock loses only what it had not written. One that is suspended with it, for 30 seconds, makes the others fail closed, as a full disk does. Context labels are shared in the same way (ADR 0079). All gateways on one `state_dir` must have the same version. The operator API has one port, so only the gateway that started before the others serves it.
 
 ## Who can change `state_dir`
 
@@ -114,11 +131,17 @@ Every command looks at the modes and owners of `state_dir`, of every file and di
 | Map | Bound | Eviction |
 |---|---|---|
 | Mode B contexts | `contexts.max_contexts` (config), tombstones 4 times that, a 64 Kibit filter | LRU plus TTL into tombstones, then the filter; never back to BOTTOM without a reset (ADR 0050) |
+| Saved context labels | on disk, one entry per client name that ever held a label, plus the live stdio sessions and those left behind, which become one entry when the next one starts; at most 256 readers of 320 characters each, above that TOP; at most 16 writes per context and process, the last one TOP | `provgate context reset`, or the end of a stdio session (ADR 0079) |
+| Lock files of stdio sessions | one per live session or session left behind; one open descriptor per process | the end of the session, or the reset of a context left behind |
+| Servers logged for too many readers | one name per configured server | none |
+| Upstream connections | 1 in use per configured server; at most 8 more that lost their server and still have calls to end, 16 while they close | the oldest is closed; past 16 none is opened |
+| Tool lists, connection checks, listings in progress | one per configured server (64), 512 tools each | a list is replaced by the server's next one; a listing ends with its answer, its timeout or the relay |
+| One upstream answer | 32 MiB, counted while it is read, on stdio and HTTP | the rest is not read (HTTP) or skipped (stdio), the call gets `RELAY_UPSTREAM_ERROR`, and the log names the server |
 | Pending approvals | `max_pending` 1024 | oldest evicted, and announced as `expired` if still open; an expired entry is dropped one TTL (120 s default) after expiry |
 | Approval rate windows | 1024 contexts | LRU |
 | Policy decision cache | `policy.cache_size` (config) | LRU |
 | Compiled sink table | 1024 sinks | LRU |
-| Audit write queue | 65,536 records, numbered and not yet hashed (ADR 0062) | `append` flushes synchronously when full |
+| Audit write queue | 65,536 records, not yet numbered or hashed (ADR 0062, 0082) | `append` flushes synchronously when full |
 | Event bus subscriber queues | 256 events, 16 subscribers | oldest event dropped and counted; a 17th subscriber gets 503 |
 | Label tables for in-flight results | one per request | dropped when the response is sent |
 | Bench record cache | on disk, explicit | never pruned silently |

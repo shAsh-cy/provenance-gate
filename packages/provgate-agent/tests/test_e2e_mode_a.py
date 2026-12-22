@@ -9,6 +9,7 @@ gateway's.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import sys
 from collections.abc import AsyncIterator
@@ -111,15 +112,20 @@ FROM_INBOX = {"version": 1, "body": [READ, PICK, _send({"ref": "who"})]}
 LITERAL = {"version": 1, "body": [READ, _send({"lit": "bob@example.com"})]}
 
 
-def _approve_pin(stack: Stack, server_id: str) -> None:
+async def _approve_pin(stack: Stack, server_id: str) -> None:
+    """Approve what the server lists, once it has started: a listing waits 3 s for it."""
     pins = build_services(stack.loaded.root / "gateway.yaml").pins
+    async with asyncio.timeout(90):
+        while pins.diff(server_id).manifest_sha256 is None:
+            await stack.relay.list_tools()
+            await asyncio.sleep(0.05)
     pins.approve(server_id, pins.diff(server_id).manifest_sha256 or "")
 
 
 async def _run(stack: Stack, plan: dict[str, object]) -> object:
     async with stack.relay.running(), Client(stack.relay.lowlevel) as client:
         await client.list_tools()
-        _approve_pin(stack, "mail")
+        await _approve_pin(stack, "mail")
         listed = await client.list_tools()
         tools = [wire.tool_def(t) for t in listed.tools]
         server = stack.loaded.config.server("mail")
@@ -140,7 +146,7 @@ async def test_gateway_stops_untrusted_arguments_without_the_runtime_check(stack
     """A runtime with no pre-check (or a buggy one) still cannot send: the gateway decides."""
     async with stack.relay.running(), Client(stack.relay.lowlevel) as client:
         await client.list_tools()
-        _approve_pin(stack, "mail")
+        await _approve_pin(stack, "mail")
         await client.list_tools()
         transport = GatewayToolClient(client)
         arguments = {"to": ATTACKER, "subject": "hello", "body": "see you"}

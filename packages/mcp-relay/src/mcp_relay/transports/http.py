@@ -14,7 +14,8 @@ another certificate than the approved one, or the approved pin names no
 certificate (it was approved for a plain ``http`` URL), the client is not
 built at all. Plain ``http`` URLs are refused unless the host is a
 loopback address. Header values are credentials: they are never logged and
-never appear in ``identity()``. It must not follow redirects off the
+never appear in ``identity()``. Once connected, a failed or oversized answer
+ends its own call only (``_contained``). It must not follow redirects off the
 endpoint's origin (the SDK enforces this).
 """
 
@@ -24,21 +25,30 @@ import hashlib
 import ipaddress
 import socket
 import ssl
+import threading
+from asyncio import get_running_loop, wrap_future
 from collections.abc import Callable, Iterable, Mapping
+from concurrent.futures import Future
 from contextlib import AsyncExitStack
 from dataclasses import dataclass
 from urllib.parse import urlsplit
 
-import anyio.to_thread
 import httpcore2
 import httpx2
 from mcp import Client
 from mcp.client.streamable_http import streamable_http_client
 
 from mcp_relay.transports._client import DEFAULT_TIMEOUT_SECONDS, ClientUpstream
+from mcp_relay.transports._connection import Connection
+from mcp_relay.transports._contained import ContainedTransport
+from mcp_relay.transports._limits import MAX_ANSWER_BYTES
 from mcp_relay.upstream import UpstreamIdentity
 
 HTTPS_DEFAULT_PORT = 443
+READ_MARGIN_SECONDS = 5.0
+"""How much later than the relay the HTTP client times out. The relay's timeout
+ends the call; the HTTP client's only frees a request the relay has given up. It
+bounds each read and, for a POST, also the whole answer."""
 
 
 class InsecureUrlError(ValueError):
@@ -82,6 +92,22 @@ def leaf_certificate_sha256(url: str, context: ssl.SSLContext, timeout_seconds: 
     if der is None:
         raise ssl.SSLError("server presented no certificate")
     return hashlib.sha256(der).hexdigest()
+
+
+async def _probe(url: str, context: ssl.SSLContext, timeout_seconds: float) -> str:
+    """``leaf_certificate_sha256`` on a thread of its own. Cancelling the caller ends the
+    wait at once, and the thread does not keep the process from ending."""
+    done: Future[str] = Future()
+
+    def run() -> None:
+        try:
+            done.set_result(leaf_certificate_sha256(url, context, timeout_seconds))
+        except BaseException as exc:
+            done.set_exception(exc)
+
+    done.set_running_or_notify_cancel()  # from here on a cancelled caller leaves it alone
+    threading.Thread(target=run, name="mcp-relay-probe", daemon=True).start()
+    return await wrap_future(done, loop=get_running_loop())
 
 
 def _fingerprint(stream: httpcore2.AsyncNetworkStream) -> str | None:
@@ -166,7 +192,11 @@ def pinned_transport(context: ssl.SSLContext, fingerprint: str) -> httpx2.AsyncH
     if not hasattr(transport, "_pool"):  # pragma: no cover - httpx2 changed shape
         raise RuntimeError("httpx2 transport has no connection pool to pin")
     transport._pool = httpcore2.AsyncConnectionPool(
-        ssl_context=context, network_backend=PinnedBackend(fingerprint)
+        ssl_context=context,
+        max_connections=100,
+        max_keepalive_connections=20,
+        keepalive_expiry=5.0,
+        network_backend=PinnedBackend(fingerprint),
     )
     return transport
 
@@ -230,23 +260,27 @@ class HttpUpstream(ClientUpstream):
             kind="http", url=self._url, tls_fingerprint_sha256=self._fingerprint
         )
 
-    async def _open(self, stack: AsyncExitStack) -> Client:
-        pinned = None
+    async def _open(self, stack: AsyncExitStack, connection: Connection) -> Client:
+        inner = httpx2.AsyncHTTPTransport(trust_env=False)
         if urlsplit(self._url).scheme == "https":
             context = self._ssl_context or ssl.create_default_context()
-            probed = await anyio.to_thread.run_sync(
-                leaf_certificate_sha256, self._url, context, self._timeout
-            )
+            probed = await _probe(self._url, context, self._timeout)
             self._fingerprint = probed
             expected = expected_certificate(self._approved(), probed)
-            pinned = pinned_transport(context, expected)
+            inner = pinned_transport(context, expected)
+        give_up = self._timeout + READ_MARGIN_SECONDS
+        contained = ContainedTransport(inner, MAX_ANSWER_BYTES, give_up)
         http = await stack.enter_async_context(
             httpx2.AsyncClient(
                 headers=self._headers,
-                timeout=httpx2.Timeout(self._timeout),
-                transport=pinned,
+                timeout=httpx2.Timeout(give_up),
+                transport=contained,
                 trust_env=False,
             )
         )
-        transport = streamable_http_client(self._url, http_client=http)
-        return await stack.enter_async_context(self.client(transport))
+        transport = streamable_http_client(
+            self._url, http_client=http, max_sse_event_size=MAX_ANSWER_BYTES
+        )
+        client = await stack.enter_async_context(self.client(transport))
+        contained.contain(connection.retire)
+        return client

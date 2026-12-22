@@ -216,7 +216,8 @@ def _printable(text: str) -> str:
 
 
 def _pin_list(_: argparse.Namespace, runtime: Runtime) -> int:
-    statuses = runtime.services(writes=False).pins.statuses()
+    pins = runtime.services(writes=False).pins
+    statuses, unseen = pins.statuses(), pins.unseen()
     _say(f"{'server':<24} {'state':<10} {'identity':<10} {'changes':<8} observed sha256")
     for status in statuses:
         identity = "changed" if status.identity_changed else "same"
@@ -225,7 +226,25 @@ def _pin_list(_: argparse.Namespace, runtime: Runtime) -> int:
             f"{status.server_id:<24} {status.state:<10} {identity:<10}"
             f" {len(status.changes):<8} {digest}"
         )
+    for server_id in unseen:
+        _say(_guidance(_unseen(server_id, runtime)))
     return EXIT_OK
+
+
+def _unseen(server_id: str, runtime: Runtime) -> CliError:
+    """Why there is nothing to review or approve, and how it comes to be there."""
+    return CliError(
+        f"the gateway has not seen a server {server_id} yet: no gateway ran with it, or the"
+        " server has not answered so far.",
+        "start the gateway, connect a client, wait until the server is up and let the client"
+        " list the tools again, then review them with"
+        f" `{runtime.command('pin', 'diff', server_id)}`",
+    )
+
+
+def _guidance(exc: CliError) -> str:
+    """What an error says, for a command that succeeds."""
+    return f"{exc.problem} Next: {exc.step}"
 
 
 def _check_server(server_id: str, runtime: Runtime) -> None:
@@ -249,11 +268,7 @@ def _pin_approve(args: argparse.Namespace, runtime: Runtime) -> int:
         review = f"`{runtime.command('pin', 'diff', args.server)}`"
         if pins.diff(args.server).manifest_sha256 is None:
             _check_server(args.server, runtime)
-            raise CliError(
-                f"the gateway has not seen a server {args.server} yet.",
-                "start the gateway and connect a client, so that it"
-                f" lists the server's tools, then review them with {review}",
-            ) from exc
+            raise _unseen(args.server, runtime) from exc
         raise CliError(
             f"the observed manifest of {args.server} is not the one given.",
             f"review what the server offers now with {review}, which prints its sha256",
@@ -267,16 +282,17 @@ def _pin_diff(args: argparse.Namespace, runtime: Runtime) -> int:
     status = pins.diff(args.server)
     if status.manifest_sha256 is None:
         _check_server(args.server, runtime)
+        _say(f"{status.server_id}: {status.state}", _guidance(_unseen(args.server, runtime)))
+        return EXIT_OK
     _say(f"{status.server_id}: {status.state}")
     if status.identity_changed:
         _say("  identity changed (executable, arguments, environment names, URL or TLS)")
     for change in status.changes:
         _say(f"  {change.change:<8} {change.tool}: {', '.join(change.fields) or '-'}")
     _say(_printable(pins.diff_text(args.server)))
-    if status.manifest_sha256 is not None:
-        _say(f"observed manifest sha256: {status.manifest_sha256}")
-        command = runtime.command("pin", "approve", args.server, "--sha256", status.manifest_sha256)
-        _say(f"approve it with: {command}")
+    _say(f"observed manifest sha256: {status.manifest_sha256}")
+    command = runtime.command("pin", "approve", args.server, "--sha256", status.manifest_sha256)
+    _say(f"approve it with: {command}")
     return EXIT_OK
 
 
@@ -346,8 +362,22 @@ def _checked_id(value: str, runtime: Runtime) -> str:
 
 
 def _context_reset(args: argparse.Namespace, runtime: Runtime) -> int:
-    existed = runtime.services(writes=True).contexts.reset(_checked_id(args.context, runtime))
-    _say(f"reset {args.context}" if existed else f"{args.context} had no label; nothing to clear")
+    context = _checked_id(args.context, runtime)
+    kind, colon, name = context.partition(":")
+    if not colon or kind not in ("client", "stdio"):
+        likely = context.rpartition(":")[2] or "NAME"
+        raise UsageError(
+            f"`{context}` is not a context id.",
+            "a client's context is client:NAME, so for the client of this name run"
+            f" `{runtime.command('context', 'reset', f'client:{likely}')}`",
+        )
+    services = runtime.services(writes=True)
+    if services.contexts.reset(context):
+        _say(f"reset {context}")
+        return EXIT_OK
+    unknown = kind == "client" and services.clients.scope(name) is None
+    who = f"; there is no client {name}" if unknown else ""
+    _say(f"{context} had no label; nothing to clear{who}")
     return EXIT_OK
 
 

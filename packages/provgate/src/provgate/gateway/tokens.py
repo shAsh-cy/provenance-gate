@@ -39,7 +39,7 @@ TOKEN_PREFIX = "pgt_"  # noqa: S105 - a public prefix, not a secret
 KEY_BYTES = 32
 TOKEN_BYTES = 32
 _PREFIX = "tokens/"
-_CLIENT_ID = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
+_CLIENT_ID = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}\Z")
 
 
 class TokenError(Exception):

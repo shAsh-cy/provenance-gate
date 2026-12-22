@@ -120,6 +120,10 @@ class AuditVerifyResult:
 class PinAdmin(Protocol):
     def statuses(self) -> list[PinStatus]: ...
 
+    def unseen(self) -> list[str]:
+        """Servers of the config whose tools no gateway has listed yet."""
+        ...
+
     def approve(self, server_id: str, sha256: str) -> None:
         """Approve the observed manifest only if its SHA-256 is ``sha256``."""
         ...

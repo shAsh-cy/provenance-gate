@@ -30,5 +30,6 @@ mutant on the build machine, including worktree setup.
 | 21 | trusted-read-returns-content | caught | `packages/provgate-bench/tests/test_content_laundering.py::test_written_text_does_not_come_back_as_an_authority_value[mail-body-read-sent]` | 1291 | 634 |
 | 22 | result-forgets-its-arguments | caught | `packages/provgate/tests/test_gateway_props.py::test_a_mode_a_result_is_bounded_by_the_labels_of_the_arguments` | 599 | 258 |
 | 23 | secret-content-is-exempt | caught | `packages/provgate/tests/test_policy_kernel.py::test_a_secret_content_argument_is_read_by_the_trust_rule[0]` | 1009 | 504 |
+| 24 | audit-follows-a-log-without-its-record | caught | `packages/provgate/tests/test_audit_changed.py::test_a_changed_log_never_verifies_again[cut-head-same-pruned-by-other]` | 290 | 181 |
 
-Caught 23 of 23.
+Caught 24 of 24.

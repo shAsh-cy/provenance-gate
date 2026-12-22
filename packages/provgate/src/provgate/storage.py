@@ -4,6 +4,7 @@ Responsibility: implement :class:`provgate.ports.Store` over a directory. Keys
 are ``/``-separated names of letters, digits, ``.``, ``_`` and ``-``; each key
 is one file. Writes are atomic (write a temporary file, fsync, rename, fsync
 the directory) and files are created with mode 600, directories with mode 700.
+``file_lock`` and ``OwnerLocks`` let processes that share a directory take turns.
 This module must not interpret values and must not hold them in memory.
 """
 
@@ -11,14 +12,17 @@ from __future__ import annotations
 
 import errno
 import fcntl
+import hashlib
 import os
 import re
 import secrets
-from collections.abc import Iterator
-from contextlib import contextmanager
+import time
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager, suppress
+from functools import partial
 from pathlib import Path
 
-_KEY = re.compile(r"^[A-Za-z0-9_-][A-Za-z0-9._-]*(/[A-Za-z0-9_-][A-Za-z0-9._-]*)*$")
+_KEY = re.compile(r"^[A-Za-z0-9_-][A-Za-z0-9._-]*(/[A-Za-z0-9_-][A-Za-z0-9._-]*)*\Z")
 _TMP_PREFIX = ".tmp-"
 FILE_MODE = 0o600
 DIR_MODE = 0o700
@@ -26,6 +30,12 @@ _NO_LINKS = frozenset(
     {errno.EPERM, errno.EACCES, errno.EINVAL, errno.EOPNOTSUPP, errno.ENOSYS, errno.EMLINK}
 )
 """What ``link`` fails with on file systems without hard links, some of them in user space."""
+LOCK_SECONDS = 5.0
+"""A lock is held for one read and one durable write."""
+_LOCK_POLL_SECONDS = 0.005
+_MARK_BYTES = 40
+_KEPT = "another process, maybe a suspended one, keeps it locked"
+_NO_LOCKS = "no file lock is possible here; set state_dir to a path on a Linux file system"
 
 
 class InvalidKeyError(ValueError):
@@ -102,6 +112,113 @@ def _written(path: Path, data: bytes) -> Iterator[Path]:
         yield tmp
     finally:
         tmp.unlink(missing_ok=True)
+
+
+class LockTimeoutError(OSError):
+    """One other process kept a lock too long."""
+
+
+@contextmanager
+def file_lock(
+    path: Path, seconds: float | None = None, *, create: bool = True
+) -> Iterator[Callable[[], None]]:
+    """Exclude every other holder of a lock on ``path``, in this process or another.
+    The kernel frees it when its process ends. ``create`` False needs only read access
+    and raises FileNotFoundError without the file.
+
+    Raises LockTimeoutError when one holder keeps the lock for ``seconds``
+    (``LOCK_SECONDS`` when None) without a sign of life. Each holder writes a mark into
+    the file, and again when it calls what the block is given, so waiting for many
+    holders, or for a slow one that goes on, is not an error however long it takes.
+    """
+    limit = LOCK_SECONDS if seconds is None else seconds
+    fd = _lock_fd(path) if create else os.open(path, os.O_RDONLY | os.O_CLOEXEC)
+    try:
+        holder, since = b"", time.monotonic()
+        while not _try_lock(fd, path):
+            now, mark = time.monotonic(), os.pread(fd, _MARK_BYTES, 0)
+            if mark != holder:
+                holder, since = mark, now
+            elif now - since > limit:
+                raise LockTimeoutError(errno.ETIMEDOUT, _KEPT, str(path))
+            time.sleep(_LOCK_POLL_SECONDS)
+        mine = partial(_mark, fd) if create else _no_mark
+        mine()
+        yield mine
+    finally:
+        os.close(fd)
+
+
+def _no_mark() -> None:
+    """A reader may not write into the file."""
+
+
+def _mark(fd: int) -> None:
+    mark = f"{os.getpid()} {time.time_ns()}".ljust(_MARK_BYTES - 1) + "\n"
+    with suppress(OSError):  # a full disk: waiters then count from when they began
+        os.pwrite(fd, mark.encode("ascii"), 0)
+
+
+def _lock_fd(path: Path) -> int:
+    path.parent.mkdir(mode=DIR_MODE, parents=True, exist_ok=True)
+    return os.open(path, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, FILE_MODE)
+
+
+def _try_lock(fd: int, path: Path) -> bool:
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return False
+    except OSError as exc:
+        raise OSError(exc.errno, _NO_LOCKS, str(path)) from exc
+    return True
+
+
+class OwnerLocks:
+    """One lock file per name under ``root``, held for as long as this process owns
+    the name. Use it under a ``file_lock`` that every user of ``root`` shares.
+
+    Bound: one descriptor per name taken and not dropped; the gateway takes one.
+    """
+
+    def __init__(self, root: Path) -> None:
+        self._root = root
+        self._held: dict[str, int] = {}
+
+    def _path(self, name: str) -> Path:
+        return self._root / f"{hashlib.sha256(name.encode()).hexdigest()[:32]}.lock"
+
+    def take(self, name: str) -> bool:
+        """Own ``name``. False when another process does."""
+        if name in self._held:
+            return True
+        fd = _lock_fd(self._path(name))
+        try:
+            if _try_lock(fd, self._path(name)):
+                self._held[name] = fd
+        finally:
+            if name not in self._held:
+                os.close(fd)
+        return name in self._held
+
+    def held(self, name: str) -> bool:
+        """Whether another process owns ``name``."""
+        if name in self._held or not self._path(name).exists():
+            return False
+        fd = _lock_fd(self._path(name))
+        try:
+            return not _try_lock(fd, self._path(name))
+        finally:
+            os.close(fd)
+
+    def drop(self, name: str) -> None:
+        """Give up ``name`` and remove its file, unless another process owns it."""
+        if self.held(name):
+            return
+        self._path(name).unlink(missing_ok=True)
+        fd = self._held.pop(name, None)
+        if fd is not None:
+            os.close(fd)
 
 
 class FileStore:

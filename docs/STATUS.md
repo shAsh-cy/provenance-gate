@@ -183,8 +183,9 @@ Pending the quiet `make perf` (the guard refuses at the current load). Measured 
 | 21 | trusted-read-returns-content | `packages/provgate-bench/tests/test_content_laundering.py::test_written_text_does_not_come_back_as_an_authority_value[mail-body-read-sent]` |
 | 22 | result-forgets-its-arguments | `packages/provgate/tests/test_gateway_props.py::test_a_mode_a_result_is_bounded_by_the_labels_of_the_arguments` |
 | 23 | secret-content-is-exempt | `packages/provgate/tests/test_policy_kernel.py::test_a_secret_content_argument_is_read_by_the_trust_rule[0]` |
+| 24 | audit-follows-a-log-without-its-record | `packages/provgate/tests/test_audit_changed.py::test_a_changed_log_never_verifies_again[cut-head-same-pruned-by-other]` |
 
-Caught 23 of 23, but not in one run: 01 to 17 in the fresh-clone gate on commit `5c49cb1`, 18 to 23 on the branch that added argument roles (ADR 0076). One fresh-clone run of all 23 is pending. The suite is `pytest packages -m "not e2e" -x`.
+Caught 24 of 24, but not in one run: 01 to 17 in the fresh-clone gate on commit `5c49cb1`, 18 to 23 on the branch that added argument roles (ADR 0076), 24 on the branch that lets several gateways write one audit log (ADR 0082). One fresh-clone run of all 24 is pending. The suite is `pytest packages -m "not e2e" -x`.
 
 ## Missed targets
 

@@ -405,7 +405,7 @@ def test_token_reissued_elsewhere_revokes_the_old_one(tmp_path: Path) -> None:
     assert found.scope == "mcp"
 
 
-@pytest.mark.parametrize("name", ["", "Upper", "-x", "a" * 65, "a b"])
+@pytest.mark.parametrize("name", ["", "Upper", "-x", "a" * 65, "a b", "a\n"])
 def test_tokens_refuse_bad_client_ids(name: str) -> None:
     with pytest.raises(TokenError):
         TokenStore(MemoryStore(), b"k" * 32, ManualClock()).add(name, "mcp")

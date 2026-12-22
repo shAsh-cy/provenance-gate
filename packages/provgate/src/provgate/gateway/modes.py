@@ -120,7 +120,10 @@ stage to the labelling stage of the same task."""
 class ControlLabels(Protocol):
     def labels_for(self, call: ToolCall) -> CallLabels: ...
 
-    def observe(self, context_id: str, label: Label) -> None: ...
+    async def observe(self, context_id: str, label: Label, oversized_by: str | None = None) -> None:
+        """Record what a result says. The result may be handed out afterwards.
+        ``oversized_by`` names its server when its label is TOP for too many readers."""
+        ...
 
 
 def _uniform(call: ToolCall, label: Label) -> tuple[ArgLabel, ...]:
@@ -137,8 +140,8 @@ class ModeB:
         context = self._contexts.label(call.context_id)
         return CallLabels(_uniform(call, context), context)
 
-    def observe(self, context_id: str, label: Label) -> None:
-        self._contexts.observe(context_id, label)
+    async def observe(self, context_id: str, label: Label, oversized_by: str | None = None) -> None:
+        await self._contexts.record(context_id, label, oversized_by)
 
 
 class ModeA:
@@ -170,7 +173,7 @@ class ModeA:
             checked = (ArgLabel(WHOLE_SOURCE, _floor(bound)), *checked)
         return CallLabels(args, pc, own, checked)
 
-    def observe(self, context_id: str, label: Label) -> None:
+    async def observe(self, context_id: str, label: Label, oversized_by: str | None = None) -> None:
         return None
 
 

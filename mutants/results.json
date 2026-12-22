@@ -229,6 +229,16 @@
       "seconds": 504,
       "status": "caught",
       "tests_run": 1009
+    },
+    {
+      "caught": true,
+      "detail": "AssertionError: assert not True + where True = VerifyResult(ok=True, records_checked=24, segments=3, anchor='ee217b39e18384a1b8112d7ab83593ff843c4ad31270ab949391aa2f...reason=None, head=Head(seq=43, hash='f96eb4bcb3013383760a55674ae0a3af769b55eef7d00c0fa2da64f4f466a239'), anchored=True).ok [+1 more ",
+      "earliest_failure": "packages/provgate/tests/test_audit_changed.py::test_a_changed_log_never_verifies_again[cut-head-same-pruned-by-other]",
+      "id": "24",
+      "name": "audit-follows-a-log-without-its-record",
+      "seconds": 181,
+      "status": "caught",
+      "tests_run": 290
     }
   ],
   "suite": "pytest packages -m \"not e2e\" -x, HYPOTHESIS_PROFILE=check"

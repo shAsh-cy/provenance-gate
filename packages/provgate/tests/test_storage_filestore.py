@@ -10,11 +10,14 @@ from pathlib import Path
 
 import pytest
 from provgate import storage
+from provgate.cli.failures import explain
 from provgate.storage import (
     FileStore,
     InvalidKeyError,
     MemoryStore,
     NoExclusiveCreateError,
+    OwnerLocks,
+    file_lock,
     write_atomic,
     write_new,
 )
@@ -140,3 +143,76 @@ def test_memory_store() -> None:
     store.delete("a/b")
     store.delete("a/b")
     assert store.get("a/b") is None
+
+
+def test_a_write_is_on_disk_before_it_counts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The content is synced before the rename makes it visible, and the directory, which
+    holds the name, after it."""
+    store = FileStore(tmp_path)
+    done: list[str] = []
+    fsync, rename = os.fsync, os.replace
+
+    def synced(fd: int) -> None:
+        done.append("directory" if stat.S_ISDIR(os.fstat(fd).st_mode) else "file")
+        fsync(fd)
+
+    def replaced(source: Path, target: Path) -> None:
+        done.append("rename")
+        rename(source, target)
+
+    monkeypatch.setattr(os, "fsync", synced)
+    monkeypatch.setattr(os, "replace", replaced)
+    store.put("a", b"1")
+    assert done == ["file", "rename", "directory"]
+
+
+def test_a_key_does_not_end_with_a_newline(tmp_path: Path) -> None:
+    with pytest.raises(InvalidKeyError):
+        FileStore(tmp_path).put("a\n", b"1")
+
+
+def test_an_owner_keeps_others_out_until_it_drops_the_name(tmp_path: Path) -> None:
+    one, two = OwnerLocks(tmp_path), OwnerLocks(tmp_path)
+    assert one.take("a")
+    assert one.take("a")
+    assert not one.held("a")
+    assert two.held("a")
+    assert not two.take("a")
+    two.drop("a")  # not its own
+    assert two.held("a")
+    one.drop("a")
+    assert not two.held("a")
+    assert list(tmp_path.iterdir()) == []
+    assert two.take("a")
+    two.drop("a")
+
+
+def test_lock_files_are_closed_to_others_whatever_the_umask(tmp_path: Path) -> None:
+    before = os.umask(0)
+    try:
+        with file_lock(tmp_path / "state" / "x.lock"):
+            assert OwnerLocks(tmp_path / "state" / "sessions").take("s")
+    finally:
+        os.umask(before)
+    made = [tmp_path / "state", *(tmp_path / "state").rglob("*")]
+    assert len(made) == 4
+    assert not [path for path in made if path.stat().st_mode & 0o077]
+
+
+def test_a_file_system_without_locks_is_named_to_the_operator(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def unsupported(_fd: int, _operation: int) -> None:
+        raise OSError(errno.ENOLCK, os.strerror(errno.ENOLCK))
+
+    monkeypatch.setattr(storage.fcntl, "flock", unsupported)
+    path = tmp_path / "x.lock"
+    with pytest.raises(OSError, match="no file lock is possible here") as caught, file_lock(path):
+        raise AssertionError("the block ran without a lock")
+    shown = explain(caught.value, lambda *words: " ".join(words)).problem
+    assert str(path) in shown
+    assert "set state_dir to a path on a Linux file system" in shown
+    with pytest.raises(OSError, match="no file lock is possible here"):
+        OwnerLocks(tmp_path).take("a")

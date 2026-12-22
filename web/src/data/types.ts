@@ -322,6 +322,8 @@ export interface AuditRecordJson {
   body: Record<string, unknown>;
   prev_hash: string;
   hash: string;
+  /** The process that wrote the record; absent in logs of older versions. */
+  writer?: string;
 }
 
 export interface AuditSampleFile {

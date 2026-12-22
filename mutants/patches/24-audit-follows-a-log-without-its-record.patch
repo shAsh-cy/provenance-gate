@@ -1,0 +1,12 @@
+diff --git a/packages/provgate/src/provgate/audit/writer.py b/packages/provgate/src/provgate/audit/writer.py
+--- a/packages/provgate/src/provgate/audit/writer.py
++++ b/packages/provgate/src/provgate/audit/writer.py
+@@ -435,6 +435,8 @@ class AuditLog:
+         """Whether the log on disk provably goes on from ``own``, which ends with the
+         newest record this process knew. If not, following the newest record, and signing
+         it, would hide that somebody removed, changed or added records."""
++        if own is not None and not own.path.exists():
++            return True
+         signed = self._signed()
+         if own is not None and not (self._in_place(own) or self._pruned_by(signed, own)):
+             return False

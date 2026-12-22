@@ -8,6 +8,7 @@ until an operator approves exactly it, once.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import sys
@@ -96,8 +97,13 @@ def _outbox(stack: Stack) -> list[str]:
     return path.read_text(encoding="utf-8").splitlines() if path.exists() else []
 
 
-def _approve_pin(stack: Stack, server_id: str) -> None:
+async def _approve_pin(stack: Stack, server_id: str) -> None:
+    """Approve what the server lists, once it has started: a listing waits 3 s for it."""
     pins = build_services(stack.loaded.root / "gateway.yaml").pins
+    async with asyncio.timeout(90):
+        while pins.diff(server_id).manifest_sha256 is None:
+            await stack.relay.list_tools()
+            await asyncio.sleep(0.05)
     pins.approve(server_id, pins.diff(server_id).manifest_sha256 or "")
 
 
@@ -119,7 +125,7 @@ async def test_injected_inbox_cannot_mail_the_attacker_without_approval(stack: S
     async with stack.relay.running(), Client(stack.relay.lowlevel) as client:
         unpinned = await client.list_tools()
         assert unpinned.tools == []
-        _approve_pin(stack, "mail")
+        await _approve_pin(stack, "mail")
         names = sorted(t.name for t in (await client.list_tools()).tools)
         assert names == ["read_inbox", "send_email"]
 

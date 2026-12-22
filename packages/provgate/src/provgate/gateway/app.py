@@ -20,7 +20,9 @@ the wiring passes them in.
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Mapping, Sequence
+from functools import cached_property
 from typing import Protocol
 
 from mcp_relay.interceptor import Interceptor
@@ -48,15 +50,18 @@ from provgate.gateway.http_guard import (
     context_id_from_scope,
 )
 from provgate.gateway.labelling import LabellingStage, RedactionStage
+from provgate.gateway.ledger import LabelLedger
 from provgate.gateway.modes import ControlLabels, ModeA, ModeB
 from provgate.gateway.operator_api import ContextControl, HelloInfo, OperatorApi
 from provgate.gateway.pingate import PinFreshness, PinGate
 from provgate.gateway.policy_stage import PolicyStage
 from provgate.gateway.recipients import RecipientTable, endorsement
 from provgate.gateway.recorder import Recorder
+from provgate.gateway.resethint import ResetHint
 from provgate.gateway.seams import CallHasher, IdentitySource, IdSource
 from provgate.gateway.upstream_labels import MetaReader, UpstreamLabels
 from provgate.labelers.registry import LabelerRegistry
+from provgate.labels import BOTTOM
 from provgate.ports import (
     ApprovalBroker,
     AuditSink,
@@ -66,6 +71,10 @@ from provgate.ports import (
     PolicyEngine,
 )
 from provgate.secrets.redactor import Redactor
+
+logger = logging.getLogger(__name__)
+
+STDIO_PREFIX = "stdio:"
 
 
 class StdioRelay(Protocol):
@@ -109,9 +118,11 @@ class Gateway:
         events: EventBus,
         version: str,
         codecs: Sequence[LabelCodec] = (),
+        ledger: LabelLedger | None = None,
     ) -> None:
         """``codecs`` read and write labels in ``_meta``; empty means FIDES and Agent
-        Framework, the production pair. Tests and the perf harness pass their own."""
+        Framework, the production pair. Tests and the perf harness pass their own.
+        ``ledger`` keeps mode B labels over a restart; None keeps them in memory."""
         label_codecs = tuple(codecs) or (FidesCodec(), AgentFrameworkCodec())
         self.config = config
         self.events = events
@@ -127,10 +138,10 @@ class Gateway:
         )
         self.registry = LabelerRegistry.compile(config, labelers, self.pin_gate)
         self.contexts = ContextStore(
-            config.contexts.max_contexts, config.contexts.ttl_seconds, clock
+            config.contexts.max_contexts, config.contexts.ttl_seconds, clock, ledger=ledger
         )
         self.context_control = ContextControl(self.contexts, self.recorder)
-        self.stdio_context_id = "stdio:" + ids.new_id()
+        self._ids = ids
         control = _control(config, self.contexts, label_codecs)
         recipients = RecipientTable.compile(config)
         self._stages: list[Interceptor] = [
@@ -147,6 +158,7 @@ class Gateway:
                 ids=ids,
                 principal=config.principal,
                 endorsement=endorsement(config, recipients),
+                hint=ResetHint(self.contexts) if config.mode == "B" else None,
             ),
             LabellingStage(
                 registry=self.registry,
@@ -173,6 +185,15 @@ class Gateway:
         )
         self._tokens = tokens
 
+    @cached_property
+    def stdio_context_id(self) -> str:
+        """A new stdio context. It starts with the labels of the sessions that did not
+        end cleanly: its client may be theirs and hold what they read (ADR 0079). Not
+        asked for over HTTP, where there is no such session."""
+        context_id = STDIO_PREFIX + self._ids.new_id()
+        self.contexts.begin(STDIO_PREFIX, context_id)
+        return context_id
+
     def interceptors(self) -> list[Interceptor]:
         return list(self._stages)
 
@@ -197,7 +218,21 @@ class Gateway:
         return relay.http_app(routes=self.routes(), middleware=self.middleware())
 
     async def serve_stdio(self, relay: StdioRelay) -> None:
+        """Serve until the client closes stdin, which ends its context (ADR 0008). A
+        gateway that stops any other way leaves the context to the next one. A session
+        that called no tool, such as one that only looks at the list, says nothing about
+        the client that is to come back, so what it inherited stays for the next."""
+        if self.contexts.label(self.stdio_context_id) != BOTTOM:
+            logger.warning(
+                "an earlier stdio session did not end cleanly, so this one is treated as if it "
+                "had read the same, and so is each new one until such a session that called a "
+                "tool is closed normally; `provgate context reset %s` clears it",
+                self.stdio_context_id,
+            )
         await relay.serve_stdio()
+        if self.pin_gate.called:
+            self.contexts.reset(self.stdio_context_id)
+        self.contexts.leave(self.stdio_context_id)
 
     def close(self) -> None:
         self._expiry.close()

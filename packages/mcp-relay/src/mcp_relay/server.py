@@ -21,6 +21,7 @@ gateway reads the bearer token). On stdio it receives ``None``; the default
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import uuid
 from collections.abc import AsyncIterator, Callable, Mapping, Sequence
@@ -28,8 +29,9 @@ from contextlib import asynccontextmanager
 from typing import Final, Protocol, cast
 
 import mcp_types
-from mcp.server import Server
+from mcp.server import NotificationOptions, Server
 from mcp.server.context import ServerRequestContext
+from mcp.server.session import ServerSession
 from mcp.server.stdio import stdio_server
 from mcp.server.transport_security import TransportSecuritySettings
 from pydantic import ValidationError
@@ -44,6 +46,7 @@ from mcp_relay.errors import (
     INTERNAL_ERROR,
     UNKNOWN_TOOL,
     RelayError,
+    UpstreamError,
     client_message,
 )
 from mcp_relay.interceptor import Interceptor, build_chain
@@ -110,6 +113,9 @@ class RelayServer:
         self._resolver: ContextResolver = context_resolver or ProcessContextResolver()
         self._request_ids = request_ids
         self._chain = build_chain(self._interceptors, self._terminal)
+        self._pushes = False
+        """The client can be told of a changed list: it has a connection that lasts."""
+        self._watch: asyncio.Task[None] | None = None
         self._server: Server[object] = Server(
             name,
             version=version,
@@ -125,9 +131,21 @@ class RelayServer:
 
     @asynccontextmanager
     async def running(self) -> AsyncIterator[RelayServer]:
-        """Connect every upstream for the duration of the block."""
-        async with self._registry:
+        """Serve for the duration of the block. The upstreams are connected in the
+        background: a call or listing waits for the servers it needs, within limits."""
+        try:
+            await self._registry.start()
             yield self
+        finally:
+            if self._watch is not None:
+                self._watch.cancel()
+                await asyncio.wait([self._watch])
+            await self._registry.aclose()
+
+    async def close_upstreams(self) -> None:
+        """End every connection and server process, for a program that cannot leave
+        ``running``. Calls in progress fail."""
+        await self._registry.aclose()
 
     async def list_tools(self) -> list[ExposedTool]:
         """Refresh every upstream's list through the interceptors; the exposed tools."""
@@ -136,22 +154,25 @@ class RelayServer:
     async def call(
         self, name: str, arguments: JsonObject, meta: JsonObject, context_id: str
     ) -> ToolResult:
-        """Route ``name`` and run the chain. Never raises for upstream or relay failures."""
-        route = self._registry.route(name)
-        if route is None and not self._registry.listed:
-            await self.list_tools()
-            route = self._registry.route(name)
-        if route is None:
+        """Route ``name`` and run the chain. Never raises for upstream or relay failures.
+        Waits for no server but the one the name belongs to."""
+        named, route = self._registry.parse(name), self._registry.route(name)
+        if named is None or (route is None and self._registry.seen(named.server_id)):
             return error_result(UNKNOWN_TOOL)
-        call = ToolCall(
-            server_id=route.server_id,
-            tool=route.tool,
-            arguments=arguments,
-            context_id=context_id,
-            request_id=self._request_ids(),
-            meta=meta,
-        )
         try:
+            await self._registry.ensure(named.server_id, self._transform)
+            # A tool known until now still goes to the chain, which says why it is refused.
+            route = route or self._registry.route(name)
+            if route is None:
+                return error_result(UNKNOWN_TOOL)
+            call = ToolCall(
+                server_id=route.server_id,
+                tool=route.tool,
+                arguments=arguments,
+                context_id=context_id,
+                request_id=self._request_ids(),
+                meta=meta,
+            )
             return await self._chain(call)
         except RelayError as exc:
             return error_result(exc.code)
@@ -161,8 +182,12 @@ class RelayServer:
 
     async def serve_stdio(self) -> None:
         """Serve one downstream client on this process's stdin and stdout."""
+        self._pushes = True
+        options = self._server.create_initialization_options(
+            NotificationOptions(tools_changed=True)
+        )
         async with self.running(), stdio_server() as (read, write):
-            await self._server.run(read, write, self._server.create_initialization_options())
+            await self._server.run(read, write, options)
 
     def http_app(
         self,
@@ -198,17 +223,19 @@ class RelayServer:
         )
 
     async def _terminal(self, call: ToolCall, /) -> ToolResult:
-        upstream = self._registry.get(call.server_id)
+        upstream = self._registry.checked(call.server_id)
         return await upstream.call_tool(call.tool, call.arguments, call.meta)
 
     def _transform(self, server_id: str, tools: Sequence[ToolDef]) -> list[ToolDef]:
+        """The interceptors' view of a list. When one fails the listing fails, so its
+        connection is not marked as checked."""
         out = list(tools)
         try:
             for interceptor in self._interceptors:
                 out = interceptor.on_list_tools(server_id, out)
         except Exception as exc:
             _log_failure(f"on_list_tools for {server_id}", exc)
-            return []
+            raise UpstreamError(server_id, "listing refused") from exc
         return out
 
     def _input_schema(self, name: str) -> Mapping[str, object] | None:
@@ -221,9 +248,19 @@ class RelayServer:
         params: mcp_types.PaginatedRequestParams | None,
     ) -> mcp_types.ListToolsResult:
         exposed = await self.list_tools()
+        if self._pushes:
+            if self._watch is not None:
+                self._watch.cancel()
+            self._watch = asyncio.create_task(self._tell_of_change(ctx.session, exposed))
         return mcp_types.ListToolsResult(
             tools=[wire.sdk_tool(entry.tool, entry.name) for entry in exposed]
         )
+
+    async def _tell_of_change(self, session: ServerSession, shown: list[ExposedTool]) -> None:
+        """Tell the client when a server that was too slow for the list it got brings
+        other tools. The next list starts this anew, so one of these runs at a time."""
+        if await self._registry.changed(shown):
+            await session.send_tool_list_changed()
 
     async def _on_call_tool(
         self, ctx: ServerRequestContext[object, object], params: mcp_types.CallToolRequestParams

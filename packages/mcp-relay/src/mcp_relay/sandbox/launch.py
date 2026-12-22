@@ -117,8 +117,10 @@ def set_rlimits(limits: RLimitSpec, *, in_user_namespace: bool = True) -> None:
 
 
 def new_session() -> None:
+    """Lead a session, and die with the relay that started this process."""
     if os.getsid(0) != os.getpid():
         os.setsid()
+    syscalls.kill_with_parent(signal.SIGKILL)
 
 
 def steps(planned: SandboxPlan, command: str = "") -> list[tuple[tuple[str, ...], Step]]:
@@ -146,6 +148,8 @@ def steps(planned: SandboxPlan, command: str = "") -> list[tuple[tuple[str, ...]
 
     def enter() -> None:
         syscalls.enter_namespaces(flags)
+        # The kernel forgets this when a process gains capabilities, as it just did.
+        syscalls.kill_with_parent(signal.SIGKILL)
         entered.append(True)
         if flags & os.CLONE_NEWPID:
             become_init()

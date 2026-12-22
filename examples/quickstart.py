@@ -56,6 +56,13 @@ def text(result: object) -> str:
     return " ".join(getattr(c, "text", "") for c in getattr(result, "content", []))
 
 
+def pin_diff() -> str:
+    command = [*PROVGATE, "pin", "diff", "mail"]
+    return subprocess.run(  # noqa: S603
+        command, check=True, capture_output=True, text=True
+    ).stdout
+
+
 async def main() -> None:
     write_config()
     gateway = StdioServerParameters(command=PROVGATE[0], args=[*PROVGATE[1:], "serve"])
@@ -63,10 +70,10 @@ async def main() -> None:
         listed = await client.list_tools()
         print("1. tools before the server is pinned:", [t.name for t in listed.tools])
 
-        diff = subprocess.run(  # noqa: S603
-            [*PROVGATE, "pin", "diff", "mail"], check=True, capture_output=True, text=True
-        ).stdout
-        digest = diff.split("observed manifest sha256: ", 1)[1].split()[0]
+        observed = "observed manifest sha256: "
+        while observed not in (diff := pin_diff()):  # the server is still starting
+            await asyncio.sleep(0.5)
+        digest = diff.split(observed, 1)[1].split()[0]
         approve = [*PROVGATE, "pin", "approve", "mail", "--sha256", digest]
         subprocess.run(approve, check=True)  # noqa: S603
         listed = await client.list_tools()

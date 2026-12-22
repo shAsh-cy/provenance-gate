@@ -62,6 +62,7 @@ class PinGate:
         "_redactor",
         "_statuses",
         "_tools",
+        "called",
     )
 
     def __init__(
@@ -74,6 +75,8 @@ class PinGate:
         *,
         freshness: PinFreshness,
     ) -> None:
+        self.called = False
+        """Whether a client called any tool, allowed or not, since the start."""
         self._pins = pins
         self._redactor = redactor
         self._identities = identities
@@ -88,6 +91,11 @@ class PinGate:
 
     def on_list_tools(self, server_id: str, tools: Sequence[ToolDef]) -> list[ToolDef]:
         status = self.observe_listing(server_id, list(tools), listing_started())
+        return self.visible(server_id, status)
+
+    def visible(self, server_id: str, status: PinStatus) -> list[ToolDef]:
+        """What a client may see of a server with ``status``: its approved tools,
+        without those that are blocked."""
         approved = self._pins.approved_tools(server_id)
         return [self._redacted(tool) for tool in approved if not status.blocked(tool.name)]
 
@@ -145,6 +153,7 @@ class PinGate:
         )
 
     async def on_call(self, call: ToolCall, call_next: CallNext) -> ToolResult:
+        self.called = True
         server_id = call.server_id
         mark = self._recorder.mark()
         if server_id not in self._tools:

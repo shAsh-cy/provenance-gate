@@ -10,7 +10,7 @@ and pruning live in the writer module.
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import StrEnum
 
 from mcp_relay.types import JsonObject
@@ -42,15 +42,18 @@ class AuditRecord:
     body: JsonObject
     prev_hash: str
     hash: str
+    writer: str | None = None
+    """The process that wrote the record (ADR 0082); None in logs of older versions."""
 
     def unsealed(self) -> JsonObject:
-        return {
+        fields: JsonObject = {
             "seq": self.seq,
             "ts_ms": self.ts_ms,
             "kind": self.kind.value,
             "body": self.body,
             "prev_hash": self.prev_hash,
         }
+        return fields if self.writer is None else {**fields, "writer": self.writer}
 
     def to_json(self) -> JsonObject:
         return {**self.unsealed(), "hash": self.hash}
@@ -66,16 +69,26 @@ class AuditRecord:
             raise ValueError("bad audit record header")
         if not (isinstance(body, dict) and isinstance(prev_hash, str) and isinstance(digest, str)):
             raise ValueError("bad audit record body")
-        return AuditRecord(seq, ts_ms, AuditKind(kind), body, prev_hash, digest)
+        writer = data.get("writer")
+        if not isinstance(writer, str | None) or (writer is None and "writer" in data):
+            raise ValueError("bad audit record writer")
+        return AuditRecord(seq, ts_ms, AuditKind(kind), body, prev_hash, digest, writer)
 
 
 def chain_hash(unsealed: JsonObject, prev_hash: str) -> str:
     return sha256_hex(canonical_bytes(unsealed) + prev_hash.encode("ascii"))
 
 
-def seal(seq: int, ts_ms: int, kind: AuditKind, body: JsonObject, prev_hash: str) -> AuditRecord:
-    draft = AuditRecord(seq, ts_ms, kind, body, prev_hash, "")
-    return AuditRecord(seq, ts_ms, kind, body, prev_hash, chain_hash(draft.unsealed(), prev_hash))
+def seal(  # noqa: PLR0917 - the fields of a record, in their order
+    seq: int,
+    ts_ms: int,
+    kind: AuditKind,
+    body: JsonObject,
+    prev_hash: str,
+    writer: str | None = None,
+) -> AuditRecord:
+    draft = AuditRecord(seq, ts_ms, kind, body, prev_hash, "", writer)
+    return replace(draft, hash=chain_hash(draft.unsealed(), prev_hash))
 
 
 def earliest_invalid(records: list[AuditRecord], anchor: str = GENESIS) -> int | None:

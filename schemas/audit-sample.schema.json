@@ -60,6 +60,9 @@
           },
           "hash": {
             "type": "string"
+          },
+          "writer": {
+            "type": "string"
           }
         }
       }

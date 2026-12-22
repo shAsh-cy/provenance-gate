@@ -22,6 +22,7 @@ from provgate.labels import ANY, Confidentiality, Integrity, Label, Readers
 
 IntegrityName = Literal["trusted_user", "trusted_tool", "untrusted"]
 ConfidentialityName = Literal["public", "user", "secret"]
+UpstreamTimeoutSeconds = Annotated[float, Field(gt=0, allow_inf_nan=False)]
 ArgRole = Literal["authority", "content"]
 """What an argument of a sink does (ADR 0076). ``authority``: it decides where something
 goes, how much, or what is changed. ``content``: it is only carried."""
@@ -246,6 +247,8 @@ class StdioTransport(_Frozen):
     env: dict[str, str] = Field(default_factory=dict)
     """Values may be ``secret://name`` handles; only names are pinned."""
     cwd: str | None = None
+    timeout_seconds: UpstreamTimeoutSeconds | None = None
+    """How long one answer may take; None means ``http.upstream_timeout_seconds``."""
     sandbox: SandboxConfig = SandboxConfig()
 
 
@@ -253,7 +256,8 @@ class HttpTransport(_Frozen):
     kind: Literal["http"] = "http"
     url: str
     headers: dict[str, str] = Field(default_factory=dict)
-    timeout_seconds: float = 30.0
+    timeout_seconds: UpstreamTimeoutSeconds | None = None
+    """How long one answer may take; None means ``http.upstream_timeout_seconds``."""
 
 
 class ServerConfig(_Frozen):
@@ -309,7 +313,9 @@ class HttpConfig(_Frozen):
     max_body_bytes: int = 1024 * 1024
     max_json_depth: int = 64
     allowed_origins: tuple[str, ...] = ()
-    upstream_timeout_seconds: float = 30.0
+    upstream_timeout_seconds: UpstreamTimeoutSeconds = 30.0
+    """How long one answer of an upstream server may take, on stdio and on HTTP,
+    unless the server's transport sets its own ``timeout_seconds``."""
 
     @field_validator("host")
     @classmethod

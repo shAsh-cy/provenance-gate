@@ -37,7 +37,7 @@ import uvicorn
 from mcp_relay.registry import UpstreamRegistry
 from mcp_relay.sandbox.spec import RLimitSpec, SandboxSpec
 from mcp_relay.server import RelayServer
-from mcp_relay.transports import HttpUpstream, StdioUpstream
+from mcp_relay.transports import HttpUpstream, StdioUpstream, end_processes
 from mcp_relay.types import JsonObject, JsonValue, ToolCall, ToolDef
 from mcp_relay.upstream import Upstream, UpstreamIdentity
 from starlette.applications import Starlette
@@ -63,10 +63,11 @@ from provgate.cli.services import (
 )
 from provgate.clock import SystemClock
 from provgate.config import GatewayConfig, HttpTransport, ServerConfig, StdioTransport
-from provgate.gateway.app import Gateway
+from provgate.gateway.app import STDIO_PREFIX, Gateway
 from provgate.gateway.events import EventBus
 from provgate.gateway.labeljson import parse_label
 from provgate.gateway.labelling import LabellingStage
+from provgate.gateway.ledger import FileLedger, mark_untracked
 from provgate.gateway.seams import RandomIds
 from provgate.gateway.serving import CallCutoff, GatewayServer, StopSignals, listen
 from provgate.gateway.tokens import TokenScope, TokenStore, load_or_create_key
@@ -80,9 +81,12 @@ from provgate.policy.roles import role_problem
 from provgate.ports import ApprovalRequest, ArgLabel, Decision, FlowStep, PinStatus
 from provgate.secrets.redactor import Redactor
 from provgate.secrets.store import SecretStore, is_handle
-from provgate.storage import FileStore, MemoryStore
+from provgate.storage import FileStore, MemoryStore, OwnerLocks, file_lock
 
 VERSION = "0.1.0"
+SERVERS_SECONDS = 6.0
+"""How long the servers may take to end after a signal on stdio: 2 s after the end of
+their input, 2 s after SIGTERM, then SIGKILL."""
 
 
 # ---- paths and secrets ----------------------------------------------------------
@@ -152,6 +156,12 @@ def sandbox_spec(loaded: Loaded, transport: StdioTransport) -> SandboxSpec:
     )
 
 
+def _timeout(loaded: Loaded, transport: StdioTransport | HttpTransport) -> float:
+    """The server's own timeout, else the one for all upstreams."""
+    own = transport.timeout_seconds
+    return loaded.config.http.upstream_timeout_seconds if own is None else own
+
+
 def _stdio(loaded: Loaded, server: ServerConfig, transport: StdioTransport) -> Upstream:
     cwd = None if transport.cwd is None else str(loaded.path(transport.cwd))
     return StdioUpstream(
@@ -160,6 +170,7 @@ def _stdio(loaded: Loaded, server: ServerConfig, transport: StdioTransport) -> U
         transport.args,
         cwd,
         sandbox=sandbox_spec(loaded, transport),
+        timeout_seconds=_timeout(loaded, transport),
     )
 
 
@@ -172,7 +183,7 @@ def _http(loaded: Loaded, server: ServerConfig, transport: HttpTransport) -> Ups
         server.id,
         transport.url,
         headers,
-        transport.timeout_seconds,
+        _timeout(loaded, transport),
         approved_fingerprint=partial(pins.approved_certificate, server.id),
     )
 
@@ -261,18 +272,46 @@ def _require_startable(loaded: Loaded) -> None:
         raise PinError(problem)
 
 
+def _ledger(loaded: Loaded, clock: SystemClock) -> FileLedger | None:
+    """Mode B labels over restarts (ADR 0079). Build it before the audit log, whose
+    files show that this state directory was in use before."""
+    state = loaded.state_dir
+    directory, lock = state / "contexts", partial(file_lock, state / "contexts.lock")
+    if loaded.config.mode != "B":
+        if directory.exists():
+            mark_untracked(FileStore(directory), lock)
+        return None
+
+    def known() -> list[str]:
+        clients = [client.context_id for client in _tokens(loaded, clock).clients()]
+        return [*clients, f"{STDIO_PREFIX}recovered-{RandomIds().new_id()}"]
+
+    used_before = any((state / "audit").glob("*"))
+    sessions = OwnerLocks(state / "sessions")
+    return FileLedger(
+        FileStore(directory), known, used_before=used_before, lock=lock, sessions=sessions
+    )
+
+
 def build_stack(loaded: Loaded) -> Stack:
     _require_startable(loaded)
     config, clock = loaded.config, SystemClock()
     secrets = loaded.secrets()
     upstreams = [build_upstream(loaded, s) for s in config.servers]
-    registry = UpstreamRegistry(upstreams, monotonic=clock.monotonic)
+    pins = PinStoreImpl(FileStore(loaded.state_dir / "pins"))
+
+    def expected(server_id: str) -> list[ToolDef]:
+        """The tools of a server not listed since the start, as it was last seen."""
+        return gateway.pin_gate.visible(server_id, pins.status(server_id))
+
+    registry = UpstreamRegistry(upstreams, monotonic=clock.monotonic, expected=expected)
+    ledger = _ledger(loaded, clock)
     audit = AuditLog(loaded.state_dir / "audit", config.audit, clock, anchor_key=_audit_key(loaded))
     gateway = Gateway(
         config,
         policy=PolicyEngineImpl.from_config(config, loaded.root),
         approvals=ApprovalBrokerImpl(clock, config.approvals),
-        pins=PinStoreImpl(FileStore(loaded.state_dir / "pins")),
+        pins=pins,
         audit=audit,
         identities=RegistryIdentities(registry),
         call_hasher=call_hasher,
@@ -283,6 +322,7 @@ def build_stack(loaded: Loaded) -> Stack:
         ids=RandomIds(),
         events=EventBus(clock),
         version=VERSION,
+        ledger=ledger,
     )
     cutoff, stages = CallCutoff(), gateway.interceptors()
     labelling = next(i for i, stage in enumerate(stages) if isinstance(stage, LabellingStage))
@@ -298,13 +338,31 @@ def _print_failure(exc: Exception) -> None:
 
 @contextmanager
 def _running(loaded: Loaded) -> Iterator[tuple[Stack, StopSignals]]:
-    """A stack that is closed, with its audit log, before a signal ends the process."""
+    """A stack that is closed, with its audit log, before a signal ends the process.
+    A server that this host cannot start stops the gateway here; one that does not
+    answer is left out while the others are served."""
+    _require_startable(loaded)
+    for server in loaded.config.servers:
+        upstream = build_upstream(loaded, server)
+        if isinstance(upstream, StdioUpstream):
+            upstream.check_host()
     stack = build_stack(loaded)
-    with StopSignals(stack.audit.close, _print_failure) as stop:
+
+    def end() -> None:
+        """What must happen before the process ends, however it does."""
+        try:
+            stack.audit.close()
+        finally:
+            end_processes()
+
+    with StopSignals(end, _print_failure) as stop:
         try:
             yield stack, stop
         finally:
-            stack.close()
+            try:
+                stack.close()
+            finally:
+                end_processes()
 
 
 def _on_port(loaded: Loaded, host: str, port: int) -> Loaded:
@@ -328,7 +386,8 @@ async def _operator_server(gateway: Gateway, stop: StopSignals, host: str, port:
 async def _serve_stdio(stack: Stack, stop: StopSignals) -> None:
     """Serve until the client leaves. The thread that reads stdin cannot be
     cancelled, so a signal ends the process here, once the operator server has
-    closed its streams; ``end_process`` closes the audit log."""
+    closed its streams and the servers have ended; ``end_process`` closes the audit
+    log."""
     http = stack.loaded.config.http
     operator = asyncio.create_task(_operator_server(stack.gateway, stop, http.host, http.port))
     client = asyncio.create_task(stack.gateway.serve_stdio(stack.relay))
@@ -337,6 +396,10 @@ async def _serve_stdio(stack: Stack, stop: StopSignals) -> None:
         await asyncio.wait({client, stopped}, return_when=asyncio.FIRST_COMPLETED)
         if stopped.done():
             await asyncio.wait({operator})
+            stack.cutoff.cut()
+            ending = asyncio.create_task(stack.relay.close_upstreams())
+            await asyncio.wait({ending}, timeout=SERVERS_SECONDS)
+            end_processes()
             stop.end_process()
         await client
     finally:
@@ -378,6 +441,10 @@ class PinAdminImpl:
 
     def statuses(self) -> list[PinStatus]:
         return self._pins.servers()
+
+    def unseen(self) -> list[str]:
+        pins = self._pins
+        return sorted(s for s in self._servers if pins.status(s).manifest_sha256 is None)
 
     def approve(self, server_id: str, sha256: str) -> None:
         """Refuses a manifest the config's argument roles do not fit (ADR 0076)."""

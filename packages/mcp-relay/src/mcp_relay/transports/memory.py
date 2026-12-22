@@ -15,6 +15,7 @@ from mcp.server import Server
 from mcp.server.mcpserver import MCPServer
 
 from mcp_relay.transports._client import DEFAULT_TIMEOUT_SECONDS, ClientUpstream
+from mcp_relay.transports._connection import Connection
 from mcp_relay.upstream import UpstreamIdentity
 
 
@@ -33,5 +34,5 @@ class InMemoryUpstream(ClientUpstream):
     def identity(self) -> UpstreamIdentity:
         return UpstreamIdentity(kind="memory")
 
-    async def _open(self, stack: AsyncExitStack) -> Client:
+    async def _open(self, stack: AsyncExitStack, connection: Connection) -> Client:
         return await stack.enter_async_context(self.client(self._server))

@@ -1442,6 +1442,7 @@ audit_sample = {
                     "body": {"type": "object"},
                     "prev_hash": {"type": "string"},
                     "hash": {"type": "string"},
+                    "writer": {"type": "string"},
                 },
             },
         },

@@ -1,7 +1,8 @@
 """Typed exceptions raised at relay boundaries and the fixed codes clients see.
 
 Responsibility: one exception type per failure a caller must handle
-differently (an upstream failed, timed out, refused to start in its sandbox,
+differently (an upstream failed, timed out, answered
+too much, refused to start in its sandbox,
 had no recorded answer, or the registry was misconfigured), each carrying a
 fixed code. Messages built from these codes never contain upstream text. This
 module must not format or log tool data.
@@ -57,6 +58,13 @@ class UpstreamTimeout(UpstreamError):  # noqa: N818 - the name other packages im
     """An upstream server did not answer within its timeout."""
 
     code: ClassVar[str] = UPSTREAM_TIMEOUT
+
+
+class AnswerTooLargeError(UpstreamError):
+    """An upstream server's answer passed the size limit and was not read further.
+
+    The call itself may have run. A client sees the code of any other failure.
+    """
 
 
 class SandboxRefusedError(UpstreamError):

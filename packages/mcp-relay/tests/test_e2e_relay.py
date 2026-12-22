@@ -116,6 +116,13 @@ async def events(request):
     return PlainTextResponse("events")
 
 
+async def lists(client, names):
+    """A list waits 3 s for a server that is still starting; a later one has its tools."""
+    with anyio.fail_after(60):
+        while [t.name for t in (await client.list_tools()).tools] != names:
+            await anyio.sleep(0.05)
+
+
 async def test_relay_over_http_to_stdio_and_http_upstreams(fetch_url, await_port, new_port):
     relay = RelayServer(
         UpstreamRegistry(
@@ -150,16 +157,15 @@ async def test_relay_over_http_to_stdio_and_http_upstreams(fetch_url, await_port
             for token in ("alpha", "beta"):
                 headers = {"Authorization": f"Bearer {token}"}
                 async with (
-                    httpx2.AsyncClient(headers=headers) as h,
+                    httpx2.AsyncClient(headers=headers, timeout=60) as h,
                     Client(
                         streamable_http_client(base + "/mcp", http_client=h), cache=None
                     ) as client,
                 ):
-                    tools = await client.list_tools()
-                    assert [t.name for t in tools.tools] == ["fetch", "noop"]
-                    ok = await client.call_tool("noop", {})
+                    await lists(client, ["noop.noop", "web.fetch"])
+                    ok = await client.call_tool("noop.noop", {})
                     page = await client.call_tool(
-                        "fetch", {"url": "https://news.example/today"}, meta={"trace": "x"}
+                        "web.fetch", {"url": "https://news.example/today"}, meta={"trace": "x"}
                     )
                 assert ok.content[0].text == "ok"
                 assert ok.meta["test/context"] == f"ctx-{token}"
@@ -175,11 +181,10 @@ async def test_relay_over_stdio(fetch_url):
         command=sys.executable, args=[str(HERE / "relay_stdio_main.py"), fetch_url]
     )
     async with Client(params, cache=None, read_timeout_seconds=60) as client:
-        tools = await client.list_tools()
-        assert [t.name for t in tools.tools] == ["fetch", "noop"]
-        ok = await client.call_tool("noop", {})
-        again = await client.call_tool("noop", {})
-        page = await client.call_tool("fetch", {"url": "https://docs.example/install"})
+        await lists(client, ["noop.noop", "web.fetch"])
+        ok = await client.call_tool("noop.noop", {})
+        again = await client.call_tool("noop.noop", {})
+        page = await client.call_tool("web.fetch", {"url": "https://docs.example/install"})
         unknown = await client.call_tool("nope", {})
     assert ok.content[0].text == "ok"
     assert ok.meta["test/context"] == again.meta["test/context"] == "stdio-context"

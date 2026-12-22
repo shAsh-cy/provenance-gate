@@ -26,6 +26,7 @@ from provgate.errors import ErrorCode
 from provgate.gateway.app import Gateway
 from provgate.gateway.events import EventBus
 from provgate.gateway.labeljson import label_json
+from provgate.gateway.ledger import LabelLedger
 from provgate.gateway.stages import APPROVED_RULE
 from provgate.gateway.tokens import TokenStore
 from provgate.labelers.fetch import FetchLabeler
@@ -325,6 +326,8 @@ def build_harness(
     labelers: Mapping[str, Labeler] | None = None,
     codecs: Sequence[LabelCodec] = (),
     policy: KernelPolicy | None = None,
+    *,
+    ledger: LabelLedger | None = None,
 ) -> Harness:
     """``policy`` None uses :class:`KernelPolicy`; a test may pass a subclass."""
     clock = ManualClock()
@@ -349,6 +352,7 @@ def build_harness(
         events=events,
         version="0.1.0-test",
         codecs=codecs,
+        ledger=ledger,
     )
     return Harness(
         gateway, policy, broker, pins, audit, ScriptedUpstream(), clock, events, tokens, identities

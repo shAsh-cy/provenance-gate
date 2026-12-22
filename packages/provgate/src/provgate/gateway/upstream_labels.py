@@ -13,7 +13,8 @@ the labelling stage:
   formats (SEP-1913) still only restrict.
 
 A label block that is present but malformed lowers the whole result to
-``untrusted``; it is never ignored. It must not label anything the upstream
+``untrusted``; it is never ignored. A label with too many readers becomes TOP
+(``readerbound``). It must not label anything the upstream
 did not send, and must not raise integrity above ``trusted_tool``: the
 fides-gateway extension can name ``trusted_user`` (ADR 0056), so trusted
 upstream maps are capped at ``trusted_tool``. Only the mode A client speaks
@@ -23,11 +24,13 @@ for the user.
 from __future__ import annotations
 
 from collections.abc import Sequence
+from contextlib import suppress
 from typing import Protocol
 
 from mcp_relay.types import JsonObject, ToolResult
 
 from provgate.codecs.base import CodecError, LabelCodec
+from provgate.gateway.readerbound import bounded_map
 from provgate.labelers.base import UNTRUSTED_CAP
 from provgate.labelmap import LabelMap
 from provgate.labels import ANY, Confidentiality, Integrity, Label
@@ -68,7 +71,7 @@ def _read_all(readers: Sequence[LabelReader], result: ToolResult) -> tuple[list[
             malformed += 1
             continue
         if found is not None:
-            maps.append(found)
+            maps.append(bounded_map(found))
     return maps, malformed
 
 
@@ -84,6 +87,15 @@ class UpstreamLabels:
     def __init__(self, authoritative: Sequence[LabelReader], hints: Sequence[LabelReader]) -> None:
         self._authoritative = tuple(authoritative)
         self._hints = tuple(hints)
+
+    def oversized(self, result: ToolResult) -> bool:
+        """Whether a label the server sent names more readers than a label may have."""
+        for reader in (*self._authoritative, *self._hints):
+            with suppress(CodecError):
+                found = reader.read(result)
+                if found is not None and bounded_map(found) is not found:
+                    return True
+        return False
 
     def restrict(self, own: LabelMap, result: ToolResult) -> LabelMap:
         maps, malformed = _read_all((*self._authoritative, *self._hints), result)

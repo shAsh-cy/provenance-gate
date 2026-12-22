@@ -149,5 +149,9 @@ def pivot_root(new_root: str, put_old: str) -> None:
 
 
 def kill_with_parent(signal_number: int) -> None:
-    """Have the kernel send ``signal_number`` to this process when its parent exits."""
+    """Have the kernel send ``signal_number`` to this process when its parent exits.
+
+    The kernel follows the thread that started this process, not the parent process: who
+    embeds the relay must start servers from a thread that lives as long as they should.
+    """
     _check(_libc().prctl(PR_SET_PDEATHSIG, signal_number, 0, 0, 0))

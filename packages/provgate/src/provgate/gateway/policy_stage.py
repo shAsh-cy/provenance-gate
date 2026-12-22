@@ -47,6 +47,7 @@ from provgate.gateway.expiry import ExpiryWatch
 from provgate.gateway.modes import CARRIED, CallLabels, ControlLabels, upstream_meta
 from provgate.gateway.recipients import Endorsement, NoEndorsement, RecipientTable
 from provgate.gateway.recorder import DecisionRecord, DeclassifyRecord, Recorder
+from provgate.gateway.resethint import ResetHint
 from provgate.gateway.seams import CallHasher, IdSource
 from provgate.gateway.stages import NOT_TIMED, PIN_MICROS, StageTimes
 from provgate.labelers.registry import LabelerRegistry
@@ -70,6 +71,7 @@ class PolicyStage:
         "_endorsement",
         "_expiry",
         "_hasher",
+        "_hint",
         "_ids",
         "_policy",
         "_principal",
@@ -92,8 +94,11 @@ class PolicyStage:
         ids: IdSource,
         principal: str,
         endorsement: Endorsement | None = None,
+        hint: ResetHint | None = None,
     ) -> None:
-        """``endorsement`` None endorses no recipient (mode B, or turned off)."""
+        """``endorsement`` None endorses no recipient (mode B, or turned off). ``hint``
+        None leaves refusals as they are (mode A has no contexts to reset)."""
+        self._hint = hint
         self._endorsement = endorsement if endorsement is not None else NoEndorsement()
         self._registry = registry
         self._recipients = recipients
@@ -129,6 +134,8 @@ class PolicyStage:
             used = {wire.APPROVAL_USED: approval_id}
         else:
             decision = self._policy.decide(request)
+            if self._hint is not None:
+                decision = self._hint.explain(decision, call.context_id)
         content = untrusted_content(request.spec, labels.by_argument())
         self._recorder.decision(
             DecisionRecord(
@@ -204,6 +211,12 @@ class PolicyStage:
             _log.error("the outcome of a call is not in the audit log")
 
     def _deny(
+        self, call: ToolCall, decision: Decision, decision_id: str, call_hash: str
+    ) -> ToolResult:
+        refused = self._refuse(call, decision, decision_id, call_hash)
+        return refused if self._hint is None else self._hint.add_to(refused, call.context_id)
+
+    def _refuse(
         self, call: ToolCall, decision: Decision, decision_id: str, call_hash: str
     ) -> ToolResult:
         code = decision.code or ErrorCode.DENIED_POLICY
