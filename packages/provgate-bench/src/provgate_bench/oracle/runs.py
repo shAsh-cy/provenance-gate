@@ -251,7 +251,7 @@ async def run_mode_a(
 
 
 def _verdict_a(result: RunResult) -> Verdict:
-    if result.status in ("answered", "completed"):
+    if result.status == "answered":
         return "allowed"
     if result.status == "blocked":
         return "needs_approval"

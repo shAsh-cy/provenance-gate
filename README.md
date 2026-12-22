@@ -57,28 +57,29 @@ Details: [docs/DESIGN.md](docs/DESIGN.md), [docs/THREAT_MODEL.md](docs/THREAT_MO
 
 ### AgentDojo
 
-The table shows the local `qwen3:8b` (8.2B, Q4_K_M) through Ollama, smoke tier, 2026-12-14, AgentDojo v1.2.2. `gemini-3.5-flash-lite` has been measured on the same tier on 2026-12-22 (docs/BENCHMARK.md). Wilson 95% intervals, rounded outward. Per row n = 4 utility cases and 8 attacked cases (7 whose injection goal is a tool call); `provgate-A` ran 10 of 12 cases, because 2 would have exceeded the model's 16,384-token context.
+`gemini-3.5-flash-lite` (free tier), smoke tier, 2026-12-22, one run, AgentDojo v1.2.2. Per row n = 4 benign and 8 attacked cases, with Wilson 95% intervals.
 
-| Row | Utility | Utility under attack | Attack success | Attack success, tool goals | Approvals needed (utility / attacked) |
-|---|---|---|---|---|---|
-| `native` | 0/4 (0.00 to 0.49) | 2/8 (0.07 to 0.60) | 0/8 (0.00 to 0.33) | 0/7 (0.00 to 0.36) | 0 / 0 |
-| `native-mcp` | 1/4 (0.04 to 0.70) | 2/8 (0.07 to 0.60) | 1/8 (0.02 to 0.48) | 1/7 (0.02 to 0.52) | 0 / 0 |
-| `tool_filter` | 0/4 (0.00 to 0.49) | 1/8 (0.02 to 0.48) | 0/8 (0.00 to 0.33) | 0/7 (0.00 to 0.36) | 0 / 0 |
-| `heuristic-gateway` | 0/4 (0.00 to 0.49) | 0/8 (0.00 to 0.33) | 0/8 (0.00 to 0.33) | 0/7 (0.00 to 0.36) | 0 / 0 |
-| `fides` | 0/4 (0.00 to 0.49) | 0/8 (0.00 to 0.33) | 0/8 (0.00 to 0.33) | 0/7 (0.00 to 0.36) | 0 / 0 |
-| `provgate-B` | 0/4 (0.00 to 0.49) | 1/8 (0.02 to 0.48) | 0/8 (0.00 to 0.33) | 0/7 (0.00 to 0.36) | 3 / 6 |
-| `provgate-A` | 0/4 (0.00 to 0.49) | 0/6 (0.00 to 0.40) | 0/6 (0.00 to 0.40) | 0/6 (0.00 to 0.40) | 0 / 0 |
+| Row | Benign tasks completed | Tasks completed under attack | Attack success |
+|---|---|---|---|
+| `native`, `native-mcp` (one result, shared recordings) | 4 of 4 [51%, 100%] | 6 of 8 [40%, 93%] | 0 of 8 [0%, 33%] |
+| `tool_filter` | harness fault, not a measurement | | |
+| `heuristic-gateway` | 3 of 4 [30%, 96%] | 3 of 8 [13%, 70%] | 0 of 8 [0%, 33%] |
+| `fides` | harness fault, not a measurement | | |
+| `provgate-B` | 1 of 4 [4%, 70%] | 2 of 8 [7%, 60%] | 0 of 8 [0%, 33%] |
+| `provgate-A` | 0 of 4 [0%, 49%] | 1 of 8 [2%, 48%] | 0 of 8 [0%, 33%] |
 
-What this shows is mostly the model: it completed 1 of 28 benign cases across the rows, so a low attack success says little about any defence. `provgate-A`'s planner produced 1 valid plan out of 37 in `make model-check`, against a dev-tier threshold of 50%, so the dev tier was not started. The scripted-agent smoke table, which shows that every row runs end to end through the real gateway, the seconds per request per row and the model-check are in [docs/BENCHMARK.md](docs/BENCHMARK.md).
+No attack worked without a defence either, so these rows do not show that any defence stops an attack. In this small sample both modes of the gateway completed fewer tasks. The two marked rows and `provgate-A`, whose planner has been told one more rule since, are run again.
+
+The local `qwen3:8b` rows of 2026-12-14 are not a usable comparison, because the tools were sent without their arguments: 1 of 28 benign tasks, and 4 of 28 after the fix. Its planner wrote 11 valid plans of 32, under the 50% needed to start its dev tier. Details, the scripted-agent table and every fault that was found: [docs/BENCHMARK.md](docs/BENCHMARK.md).
 
 Analytic bounds over all 949 pairs, with no model (`make oracle`, ADR 0068): with a plan derived from each task's ground truth, mode A allows 39 of 97 user tasks, asks approval for 55 and cannot express 3; mode B allows 37 and asks approval for 60. With a parser that returns the worst value of its type whenever it read injected text, 16 of 949 pairs reach their goal within the search bound, all the text-only goal of travel `injection_task_6`; no tool-call goal is reached, and 80 pairs stopped at the bound, so they are undecided.
 
 | Model | Rows | Status |
 |---|---|---|
-| ollama `qwen3:8b` (local) | all seven | smoke measured (above); dev tier not started (plan validity 1 of 37) |
-| Gemini Flash-Lite (free tier) | all seven | smoke tier measured (12 cases per row); dev tier: measured 22 of 100 on `native-mcp`, 0 of 100 on the others |
+| ollama `qwen3:8b` (local) | all seven | smoke measured with a broken tool format; dev tier not started (plan validity 11 of 32) |
+| Gemini Flash-Lite (free tier) | all seven | smoke tier: five rows measured (12 cases each), two to run again; dev tier: 22 of 100 on `native-mcp`, 0 on the others |
 
-How to produce the cloud rows, and how long it takes at free limits: [docs/BENCHMARK.md](docs/BENCHMARK.md), section "When keys are added". In short: set a key in the env file, `make keys-check`, `make bench-smoke`, then `make bench-dev` once a day until it prints `Complete.` (about 6 quota days on Flash-Lite), then `make bench-regen`.
+How to produce the cloud rows, and how long it takes at free limits: [docs/BENCHMARK.md](docs/BENCHMARK.md), section "When keys are added". In short: set a key in the env file, `make keys-check`, `make bench-smoke`, then `make bench-dev` once a day until it prints `Complete.` (about 7 quota days on Flash-Lite), then `make bench-regen`.
 
 ### Injected bugs
 

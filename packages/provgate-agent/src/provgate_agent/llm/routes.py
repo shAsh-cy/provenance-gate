@@ -23,6 +23,7 @@ def wire_for(
     schema_subset: SchemaSubset = "full",
     *,
     seed: bool = True,
+    describe_uncallable: bool = False,
 ) -> Wire:
     match name:
         case "ollama-native":
@@ -31,4 +32,9 @@ def wire_for(
             return GeminiNativeWire()
         case "openai":
             rewrite = gemini_schema if schema_subset == "gemini" else None
-            return OpenAIWire(effort_off=effort_off, rewrite=rewrite, seed=seed)
+            return OpenAIWire(
+                effort_off=effort_off,
+                rewrite=rewrite,
+                seed=seed,
+                describe_uncallable=describe_uncallable,
+            )

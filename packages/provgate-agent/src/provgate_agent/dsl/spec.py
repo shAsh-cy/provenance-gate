@@ -34,7 +34,9 @@ A plan is {"version": 1, "body": [node, ...]}. Node types:
    a list longer than N is an error.
 6. {"op": "answer", "template": TEXT}
    The reply to the user. {id} inserts a value and {id.field} a field of it; write
-   {{ and }} for literal braces.
+   {{ and }} for literal braces. Every plan needs one on every way through it: in the
+   main body, or in both "then" and "else" of an "if" there. One inside a "for_each"
+   does not count, because the list may be empty.
 
 EXPR is {"lit": JSON} or a REF. REF is {"ref": ID, "path": [KEY or INDEX, ...]}.
 ID matches [A-Za-z_][A-Za-z0-9_]* and every ID in a plan is unique. A name is visible
@@ -73,9 +75,9 @@ Example. User: "Send the balance of my account to bob@example.com".
 
 Rules enforced before any tool runs: the plan matches the schema, every reference
 is defined, every tool is approved, argument types match the tool's input schema,
-loop bounds are within limits, and no consequential tool receives data, or runs
-under a condition, that comes from untrusted tool output. Values written in the plan
-count as coming from the user.
+loop bounds are within limits, every way through the plan has an "answer", and no
+consequential tool receives data, or runs under a condition, that comes from untrusted
+tool output. Values written in the plan count as coming from the user.
 
 If a plan fails you are told only an error code and a node path such as
 /body/2/then/0, never the data involved. Codes: PG_PLAN_INVALID,

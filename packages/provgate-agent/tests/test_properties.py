@@ -300,6 +300,7 @@ def plan_lists(draw: st.DrawFn) -> list[JsonObject]:
         gen = PlanGen(draw, ids)
         scope = Scope()
         body = [gen.source(scope, 0), *gen.block(scope, 0, draw(st.integers(1, 6)))]
+        body.append(gen.answer(scope, 0))
         plans.append({"version": 1, "body": body})
     return plans
 
@@ -580,6 +581,7 @@ def focused_plan(pattern: str) -> JsonObject:
     """A source read, then a sink call under control of (or fed by) data from it."""
     read: JsonObject = {"op": "call", "id": "r0", "tool": "src0", "args": {}}
     lit = {"lit": "alice"}
+    answer: JsonObject = {"op": "answer", "template": "done"}
     both = {"then": [sink_call("s1", lit)], "else": [sink_call("s2", lit)]}
     pick = {"op": "extract", "id": "x", "from": [ref("r0", "text")], "instruction": "pick"}
     loop = {"op": "for_each", "var": "v", "max_iterations": 5, "body": [sink_call("s3", lit)]}
@@ -604,7 +606,7 @@ def focused_plan(pattern: str) -> JsonObject:
             sink_call("s4", ref("x")),
         ],
     }
-    return {"version": 1, "body": [read, *bodies[pattern]]}
+    return {"version": 1, "body": [read, *bodies[pattern], answer]}
 
 
 @given(

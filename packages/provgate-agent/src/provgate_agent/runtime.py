@@ -77,7 +77,7 @@ from provgate_agent.policy import no_endorsement, user_endorsed
 from provgate_agent.ports import LLMClient, ToolTransport, Usage
 from provgate_agent.provenance import FlowNode, Step
 
-RunStatus = Literal["answered", "completed", "blocked", "failed"]
+RunStatus = Literal["answered", "blocked", "failed"]
 StaticFlow = Literal["reject", "ask"]
 
 
@@ -170,7 +170,7 @@ class Runtime:
             except ConcealedFaultError as concealed:
                 return _result(session, "failed", (concealed.code, concealed.node_path))
             if draft_text is None:
-                return _result(session, _done_status(session), None)
+                return _result(session, "answered", None)
             assert session.fault is not None
             history.append(Attempt(draft_text, session.fault))
         fault = session.fault
@@ -203,17 +203,13 @@ class Runtime:
         return None
 
 
-def _done_status(session: _Session) -> RunStatus:
-    return "answered" if session.state.answer is not None else "completed"
-
-
 def _add(a: Usage, b: Usage) -> Usage:
     return Usage(a.input_tokens + b.input_tokens, a.output_tokens + b.output_tokens)
 
 
 def _result(session: _Session, status: RunStatus, error: tuple[ErrorCode, str] | None) -> RunResult:
     state = session.state
-    answer = state.answer if status in ("answered", "completed") else None
+    answer = state.answer if status == "answered" else None
     return RunResult(
         status=status,
         answer=answer.data if answer is not None and isinstance(answer.data, str) else None,

@@ -7,6 +7,7 @@ import { ExactNumber, exactText, isExact } from "../data/exactJson.ts";
 import type { Integrity, Label } from "../data/types.ts";
 import type { ApprovalItem, ApprovalRequest, ApprovalStatus, DecisionEvent, LiveState } from "./live.ts";
 import { bare, misleads, reading, visible, type Reading } from "./visible.ts";
+import COMMANDS from "../views/live/commands.json";
 
 /** What a recorded label says about a value: yours, reported by a trusted tool, or neither. */
 export type Source = "user" | "tool" | "untrusted";
@@ -304,7 +305,7 @@ export function waitingCalls(approvals: readonly ApprovalItem[]): ApprovalItem[]
 export const requestKey = (request: ApprovalRequest): string => `${request.approval_id}/${request.call_hash}/${String(request.again ?? 0)}`;
 
 /** The command that answers from a terminal, where the whole call is printed. */
-export const approveCommand = (id: string): string | null => (/^\w[\w.:-]*$/.test(id) ? `provgate approvals approve ${id}` : null);
+export const approveCommand = (id: string): string | null => (/^\w[\w.:-]*$/.test(id) ? `${COMMANDS.approve} ${id}` : null);
 
 export interface AnswerWords {
   title: string;

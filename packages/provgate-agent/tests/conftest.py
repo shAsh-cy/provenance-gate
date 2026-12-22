@@ -24,11 +24,12 @@ def loader() -> PlanLoader:
 
 @pytest.fixture
 def check(catalog: ToolCatalog, loader: PlanLoader) -> Callable[[list[JsonObject]], CheckReport]:
-    """Load and check a plan given its body."""
+    """Load and check a plan given its body, to which an answer is added."""
     checker = PlanChecker(catalog, CheckLimits())
 
     def run(body: list[JsonObject]) -> CheckReport:
-        return checker.check(loader.load({"version": 1, "body": body}))
+        answer: JsonObject = {"op": "answer", "template": "done"}
+        return checker.check(loader.load({"version": 1, "body": [*body, answer]}))
 
     return run
 

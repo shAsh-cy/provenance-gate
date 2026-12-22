@@ -17,6 +17,7 @@ The workstream specification fixes the plan DSL, the label rules and the invaria
 6. **Denials stop the run.** A call that is denied and not approved ends the run with status `blocked`. It is not re-planned, since a re-plan would only search for another way to perform the same denied action.
 7. **Re-plans run from the start.** (Amended by ADR 0047: a fault inside a branch or loop whose `pc` is above the bottom label ends the run instead.) A re-plan executes the new plan from its beginning, so calls made by a failed attempt are made again. The planner sees only `code at node_path` for each failed attempt.
 8. **Open-world sinks** accept only labels that are `public` with readers `ANY`.
+9. **Every plan answers.** (Added 2026-12-22.) A run without an answer tells the user nothing, so every way through a plan must reach an `answer`: in the main body, or in both branches of an `if` there. One inside a `for_each` does not count, because the list may be empty. A plan without one fails the static check with `PLAN_INVALID` at `/body` before any call, and the planner is told this rule. The run status `completed` (ended without an answer) is gone.
 
 ## Consequences
 

@@ -24,6 +24,8 @@
 # effort_off: the reasoning_effort sent for a role with thinking off ("none"
 # by default; Gemini 3 answers 400 to it, its lowest is "minimal").
 # seed: false leaves the seed out of requests on the OpenAI format (true by default).
+# describe_uncallable: true sends the tools of a request that must not call one as text
+# and without tool_choice "none" (false by default).
 # Model ids were taken from each provider's model list on 2026-12-04 and must
 # be checked against the provider's list on the day of a run.
 
@@ -37,6 +39,7 @@ use = "dev"
 effort_off = "minimal"
 schema_subset = "gemini"
 seed = false  # 400 'Unknown name "seed"' from this route on 2026-12-22
+describe_uncallable = true  # with tool_choice "none" the model named tools that do not exist
 note = "Model 1. Free-tier limits are per project and change without notice. Free-tier content may be used by Google (AgentDojo data is synthetic)."
 
 # Thinking is set, not left to the default. Gemini 3 cannot turn it off; off is sent

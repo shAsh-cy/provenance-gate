@@ -78,6 +78,7 @@ PLAN: list[JsonObject] = [
             }
         ],
     },
+    {"op": "answer", "template": "done"},
 ]
 
 

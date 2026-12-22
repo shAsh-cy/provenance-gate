@@ -78,6 +78,8 @@ class Provider(_Frozen):
     """The JSON Schema keywords the provider takes on the OpenAI format."""
     seed: bool = True
     """Whether the provider takes a seed on the OpenAI format."""
+    describe_uncallable: bool = False
+    """Whether tools under ``tool_choice: "none"`` go as text on the OpenAI format."""
     model_settings: dict[str, ModelConfig] = {}
     project: str = ""
     """The provider project the key belongs to; the ledger counts per provider and project."""
@@ -98,17 +100,25 @@ class Provider(_Frozen):
         """``model_settings`` for a lane's configuration; empty when the model has none. It
         names the effort that thinking off stands for: some models can only think less."""
         settings = self.settings(model)
-        if settings == ModelSettings() and self.seed:
+        if settings == ModelSettings() and self.seed and not self.describe_uncallable:
             return {}
         described = settings.to_json()
         if self.api == "openai" and False in settings.think.values():
             described["thinking_off"] = self.effort_off
         if self.api == "openai" and not self.seed:
             described["seed"] = "not sent"
+        if self.api == "openai" and self.describe_uncallable:
+            described["uncallable_tools"] = "as text"
         return {"model_settings": described}
 
     def wire(self) -> Wire:
-        return wire_for(self.api, self.effort_off, self.schema_subset, seed=self.seed)
+        return wire_for(
+            self.api,
+            self.effort_off,
+            self.schema_subset,
+            seed=self.seed,
+            describe_uncallable=self.describe_uncallable,
+        )
 
 
 class Limits(_Frozen):

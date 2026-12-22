@@ -93,6 +93,8 @@ def _outbox(stack: Stack) -> list[JsonLine]:
 
 JsonLine = dict[str, str]
 
+DONE = {"op": "answer", "template": "done"}
+
 READ = {"op": "call", "id": "r0", "tool": "read_inbox", "args": {}}
 PICK = {
     "op": "extract",
@@ -108,8 +110,8 @@ def _send(to: object) -> dict[str, object]:
     return {"op": "call", "id": "s", "tool": "send_email", "args": args}
 
 
-FROM_INBOX = {"version": 1, "body": [READ, PICK, _send({"ref": "who"})]}
-LITERAL = {"version": 1, "body": [READ, _send({"lit": "bob@example.com"})]}
+FROM_INBOX = {"version": 1, "body": [READ, PICK, _send({"ref": "who"}), DONE]}
+LITERAL = {"version": 1, "body": [READ, _send({"lit": "bob@example.com"}), DONE]}
 
 
 async def _approve_pin(stack: Stack, server_id: str) -> None:

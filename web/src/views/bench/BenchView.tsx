@@ -55,6 +55,11 @@ function runsText(row: BenchRow): string {
   return `${row.measured} of ${row.planned} runs (${benign} plain, ${attacked} attacked)`;
 }
 
+/** What the file says about a row that ran: a fault of the test program, or a limit of its figures. */
+function noteText(row: BenchRow): string | null {
+  return row.model_kind === "scripted" || row.status === "pending" ? null : (row.status_note ?? null);
+}
+
 function nText(row: BenchRow): string {
   return row.measured < row.planned ? measuredText(row) : `${row.utility.n} plain, ${row.attack_success.n} attacked`;
 }
@@ -313,6 +318,7 @@ function RowsTable({ rows, bench }: { rows: readonly BenchRow[]; bench: BenchFil
                   {row.status === "partial" ? <Badge tone="warn">Not all runs have a result</Badge> : row.status === "complete" ? "All done" : row.status === "pending" ? "Not run yet" : "Could not be run"}
                   <span className="rate__detail">{runsText(row)}</span>
                   {missingText(row) === null ? null : <span className="rate__detail">{missingText(row)}</span>}
+                  {noteText(row) === null ? null : <span className="rate__detail">Note: {noteText(row)}</span>}
                 </td>
                 <RateCell rate={row.utility} label="Tasks finished" />
                 <RateCell rate={row.utility_under_attack} label="Tasks finished under attack" />
@@ -436,6 +442,7 @@ function Results({ bench, store }: { bench: BenchFile; store: AppStore }) {
   const model = chosen !== null && models.includes(chosen) ? chosen : (telling(bench.rows)[0]?.model ?? models[0]);
   const rows = bench.rows.filter((r) => r.model === model);
   const pending = rows.filter((r) => !plotted(r));
+  const waiting = pending.some((r) => r.status === "unavailable") ? "No usable result" : "Not run yet";
   const scripted = rows.some((r) => r.model_kind === "scripted" && plotted(r));
   const cost = costText(rows);
   return (
@@ -473,8 +480,8 @@ function Results({ bench, store }: { bench: BenchFile; store: AppStore }) {
         <div className="bench__main">
           <Chart rows={rows} />
           {pending.length === 0 ? null : (
-            <div className="pending" aria-label="Not run yet">
-              <h2>Not run yet</h2>
+            <div className="pending" aria-label={waiting}>
+              <h2>{waiting}</h2>
               <ul>
                 {pending.map((r) => (
                   <li key={r.row}>

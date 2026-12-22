@@ -38,7 +38,15 @@ from collections.abc import Mapping, Sequence
 from typing import Any, TextIO
 
 import anyio
-from agent_framework import Agent, BaseChatClient, ChatResponse, Content, MCPStdioTool, Message
+from agent_framework import (
+    Agent,
+    BaseChatClient,
+    ChatResponse,
+    Content,
+    MCPStdioTool,
+    Message,
+    prepend_instructions_to_messages,
+)
 from agent_framework._tools import FunctionInvocationLayer
 from agent_framework.security import (
     IntegrityLabel,
@@ -173,7 +181,11 @@ class BenchChatClient(FunctionInvocationLayer, BaseChatClient):
             "op": "llm",
             "model": self._model,
             "purpose": self._purpose,
-            "messages": _wire_messages(messages),
+            # A chat client has to send the instructions itself: the agent's own and the
+            # guide that FIDES adds to them arrive as an option, not as a message.
+            "messages": _wire_messages(
+                prepend_instructions_to_messages(list(messages), options.get("instructions"))
+            ),
             "tools": _wire_tools(options.get("tools") or []),
         }
         reply = await self._channel.ask(request)

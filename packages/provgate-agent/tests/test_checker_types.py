@@ -41,6 +41,7 @@ def check_type():
             {"op": "call", "id": "s", "tool": "source", "args": {}},
             {"op": "let", "id": "names", "value": {"lit": ["bob", 7]}},
             {"op": "call", "id": "out", "tool": "sink", "args": {name: value}},
+            {"op": "answer", "template": "done"},
         ]
         try:
             checker.check(PlanLoader().load({"version": 1, "body": body}))

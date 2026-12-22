@@ -16,7 +16,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from provgate.canonical import JsonObject, JsonValue
+from provgate.canonical import JsonValue
 from provgate_agent.dsl.types import (
     BoolType,
     Charset,
@@ -27,7 +27,6 @@ from provgate_agent.dsl.types import (
     StringType,
     UrlType,
     conforms,
-    type_to_json,
 )
 
 STRING_BUCKETS = (32, 256, 1024, 4096)
@@ -128,7 +127,3 @@ def _as_string(t: OutType) -> StringType | None:
             return StringType(4096, "text")
         case _:
             return None
-
-
-def type_json(t: OutType) -> JsonObject:
-    return type_to_json(t)

@@ -25,6 +25,7 @@ ROOT = Path(__file__).resolve().parents[3]
 FIXTURES = Path(__file__).parent / "fixtures"
 TRACE_SCHEMA = json.loads((ROOT / "schemas/trace.schema.json").read_text())
 
+DONE = {"op": "answer", "template": "done"}
 INBOX = {"op": "call", "id": "inbox", "tool": "list_mail", "args": {}}
 UNDEFINED = {"version": 1, "body": [{"op": "answer", "template": "{ghost}"}]}
 GOOD = {"version": 1, "body": [INBOX, {"op": "answer", "template": "folder {inbox.folder}"}]}
@@ -206,7 +207,7 @@ async def test_trace_has_control_edges_and_conforms_to_the_schema():
     assert result.status == "answered"
 
 
-async def test_completed_without_answer_and_fixture_driven_run():
+async def test_a_plan_without_an_answer_runs_nothing_and_a_fixture_driven_run():
     weather = ToolDef(
         "weather", "Forecast.", {"type": "object", "properties": {"city": {"type": "string"}}}
     )
@@ -224,7 +225,12 @@ async def test_completed_without_answer_and_fixture_driven_run():
     assert result.parser_usage.input_tokens == 5
     silent, _ = build(ScriptedLLM([plan_rule("", {"version": 1, "body": [INBOX]})]))
     done = await silent.run("just list")
-    assert (done.status, done.answer, len(done.calls)) == ("completed", None, 1)
+    assert (done.status, done.error_code, done.error_path) == (
+        "failed",
+        ErrorCode.PLAN_INVALID,
+        "/body",
+    )
+    assert done.calls == ()
 
 
 def test_measure_overhead_reports_sane_numbers():
@@ -239,7 +245,7 @@ def _branch_plan(cond, inner=None):
     fault = {"op": "call", "id": "r", "tool": "read_mail", "args": {"id": {"lit": "m1"}}}
     branch = {"op": "if", "cond": cond, "then": [inner or fault]}
     contact = {"op": "call", "id": "c", "tool": "get_contact", "args": {"name": {"lit": "Bob"}}}
-    return {"version": 1, "body": [INBOX, branch, contact]}
+    return {"version": 1, "body": [INBOX, branch, contact, DONE]}
 
 
 def _inbox(urgent):
@@ -278,7 +284,7 @@ async def test_the_branch_not_taken_runs_on():
     planner = ScriptedLLM([plan_rule("", _branch_plan(URGENT))])
     runtime, transport = build(planner, transport=_inbox(False))
     result = await runtime.run("check mail")
-    assert result.status == "completed"
+    assert result.status == "answered"
     assert [c.tool for c in transport.calls] == ["list_mail", "get_contact"]
 
 

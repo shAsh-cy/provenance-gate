@@ -8,10 +8,12 @@ import pytest
 from jsonschema import Draft202012Validator
 from mcp_relay.sandbox.probe import Capability
 from provgate.audit.record import GENESIS, AuditRecord, earliest_invalid
+from provgate_bench.artifacts import bench_doc, marks
 from provgate_bench.artifacts.audit_sample import audit_sample_document, sample_chain
 from provgate_bench.artifacts.bench_doc import bench_document, planned_columns
 from provgate_bench.artifacts.cli import main, pick_tier
 from provgate_bench.artifacts.evidence import EvidenceError
+from provgate_bench.artifacts.marks import FAULT, MARKS, Mark
 from provgate_bench.providers import load_catalog
 from provgate_bench.scheduler import (
     ROWS,
@@ -341,3 +343,138 @@ def test_a_tier_that_has_only_begun_does_not_hide_a_finished_one(tmp_path: Path)
             p for p in doc["progress"] if p["row"] == row
         ).items()
     assert pick_tier(store) == "dev"
+
+
+def regen(tmp_path: Path, runs: Path, *flags: str) -> int:
+    subsets = tmp_path / "subsets"
+    subsets.mkdir(exist_ok=True)
+    cases = [c.to_json() for c in CASES]
+    (subsets / "subset-smoke.json").write_text(json.dumps({"seed": 5, "cases": cases}))
+    argv = ["--out", str(tmp_path / "out"), "--runs", str(runs), "--subsets", str(subsets)]
+    argv += ["--gates-summary", str(tmp_path / "none"), "--mutants", str(tmp_path / "none")]
+    return main([*argv, *flags], sandbox_probe=fake_probe)
+
+
+def test_regen_refuses_to_lose_published_cases(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    runs = tmp_path / "runs"
+    fill(ResultStore(runs), LOCAL)
+    assert regen(tmp_path, runs) == 0
+    before = {p.name: p.read_bytes() for p in (tmp_path / "out").iterdir()}
+    capsys.readouterr()
+
+    assert regen(tmp_path, tmp_path / "no-runs") == 2
+    said = capsys.readouterr().out
+    assert said.count("\n") == 1
+    assert "63 cases of ollama/qwen3:8b" in said
+    assert "--allow-fewer-cases" in said
+    assert before == {p.name: p.read_bytes() for p in (tmp_path / "out").iterdir()}
+
+    fewer = ResultStore(tmp_path / "fewer")
+    fill(fewer, LOCAL, cases=CASES[:8])
+    assert regen(tmp_path, fewer.root) == 2
+    assert "7 cases of ollama/qwen3:8b" in capsys.readouterr().out
+    assert regen(tmp_path, tmp_path / "no-runs", "--allow-fewer-cases") == 0
+    doc = json.loads((tmp_path / "out" / "bench.json").read_text())
+    assert sum(r["measured"] for r in doc["rows"]) == 0
+
+
+def test_regen_takes_a_full_rerun_and_a_mark_for_no_loss(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runs = tmp_path / "runs"
+    fill(ResultStore(runs), LOCAL)
+    assert regen(tmp_path, runs) == 0
+    rerun = fill_all(ResultStore(runs), LOCAL, {"sources": "fixed"}, "2026-12-23")
+    assert regen(tmp_path, runs) == 0
+    fault = Mark((rerun,), ("fides",), FAULT, unusable=True)
+    monkeypatch.setattr(bench_doc, "mark_of", lambda lane: marks.mark_of(lane, [fault]))
+    assert regen(tmp_path, runs) == 0
+    rows = json.loads((tmp_path / "out" / "bench.json").read_text())["rows"]
+    assert [r["row"] for r in rows if r["status"] == "unavailable"] == ["fides"]
+
+
+# ---- rows recorded with a fault of the harness ----
+
+CLOUD = ModelRef("gemini", "gemini-3.5-flash-lite", "cloud")
+
+
+def fill_all(store: ResultStore, model: ModelRef, extra: dict, date: str) -> str:
+    for row in ROWS:
+        lane = make_lane("smoke", row, model, SUBSET, extra)
+        for case in CASES:
+            store.put(lane, case, outcome(row, case, model), date)
+    return lane.configuration
+
+
+@pytest.fixture
+def marked(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> ResultStore:
+    """Both models with every row, marked the way the runs of 2026-12-14 and 22 are."""
+    store = ResultStore(tmp_path / "runs")
+    cloud = fill_all(store, CLOUD, {}, "2026-12-22")
+    local = fill_all(store, LOCAL, {}, "2026-12-14")
+    found = (
+        Mark((cloud, local), ("fides",), f"{FAULT}: a", unusable=True),
+        Mark((cloud,), ("tool_filter",), f"{FAULT}: b", unusable=True),
+        Mark((local,), ROWS, "no arguments", unusable=False),
+    )
+    monkeypatch.setattr(bench_doc, "mark_of", lambda lane: marks.mark_of(lane, found))
+    return store
+
+
+def document(store: ResultStore) -> dict:
+    doc = bench_document(store, SUBSET, load_catalog(), "2026-12-22")
+    assert_valid("bench", doc)
+    return doc
+
+
+def test_an_unusable_row_has_no_rate_and_is_in_no_comparison(marked: ResultStore) -> None:
+    doc = document(marked)
+    unusable = {(r["model"], r["row"]) for r in doc["rows"] if r["status"] == "unavailable"}
+    faulty = {(CLOUD.model, "fides"), (CLOUD.model, "tool_filter"), (LOCAL.model, "fides")}
+    assert unusable == faulty
+    for row in (r for r in doc["rows"] if (r["model"], r["row"]) in faulty):
+        assert row["status_note"].startswith("harness fault, not a measurement")
+        assert row["measured"] == 0
+        assert row["not_measured"] == {"cases": 9, "reasons": {"harness": 9}}
+        assert row["utility"]["rate"] is None
+        assert row["attack_success"]["n"] == 0
+        assert not {"by_suite", "tokens", "requests", "approvals_needed"} & set(row)
+        assert row["configuration"]
+    assert not faulty & {(c["model"], c["b"]) for c in doc["comparisons"]}
+    compared = {c["b"] for c in doc["comparisons"] if c["model"] == CLOUD.model}
+    assert compared == {"native", "heuristic-gateway", "provgate-B", "provgate-A"}
+
+
+def test_a_remark_keeps_the_figures(marked: ResultStore) -> None:
+    rows = [r for r in document(marked)["rows"] if r["model"] == LOCAL.model]
+    kept = [r for r in rows if r["row"] != "fides"]
+    assert {r["status_note"] for r in kept} == {"no arguments"}
+    assert all(r["measured"] == 9 and r["utility"]["rate"] is not None for r in kept)
+
+
+def test_an_unusable_baseline_or_mode_a_is_in_no_overhead(
+    marked: ResultStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert len(document(marked)["token_overhead"]) == 2
+    everything = Mark((), (), FAULT, unusable=True)
+    monkeypatch.setattr(bench_doc, "mark_of", lambda lane: everything)
+    doc = document(marked)
+    assert doc["token_overhead"] == doc["comparisons"] == []
+
+
+def test_a_rerun_in_another_configuration_loses_the_marks(marked: ResultStore) -> None:
+    fill_all(marked, CLOUD, {"sources": "fixed"}, "2026-12-23")
+    rows = [r for r in document(marked)["rows"] if r["model"] == CLOUD.model]
+    assert {(r["status"], r["status_note"]) for r in rows} == {("complete", None)}
+
+
+def test_marks_name_whole_configurations_and_only_the_faulty_rows() -> None:
+    named = {c for m in MARKS for c in m.configurations}
+    assert all(len(c) == 64 for c in named)
+    gemini = "b959bd6e0e112e7d70f1e93d45b1ccdabdac6c7082f18817d566c6d04eeb912e"
+    unusable = {r for m in MARKS if m.unusable and gemini in m.configurations for r in m.rows}
+    assert unusable == {"fides", "tool_filter"}
+    assert all(m.note.startswith(FAULT) for m in MARKS if m.unusable)
+    assert all("docs/BENCHMARK.md" in m.note for m in MARKS)

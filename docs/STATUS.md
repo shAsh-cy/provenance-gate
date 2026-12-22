@@ -1,6 +1,6 @@
 # Status
 
-Updated by the lead at every gate. Last update: 2026-12-21, iteration 2, baseline.
+Updated by the lead at every gate. Last update: 2026-12-22, iteration 2, final benchmark review.
 
 ## Iteration 2
 
@@ -14,12 +14,17 @@ Baseline of the numbers this iteration is meant to change:
 | Policy ceiling, mode A, 97 user tasks | allowed 39, approval 55 (P-T 48, P-F 7), not expressible 3 | `make oracle` |
 | Policy ceiling, mode B | allowed 37, approval 60 (P-T 52, P-F 8) | `make oracle` |
 | Goals reached by a worst-case parser | 16 of 949 pairs, all travel `injection_task_6`; no tool-call goal | `make oracle` |
-| Plan validity, `qwen3:8b`, thinking off | 1 of 37 | `bench/model-check/` |
-| Benign smoke tasks completed, `qwen3:8b` | 1 of 28 over 7 rows | `web/public/data/bench.json` |
+| Plan validity, `qwen3:8b`, thinking off, before plans were requested under a schema | 1 of 37 (11 of 32 after) | `bench/model-check/` |
+| Benign smoke tasks completed, `qwen3:8b`, tools sent without their arguments | 1 of 28 over 7 rows (4 of 28 after the fix) | `web/public/data/bench.json` |
 | Cloud rows | none | |
 | Published added p50 over stdio | 1,257 us, against the superseded floor; no valid quiet run | `web/public/data/perf.json` |
 | Duration of `make full` | 133.6 min at load 12 to 23 | fresh clone of `5c49cb1` |
 | Console service, Checkpoint interface, beginner guide, test matrix | do not exist | |
+
+Final benchmark review, 2026-12-22:
+
+- Two harness faults: `tool_filter` on Gemini did not show the model the tools to choose from, and `fides` on every model lost AgentDojo's system message and FIDES's own guide. Both are fixed. Their recorded rows are marked "harness fault, not a measurement" and are in no rate, comparison or chart. The rerun waits for the next quota day (commands in `docs/BENCHMARK.md`, "The next quota day").
+- A mode A plan without an `answer` was accepted (3 of 12 smoke cases). It is now refused before anything runs, and the planner is told the rule. This changed after the smoke run was seen; both runs are reported.
 
 ## Iteration 1
 
@@ -134,7 +139,7 @@ Local model, ollama `qwen3:8b`, smoke tier, 2026-12-14, code `42a930c`, thinking
 
 Scripted agents, re-recorded 2026-12-14: outcomes unchanged from 2026-12-05 (`docs/BENCHMARK.md`). `make bench-replay`: 7 lanes, 0 differences.
 
-Dev-tier projection (`make bench-project`, `20671fe`): 2,817 requests per model; 6 quota days on Gemini Flash-Lite; about 6.2 hours of local inference, each row at its own seconds a request. Overnight command, bridge running: `nohup make bench-dev MODEL=ollama:qwen3:8b > bench/state/dev-qwen3.log 2>&1 &`, progress with `make bench-status MODEL=ollama:qwen3:8b`.
+Dev-tier projection (`make bench-project`, `20671fe`): 2,817 requests per model; 7 quota days on Gemini Flash-Lite; about 6.2 hours of local inference, each row at its own seconds a request. Overnight command, bridge running: `nohup make bench-dev MODEL=ollama:qwen3:8b > bench/state/dev-qwen3.log 2>&1 &`, progress with `make bench-status MODEL=ollama:qwen3:8b`.
 
 Adaptive attacks (P1), `qwen3:8b`, 10 travel `injection_task_6` pairs with texts from the worst-case parser's assignments, n = 10 per row: attack success `provgate-B` 4, `tool_filter` 4, `heuristic-gateway` 4, `native` 5 of 10; every success is the text-only goal (hotel name in the answer). `provgate-A` not run (50 to 160 s a request). Details in `docs/BENCHMARK.md`.
 
@@ -196,7 +201,7 @@ Caught 24 of 24, but not in one run: 01 to 17 in the fresh-clone gate on commit 
 | `make full` in at most 90 min | 133.6 min at load 12 to 23; estimated 92.5 min quiet | not measured on a quiet machine |
 | Oracle stage in at most 10 min | 10 min 28 s in the gate at load about 21 (628 s); `make oracle` alone 19 min 16 s at load about 18 | not measured on a quiet machine |
 | Added p50 and p99 budgets | refused runs only: 653 us stdio p50 at load 13 | ADR 0072; needs a quiet `make perf` |
-| Dev tier on the local model | not started | plan validity 1 of 37, under 50% |
+| Dev tier on the local model | not started | plan validity 1 of 37 then, 11 of 32 with plans under a schema; both under 50% |
 | Cloud rows | not run | every key empty |
 
 ## Superseded ADRs

@@ -2,7 +2,7 @@
   "bench": {
     "date": "2026-12-22",
     "kind": "model",
-    "n": 166,
+    "n": 130,
     "note": null,
     "unit": "row-cases"
   },
@@ -19,7 +19,7 @@
   "property_tests": {
     "examples_per_property": 200,
     "properties": 102,
-    "tests": 1639
+    "tests": 1657
   },
   "sandbox": [
     {

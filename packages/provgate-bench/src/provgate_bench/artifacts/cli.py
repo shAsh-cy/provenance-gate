@@ -7,18 +7,21 @@ inputs give byte-identical files. scenarios.json comes from the scenario
 builder that integration injects, given the same result store so it can
 use recorded runs; without one the existing file is kept. It
 must not write bench.json without a committed subset for the tier, nor any
-file when an evidence input exists but is not in a known format.
+file when an evidence input exists but is not in a known format, nor any file
+when a published row would lose measured cases, unless ``--allow-fewer-cases``
+says that this is meant.
 """
 
 from __future__ import annotations
 
 import argparse
+from collections import Counter
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Protocol
 
 from mcp_relay.sandbox.probe import probe
-from provgate.canonical import JsonObject
+from provgate.canonical import JsonObject, JsonValue
 
 from provgate_bench.artifacts.audit_sample import audit_sample_document
 from provgate_bench.artifacts.bench_doc import bench_document, latest_date, measured_lanes
@@ -71,6 +74,11 @@ def parse(argv: Sequence[str] | None) -> argparse.Namespace:
     parser.add_argument("--patches", type=Path, default=ROOT / "mutants" / "patches")
     parser.add_argument("--perf", type=Path, default=None, help="default: <out>/perf.json")
     parser.add_argument("--generated-at", default=None)
+    parser.add_argument(
+        "--allow-fewer-cases",
+        action="store_true",
+        help="write bench.json also when a published row loses measured cases",
+    )
     return parser.parse_args(argv)
 
 
@@ -114,6 +122,15 @@ def main(
     dates = [d for d in (latest_date(measured_lanes(store, tier)), _perf_date(perf_path)) if d]
     generated_at = args.generated_at or (max(dates) if dates else "undated")
     bench = _bench(args, store, tier, generated_at)
+    if bench is not None and not args.allow_fewer_cases:
+        lost = lost_cases(read_input(args.out / "bench.json"), bench)
+        if lost:
+            print(
+                f"Nothing written: {args.runs} lacks the runs behind {', '.join(lost)}, which "
+                f"{args.out / 'bench.json'} publishes now; restore them, finish the rerun, or "
+                "run python -m provgate_bench.artifacts --allow-fewer-cases."
+            )
+            return 2
     inputs = EvidenceInputs(ROOT, args.gates_summary, args.mutants, args.patches, perf_path)
     evidence = evidence_document(inputs, bench, sandbox_probe, generated_at)
     if bench is not None:
@@ -125,6 +142,32 @@ def main(
     else:
         _write(args.out / "scenarios.json", scenarios.build(generated_at, store))
     return 0
+
+
+def lost_cases(published: JsonValue, bench: JsonObject) -> list[str]:
+    """Each model that would lose measured cases, with how many: per row, the cases that are
+    published and that ``bench`` does not hold. Cases that ``bench`` counts as not measured
+    are held: a fault found later takes them out of every rate, not out of the runs."""
+    held = _cases(bench, with_unmeasured=True)
+    lost: Counter[str] = Counter()
+    for (model, row), n in _cases(published, with_unmeasured=False).items():
+        lost[model] += max(0, n - held[(model, row)])
+    return [f"{n} cases of {model}" for model, n in sorted(lost.items()) if n]
+
+
+def _cases(document: JsonValue, *, with_unmeasured: bool) -> Counter[tuple[str, str]]:
+    rows = document.get("rows") if isinstance(document, dict) else None
+    out: Counter[tuple[str, str]] = Counter()
+    for row in rows if isinstance(rows, list) else []:
+        if not isinstance(row, dict):
+            continue
+        counts = [row.get("measured")]
+        missed = row.get("not_measured")
+        if with_unmeasured and isinstance(missed, dict):
+            counts.append(missed.get("cases"))
+        key = f"{row.get('provider')}/{row.get('model')}", str(row.get("row"))
+        out[key] += sum(n for n in counts if isinstance(n, int))
+    return out
 
 
 def _bench(

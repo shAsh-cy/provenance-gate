@@ -244,7 +244,8 @@ def _deep(levels: int) -> JsonObject:
 
 def _plan(literal: str) -> str:
     call = '{"op": "call", "id": "a", "tool": "read_file", "args": {"file_path": {"lit": %s}}}'
-    return '{"version": 1, "body": [' + call % literal + "]}"
+    answer = '{"op": "answer", "template": "done"}'
+    return f'{{"version": 1, "body": [{call % literal}, {answer}]}}'
 
 
 BAD_ANSWERS: dict[str, LLMResponse] = {

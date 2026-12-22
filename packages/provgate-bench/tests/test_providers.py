@@ -118,7 +118,7 @@ def test_gemini_gets_no_seed_on_the_openai_format_and_its_rows_say_so() -> None:
     described = gemini.settings_json("gemini-3.5-flash-lite")["model_settings"]
     assert isinstance(described, dict)
     assert described["seed"] == "not sent"
-    other = gemini.model_copy(update={"seed": True})
+    other = gemini.model_copy(update={"seed": True, "describe_uncallable": False})
     assert other.wire().body(request, ModelSettings())["seed"] == 7
     assert other.settings_json("no-settings") == {}
 

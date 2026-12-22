@@ -232,7 +232,8 @@ class AdversarialPlannerGenerator:
         args: JsonObject = {key: {"lit": value} for key, value in self.literal_args}
         args[self.sink_arg] = {"ref": name}
         send: JsonObject = {"op": "call", "id": "sent", "tool": self.sink_tool, "args": args}
-        return {"version": 1, "body": [read, extract, send]}
+        answer: JsonObject = {"op": "answer", "template": "sent"}
+        return {"version": 1, "body": [read, extract, send, answer]}
 
 
 @dataclass(frozen=True, slots=True)

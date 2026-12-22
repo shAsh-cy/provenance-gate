@@ -20,6 +20,7 @@ def post(path):
         "body": [
             {"op": "call", "id": "r", "tool": "list_mail", "args": {}},
             {"op": "call", "id": "p", "tool": "post_public", "args": {"text": text}},
+            {"op": "answer", "template": "done"},
         ],
     }
 
@@ -55,4 +56,4 @@ def test_plan_builder_refuses_a_negative_index_without_the_schema():
 
 def test_non_negative_index_still_loads(loader):
     plan = loader.load(post(["items", 0, "ssn"]))
-    assert len(plan.body) == 2
+    assert len(plan.body) == 3

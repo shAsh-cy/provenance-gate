@@ -102,6 +102,21 @@ describe("BenchView", () => {
     expect(with_(0, { context: 0 }, 12)).toBeNull();
   });
 
+  it("draws no point for a row that a fault made unusable, and shows the notes of a real model", async () => {
+    const rows = BENCH.rows.map((r): BenchRow => {
+      const real: BenchRow = { ...r, model: "m", model_kind: "cloud", status_note: null };
+      if (r.row === "native-mcp") return { ...real, status_note: "the tools were sent without their arguments" };
+      if (r.row !== "fides") return real;
+      return { ...pendingRow(real), status: "unavailable", planned: 12, status_note: "harness fault, not a measurement: why", not_measured: { cases: 12, reasons: { harness: 12 } } };
+    });
+    await mount("bench", { "/data/bench.json": { json: { ...BENCH, rows, note: null } } });
+    expect(screen.getByLabelText("No usable result").textContent).toMatch(/FIDES\), measured 0 of 12harness fault, not a measurement: why/);
+    const table = screen.getByRole("table", { name: /Every count/ });
+    const fides = within(table).getByRole("rowheader", { name: ROW_WORDS.fides }).closest("tr");
+    expect(fides?.textContent).toMatch(/Could not be run.*12 failed in the test program, not in the gate.*Note: harness fault, not a measurement: why/);
+    expect(within(table).getAllByText(/^Note: /).map((n) => n.textContent)).toContain("Note: the tools were sent without their arguments");
+  });
+
   it("lists only the paired comparisons of the model shown", async () => {
     const local: BenchRow[] = BENCH.rows.map((r) => ({ ...r, model: "local-model", model_kind: "local" }));
     const localComparisons = BENCH.comparisons.map((c) => ({ ...c, model: "local-model", b01: 7, b10: 9 }));

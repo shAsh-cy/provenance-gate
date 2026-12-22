@@ -5,7 +5,8 @@ code and the node path: unique ids; every reference defined before use, with
 block scoping for ``if`` branches and the ``for_each`` variable; every tool in
 the approved list; argument types against the pinned ``inputSchema`` (literals
 fully, references where the type is known); ``if`` conditions and ``for_each``
-sources of a usable type; loop bounds within the caps. The same walk computes a
+sources of a usable type; loop bounds within the caps; an ``answer`` on every
+way through the plan, because a run without one tells the user nothing. The same walk computes a
 static lower bound of every value's label (from the tool specs) and reports the
 calls that must violate P-T or P-F whatever the data; the caller decides
 whether those are rejected. This module must not call tools or LLMs.
@@ -161,10 +162,21 @@ class PlanChecker:
         """Raise StaticCheckError on the earliest structural problem; report flow findings."""
         walk = _Walk(self._catalog, self._limits, self._endorse)
         _block(walk, plan.body, {}, _Ctx(BOTTOM, 1))
+        if not _answers(plan.body):
+            raise StaticCheckError(ErrorCode.PLAN_INVALID, pointer("body"))
         return CheckReport(tuple(walk.flow))
 
 
 type Scope = dict[str, StaticInfo]
+
+
+def _answers(nodes: tuple[Node, ...]) -> bool:
+    """Whether every way through ``nodes`` runs an answer. A loop may run zero times."""
+    return any(
+        isinstance(n, AnswerNode)
+        or (isinstance(n, IfNode) and _answers(n.then) and _answers(n.orelse))
+        for n in nodes
+    )
 
 
 def _block(walk: _Walk, nodes: tuple[Node, ...], outer: Scope, ctx: _Ctx) -> None:

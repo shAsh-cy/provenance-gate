@@ -103,10 +103,6 @@ class Plan:
     document: JsonObject
 
 
-def where_text(where: Where) -> str:
-    return pointer(*where)
-
-
 _PLACEHOLDER = re.compile(r"\{\{|\}\}|\{([A-Za-z_][A-Za-z0-9_]{0,63})((?:\.[A-Za-z0-9_]{1,64})*)\}")
 
 

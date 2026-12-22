@@ -57,6 +57,7 @@ PLAN: dict[str, Any] = {
                 "body": {"ref": "summary"},
             },
         },
+        {"op": "answer", "template": "sent"},
     ],
 }
 

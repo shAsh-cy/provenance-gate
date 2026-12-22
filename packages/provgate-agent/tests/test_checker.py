@@ -8,6 +8,7 @@ from provgate_agent.errors import StaticCheckError
 from provgate_agent.fakes import mail_world
 from provgate_agent.policy import no_endorsement
 
+DONE = {"op": "answer", "template": "done"}
 INBOX = {"op": "call", "id": "inbox", "tool": "list_mail", "args": {}}
 CONTACT = {"op": "call", "id": "bob", "tool": "get_contact", "args": {"name": {"lit": "Bob"}}}
 
@@ -187,7 +188,7 @@ def test_loop_bounds(catalog: ToolCatalog, plan_of):
         "max_iterations": 10,
         "body": [inner],
     }
-    plan = plan_of([INBOX, outer])
+    plan = plan_of([INBOX, outer, DONE])
     PlanChecker(catalog, CheckLimits(max_total_iterations=100)).check(plan)
     with pytest.raises(StaticCheckError) as info:
         PlanChecker(catalog, CheckLimits(max_total_iterations=99)).check(plan)
@@ -248,11 +249,11 @@ def test_trusted_paths_in_an_untrusted_result_are_honoured(catalog, plan_of):
     checker = PlanChecker(
         ToolCatalog([*signatures, ToolDef("noop", "", {"type": "object"})], specs), CheckLimits()
     )
-    ok = checker.check(plan_of([INBOX, send(lit("a@b.example"), ref("inbox", "folder"))]))
+    ok = checker.check(plan_of([INBOX, send(lit("a@b.example"), ref("inbox", "folder")), DONE]))
     assert ok.flow == ()
     bad = checker.check(
         plan_of(
-            [INBOX, send(lit("a@b.example"), ref("inbox", "messages", 0, "body"))],
+            [INBOX, send(lit("a@b.example"), ref("inbox", "messages", 0, "body")), DONE],
         )
     )
     assert bad.flow
@@ -268,9 +269,9 @@ def test_readers_must_include_literal_recipients(catalog, plan_of):
         ),
     )
     checker = PlanChecker(ToolCatalog(signatures, specs), CheckLimits(), no_endorsement)
-    allowed = plan_of([CONTACT, send(lit("alice@corp.example"), ref("bob", "name"))])
+    allowed = plan_of([CONTACT, send(lit("alice@corp.example"), ref("bob", "name")), DONE])
     assert checker.check(allowed).flow == ()
-    to_eve = plan_of([CONTACT, send(lit("eve@evil.example"), ref("bob", "name"))])
+    to_eve = plan_of([CONTACT, send(lit("eve@evil.example"), ref("bob", "name")), DONE])
     report = checker.check(to_eve)
     assert [f.violation.rule for f in report.flow] == ["kernel:P-F"]
     # A literal recipient comes from the user's request: ADR 0063 makes it a reader.
@@ -285,7 +286,7 @@ def test_open_world_sink_accepts_only_public_data(plan_of):
     )
     checker = PlanChecker(ToolCatalog(signatures, specs), CheckLimits())
     post = {"op": "call", "id": "p", "tool": "post_public", "args": {"text": ref("bob", "name")}}
-    report = checker.check(plan_of([CONTACT, post]))
+    report = checker.check(plan_of([CONTACT, post, DONE]))
     assert [(f.violation.rule, f.violation.source) for f in report.flow] == [("kernel:P-F", "text")]
 
 
@@ -296,5 +297,49 @@ def test_a_recipient_written_as_a_reference_adds_no_flow_finding(plan_of):
         result=LabelSpec(integrity="trusted_tool", confidentiality="user", readers=("alice",)),
     )
     checker = PlanChecker(ToolCatalog(signatures, specs), CheckLimits())
-    plan = plan_of([CONTACT, send(ref("bob", "email"), ref("bob", "name"))])
+    plan = plan_of([CONTACT, send(ref("bob", "email"), ref("bob", "name")), DONE])
     assert checker.check(plan).flow == ()
+
+
+FLAG = {"op": "let", "id": "flag", "value": lit(True)}
+OTHER = {"op": "let", "id": "x", "value": lit("a")}
+
+
+def branch(then, orelse):
+    return {"op": "if", "cond": ref("flag"), "then": then, "else": orelse}
+
+
+def loop(body):
+    return {"op": "for_each", "var": "m", "over": ref("ids"), "max_iterations": 2, "body": body}
+
+
+@pytest.mark.parametrize(
+    ("body", "answers"),
+    [
+        ([DONE], True),
+        ([DONE, OTHER], True),
+        ([FLAG, branch([DONE], [DONE])], True),
+        ([FLAG, branch([branch([DONE], [DONE])], [OTHER, DONE])], True),
+        ([FLAG, branch([DONE], []), DONE], True),
+        ([OTHER], False),
+        ([FLAG, branch([DONE], [])], False),
+        ([FLAG, branch([DONE], [OTHER])], False),
+        ([FLAG, branch([OTHER], [DONE])], False),
+        ([{"op": "let", "id": "ids", "value": lit(["a"])}, loop([DONE])], False),
+    ],
+)
+def test_every_way_through_a_plan_needs_an_answer(catalog, plan_of, body, answers):
+    checker = PlanChecker(catalog, CheckLimits())
+    if answers:
+        checker.check(plan_of(body))
+        return
+    with pytest.raises(StaticCheckError) as info:
+        checker.check(plan_of(body))
+    assert (info.value.code, info.value.node_path) == (ErrorCode.PLAN_INVALID, "/body")
+
+
+def test_a_missing_answer_is_told_after_the_faults_of_the_nodes(catalog, plan_of):
+    plan = plan_of([{"op": "call", "id": "x", "tool": "rm_rf", "args": {}}])
+    with pytest.raises(StaticCheckError) as info:
+        PlanChecker(catalog, CheckLimits()).check(plan)
+    assert info.value.code == ErrorCode.PLAN_UNKNOWN_TOOL

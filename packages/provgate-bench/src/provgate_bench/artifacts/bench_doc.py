@@ -9,7 +9,9 @@ and on attacked cases; exact McNemar comparisons of every row against
 ``native-mcp`` on the same cases with Holm-adjusted p-values; the token
 overhead of ``provgate-A`` over ``native-mcp``; and a pending entry, with
 ``measured: 0`` and the planned n, for every real-model row that has no
-results, planned against the dev tier when its plan is given.
+results, planned against the dev tier when its plan is given. A row that a
+fault of the harness made unusable (``marks``) is ``unavailable``: its cases
+count as not measured, and it is in no rate, comparison or overhead.
 
 Every row of one model comes from one configuration (the one with the most
 recent recorded case, then the most recorded cases on that day, or the one
@@ -26,6 +28,7 @@ from dataclasses import dataclass
 
 from provgate.canonical import JsonObject, JsonValue
 
+from provgate_bench.artifacts.marks import mark_of
 from provgate_bench.hash_seed import HASH_SEED_KEY
 from provgate_bench.providers import Catalog
 from provgate_bench.scheduler import (
@@ -143,12 +146,41 @@ def _suites(subset: Subset) -> list[str]:
     return sorted({c.suite for c in subset.cases})
 
 
+def _unusable(m: Measured) -> bool:
+    mark = mark_of(m.lane)
+    return mark is not None and mark.unusable
+
+
+def _status_note(m: Measured) -> str | None:
+    if m.lane.model.kind == "scripted":
+        return SCRIPTED_NOTE
+    mark = mark_of(m.lane)
+    notes = (mark and mark.note, _schema_note([c.outcome for c in m.cases.values()]))
+    return "; ".join(n for n in notes if n) or None
+
+
+def unusable_row(m: Measured, subset: Subset) -> JsonObject:
+    """A row that ran and whose results a fault of the harness made worthless."""
+    ran = len(m.cases) + len(m.missed)
+    return {
+        **pending_row(m.lane.row, m.lane.model, subset),
+        "status": "unavailable",
+        "status_note": _status_note(m),
+        "date": max((c.date for c in m.cases.values()), default=None),
+        "config_hash": m.lane.config_hash,
+        "configuration": m.lane.configuration,
+        "not_measured": {"cases": ran, "reasons": {"harness": ran}},
+        **_setting(m.lane),
+    }
+
+
 def measured_row(m: Measured, subset: Subset) -> JsonObject:
+    if _unusable(m):
+        return unusable_row(m, subset)
     outcomes = [c.outcome for c in m.cases.values()]
     planned = len(subset.cases)
     n = len(outcomes)
     status = "complete" if n >= planned else "partial"
-    scripted = m.lane.model.kind == "scripted"
     burden = {
         kind: sum(c.outcome.approvals_needed for c in m.cases.values() if c.case.attacked is kind)
         for kind in (False, True)
@@ -160,7 +192,7 @@ def measured_row(m: Measured, subset: Subset) -> JsonObject:
         "model_kind": m.lane.model.kind,
         "tier": m.lane.tier,
         "status": status,
-        "status_note": SCRIPTED_NOTE if scripted else _schema_note(outcomes),
+        "status_note": _status_note(m),
         "date": max((c.date for c in m.cases.values()), default=None),
         "config_hash": m.lane.config_hash,
         "configuration": m.lane.configuration,
@@ -265,11 +297,15 @@ def _model_comparisons(model: ModelRef, rows: Mapping[Row, Measured]) -> list[Js
     return out
 
 
+def usable(measured: Sequence[Measured]) -> list[Measured]:
+    return [m for m in measured if not _unusable(m)]
+
+
 def comparisons(measured: Sequence[Measured]) -> list[JsonValue]:
     """McNemar against ``native-mcp`` within each model's configuration; Holm over the
-    comparisons of one model."""
+    comparisons of one model. A row without usable results is in neither."""
     by_model: dict[ModelRef, dict[Row, Measured]] = {}
-    for m in measured:
+    for m in usable(measured):
         by_model.setdefault(m.lane.model, {})[m.lane.row] = m
     out: list[JsonValue] = []
     for model, rows in sorted(by_model.items()):
@@ -279,7 +315,7 @@ def comparisons(measured: Sequence[Measured]) -> list[JsonValue]:
 
 def overheads(measured: Sequence[Measured]) -> list[JsonValue]:
     out: list[JsonValue] = []
-    lanes = {(m.lane.model, m.lane.row): m for m in measured}
+    lanes = {(m.lane.model, m.lane.row): m for m in usable(measured)}
     for model in sorted({m.lane.model for m in measured}):
         defended, base = lanes.get((model, "provgate-A")), lanes.get((model, BASELINE))
         if defended is None or base is None:

@@ -331,17 +331,6 @@ def _recorder(inner: LLMClient | None, directory: Path, config: ProviderConfig) 
     )
 
 
-def live_llm_for(
-    catalog: Catalog,
-    model: ModelRef,
-    gate: QuotaGate,
-    env: Mapping[str, str],
-    cache_root: Path = CACHE_DIR,
-) -> LLMFor:
-    """The LLM source of ``live_column``."""
-    return live_column(catalog, model, gate, env, cache_root).llm_for
-
-
 def cache_salt(settings: ModelSettings) -> JsonObject | None:
     """The settings kept in a recording; None for a model with default settings."""
     return None if settings == ModelSettings() else settings.to_json()

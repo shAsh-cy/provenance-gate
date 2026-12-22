@@ -28,6 +28,8 @@ COMMANDS: dict[str, str] = json.loads((LIVE / "commands.json").read_text(encodin
 PAGE_PORT = "8787"
 """The port in the page's serve command; the page itself swaps it for the one entered."""
 PAGE_ORIGIN = "http://localhost:4317"
+REMOVE_TOKEN = "provgate client remove live-view"
+"""What the refusal of a taken name tells the operator to run; no page shows it."""
 
 
 SOURCES = {
@@ -47,7 +49,9 @@ def _used(source: str) -> set[str]:
 
 
 def test_the_pages_show_the_commands_of_the_file_and_no_other() -> None:
-    assert _used(SOURCES["views/live/LiveView.tsx"]) == {"serve", "addToken", "removeToken"}
+    # The console holds the token (ADR 0078), so Minimal asks for the console alone.
+    assert _used(SOURCES["views/live/LiveView.tsx"]) == {"console"}
+    assert _used(SOURCES["checkpoint/Live.tsx"]) == {"addToken", "serve", "console"}
     for name, source in SOURCES.items():
         assert not WRITTEN_OUT.search(source), f"{name} holds a command that no test runs"
         mentions = len(re.findall(r"\bCOMMANDS\b", source))
@@ -132,14 +136,27 @@ def test_the_suggested_token_command_opens_the_event_stream(
     assert hello["type"] == "hello"
 
 
+def test_the_approve_command_with_an_id_reaches_the_gateway(
+    gateway: str, env: dict[str, str]
+) -> None:
+    """The page puts the id of the waiting call behind it. Here nothing waits."""
+    operator = {**env, "PROVGATE_TOKEN": _token(_run(COMMANDS["addToken"], env))}
+    address = gateway.removeprefix("http://")
+    done = _run(f"{COMMANDS['approve']} {'0' * 32} --gateway {address}", operator)
+    assert done.returncode == 1, done.stderr
+    assert "the gateway holds no approval with this id" in done.stderr
+
+
 def test_the_commands_of_the_rejected_screen_replace_a_refused_token(
     gateway: str, env: dict[str, str]
 ) -> None:
     client_scope = COMMANDS["addToken"].replace(" --operator", "")
     refused = _token(_run(client_scope, env))
     assert _hello(gateway, refused)[0] == 403
-    assert _run(COMMANDS["addToken"], env).returncode == 1, "the name is taken until it is removed"
-    assert _run(COMMANDS["removeToken"], env).returncode == 0
+    taken = _run(COMMANDS["addToken"], env)
+    assert taken.returncode == 1, "the name is taken until it is removed"
+    assert REMOVE_TOKEN in taken.stdout + taken.stderr
+    assert _run(REMOVE_TOKEN, env).returncode == 0
     renewed = _token(_run(COMMANDS["addToken"], env))
     time.sleep(1.1)  # a running gateway reads new tokens at most once a second
     assert _hello(gateway, renewed)[0] == 200

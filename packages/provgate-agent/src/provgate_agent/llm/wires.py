@@ -101,6 +101,9 @@ class OpenAIWire:
     """Turns a JSON Schema into the subset the provider documents; None sends it as it is."""
     seed: bool = True
     """False leaves the seed out, for a provider that refuses a request that has one."""
+    describe_uncallable: bool = False
+    """True sends tools that must not be called as text and not as declarations, for a
+    provider whose model does not see the declarations under ``tool_choice: "none"``."""
 
     def url(self, base_url: str, model: str) -> str:
         return base_url.rstrip("/") + "/chat/completions"
@@ -111,6 +114,8 @@ class OpenAIWire:
     def body(self, request: LLMRequest, settings: ModelSettings) -> JsonObject:
         if request.json_schema is not None and self.rewrite is not None:
             request = replace(request, json_schema=self.rewrite(request.json_schema))
+        if self.describe_uncallable and request.tools and request.tool_choice == "none":
+            request = replace(request, messages=_with_described_tools(request), tools=())
         body = request_body(request, self.json_mode)
         if not self.seed:
             del body["seed"]
@@ -337,10 +342,11 @@ def _numbered(calls: Sequence[LLMToolCall]) -> tuple[LLMToolCall, ...]:
     return tuple(replace(call, id=f"call_{index}") for index, call in enumerate(calls))
 
 
-def _with_described_tools(request: LLMRequest) -> Sequence[LLMMessage]:
+def _with_described_tools(request: LLMRequest) -> tuple[LLMMessage, ...]:
     """The messages; with ``tool_choice`` none, the tools are described in a system message.
 
-    Ollama's chat has no ``tool_choice``: a model given ``tools`` may always call one.
+    Ollama's chat has no ``tool_choice``: a model given ``tools`` may always call one. On
+    Gemini's OpenAI-compatible route the model does not see declarations it may not call.
     """
     if not request.tools or request.tool_choice == "auto":
         return request.messages
