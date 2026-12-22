@@ -18,8 +18,8 @@
   },
   "property_tests": {
     "examples_per_property": 200,
-    "properties": 99,
-    "tests": 1620
+    "properties": 101,
+    "tests": 1625
   },
   "sandbox": [
     {

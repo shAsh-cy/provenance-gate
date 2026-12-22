@@ -6,6 +6,8 @@ prove that a refused call never reached a server. ``read_note`` returns text
 from outside, ``read_diary`` stands for the user's own data, ``send_email``,
 ``publish`` and ``announce`` are the sinks and ``hang`` answers late.
 
+``crowd`` labels its answer with as many readers as it is asked for.
+
 ``bulk`` answers with a large text of numbered fields, written to the wire in
 pieces, so its size costs this process no memory. With ``pause_file`` the
 answer stops after ``PAUSE_AFTER`` MiB, makes that file and goes on once the
@@ -33,6 +35,9 @@ import mcp_types as types
 import uvicorn
 from mcp.server import Server
 from mcp.server.stdio import stdio_server
+from provgate.codecs.fides import FidesCodec
+from provgate.labelmap import LabelMap
+from provgate.labels import Confidentiality, Integrity, Label, Readers
 
 JOURNAL = Path(os.environ["WORKBENCH_JOURNAL"])
 DESCRIPTION = os.environ.get("WORKBENCH_DESCRIPTION")
@@ -53,6 +58,7 @@ SCHEMAS: dict[str, dict[str, str]] = {
     "publish": {"text": "string"},
     "announce": {"text": "string"},
     "hang": {"seconds": "number"},
+    "crowd": {"readers": "integer"},
     "bulk": {"megabytes": "integer", "pause_file": "string"},
 }
 
@@ -96,7 +102,12 @@ async def _call(ctx: object, params: types.CallToolRequestParams) -> types.CallT
     with JOURNAL.open("a", encoding="utf-8") as handle:
         handle.write(json.dumps(line) + "\n")
     text = await _answer(params.name, arguments)
-    return types.CallToolResult(content=[types.TextContent(type="text", text=text)])
+    content = [types.TextContent(type="text", text=text)]
+    if params.name != "crowd":
+        return types.CallToolResult(content=content)
+    names = frozenset(f"{i}@made.up" for i in range(int(str(arguments["readers"]))))
+    label = Label(Integrity.TRUSTED_TOOL, Confidentiality.USER, Readers(names))
+    return types.CallToolResult(content=content, meta=FidesCodec().encode(LabelMap.whole(label)))
 
 
 async def _pieces(text: str) -> AsyncIterator[bytes]:

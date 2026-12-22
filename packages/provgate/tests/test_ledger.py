@@ -26,7 +26,7 @@ from provgate.gateway.contexts import MAX_WRITES, ContextStore
 from provgate.gateway.fakes import Harness, build_harness, tool_def
 from provgate.gateway.labeljson import label_json, parse_label
 from provgate.gateway.ledger import KEY, FileLedger, mark_untracked
-from provgate.gateway.readerbound import MAX_READER_CHARS, MAX_READERS
+from provgate.gateway.readerbound import MAX_READER_CHARS, MAX_READERS, bounded, bounded_map
 from provgate.gateway.wiring import _tokens, build_stack, load
 from provgate.labelmap import LabelMap
 from provgate.labels import (
@@ -390,6 +390,27 @@ def test_a_label_with_too_many_or_too_long_readers_is_top() -> None:
     assert live.observe("long", longest) == longest
     assert live.observe("more", readers(f"{i}@x" for i in range(MAX_READERS + 1))) == TOP
     assert live.observe("longer", readers(["n" * (MAX_READER_CHARS + 1)])) == TOP
+
+
+@given(
+    count=st.integers(0, 3) | st.integers(MAX_READERS - 2, MAX_READERS + 2) | st.just(5000),
+    longest=st.integers(1, 40) | st.integers(MAX_READER_CHARS - 2, MAX_READER_CHARS + 2),
+    integrity=st.sampled_from(Integrity),
+    confidentiality=st.sampled_from(Confidentiality),
+)
+def test_only_a_label_over_a_limit_is_changed_and_it_becomes_top(
+    count: int, longest: int, integrity: Integrity, confidentiality: Confidentiality
+) -> None:
+    names = {f"{i:04}" for i in range(count)}
+    if names:
+        names = {*sorted(names)[1:], "n" * longest}
+    label = Label(integrity, confidentiality, Readers(frozenset(names)))
+    over = count > MAX_READERS or (count > 0 and longest > MAX_READER_CHARS)
+    assert bounded(label) == (TOP if over else label)
+    root = Label.join_all([label, PRIVATE])
+    beside = bounded_map(LabelMap.from_strings({"$['a']": label, "$['b']": PRIVATE}, root))
+    expected = {"$['a']": TOP if over else label, "$['b']": PRIVATE}
+    assert beside == LabelMap.from_strings(expected, bounded(root))
 
 
 async def test_readers_a_server_makes_up_are_neither_saved_nor_sent_on() -> None:

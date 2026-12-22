@@ -72,6 +72,7 @@ TOOLS: Json = {
     "announce": {"consequential": True, "open_world": True, "required_integrity": "untrusted"},
     "hang": {"consequential": False, "trusted": True, "result": {"integrity": "trusted_tool"}},
     "bulk": {"consequential": False},
+    "crowd": {"consequential": False, "trusted": True, "result": {"integrity": "trusted_tool"}},
 }
 
 

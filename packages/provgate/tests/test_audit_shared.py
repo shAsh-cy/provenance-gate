@@ -610,6 +610,47 @@ def test_a_change_to_such_a_log_is_never_explained(tmp_path: Path, change: Chang
     assert "older version" not in str(result.reason)
 
 
+def _by_two_gateways(directory: Path) -> None:
+    one, two = opened(directory), opened(directory)
+    write(one, 1, 2)
+    write(two, 3, 4)
+    write(one, 5, 6)
+
+
+@pytest.mark.e2e
+@pytest.mark.parametrize(
+    ("make", "whole"),
+    [(_by_two_gateways, "ok: 6 records verify"), (older_log, "2 chains")],
+    ids=["this version", "older version"],
+)
+def test_the_command_reads_a_log_of_several_gateways(
+    tmp_path: Path, make: Callable[[Path], None], whole: str
+) -> None:
+    config, state = tmp_path / "gateway.yaml", tmp_path / "state"
+    config.write_text(json.dumps({"state_dir": str(state), "servers": []}))
+    state.mkdir(mode=0o700)
+    (state / "server.key").write_bytes(b"s" * 32)  # the key behind KEY
+    (state / "server.key").chmod(0o600)
+
+    def verify() -> tuple[int, str]:
+        argv = [sys.executable, "-m", "provgate.cli", "--config", str(config), "audit", "verify"]
+        done = subprocess.run(argv, capture_output=True, text=True, check=False, timeout=120)
+        return done.returncode, done.stdout + done.stderr
+
+    make(state / "audit")
+    code, said = verify()
+    assert whole in said
+    assert code == (0 if make is _by_two_gateways else 1), said
+
+    [segment] = list_segments(state / "audit")
+    records = _edit(read_records(state / "audit"))
+    segment.write_text("".join(record.to_line() + "\n" for record in records))
+    code, said = verify()
+    assert code == 1, said
+    assert "fail: chain breaks at record index 4" in said
+    assert "older version" not in said
+
+
 @pytest.mark.slow
 def test_a_slow_holder_that_goes_on_is_waited_for(tmp_path: Path) -> None:
     path = tmp_path / LOCK_FILE
