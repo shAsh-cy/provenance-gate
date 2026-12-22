@@ -39,6 +39,42 @@ Switch: `policy.declassify_user_recipients` (gateway config) and `RuntimeConfig.
 
 JSON, validated by `schemas/plan.schema.json`. Node types: `call`, `extract`, `let`, `if`, `for_each`, `answer`.
 
+## The console
+
+`provgate-console` (`packages/provgate-console`, ADR 0078) is a separate process between the browser and the gateway. It serves the built web app and a small API, and holds the operator token so that the page never does.
+
+```
+browser tabs --(session cookie, CSRF token)--> provgate-console --(operator token, HTTP and SSE)--> provgate gateway
+     ^                                              |
+     +-- /api/events: one bounded buffer per tab <--+-- one stream for all tabs
+```
+
+| Module | Does |
+|---|---|
+| `cli`, `server` | options, one-sentence errors, the socket, prompt shutdown |
+| `token`, `login` | the operator token; the one-time code, session cookie and CSRF token |
+| `guard`, `app`, `site` | `Host` and origin checks and security headers; routes; files of the web build |
+| `gateway`, `contract`, `sse` | requests to the gateway; what is accepted from it; event framing |
+| `follower`, `hub`, `link` | the one event stream with reconnection; the fan-out to tabs; the link's state and the command that fixes it |
+
+It imports nothing from the other packages (import-linter). `schemas/console.schema.json` and `schemas/events.schema.json` are the contract: the console's tests check what it sends and accepts against them, and `packages/provgate/tests/test_console_contract.py` checks the gateway's real answers.
+
+**Events.** `GET /api/events` starts with a `link` event, then the gateway's `hello` when connected, then the gateway's events with the same content. A `link` event follows each change of the connection and each scheduled attempt. A tab that reads too slowly loses its oldest events; it sees this as a gap in `seq`.
+
+**Link states.** `connecting`, `connected`, `unreachable` (tries again after 0.5 s, doubling to 30 s, each delay cut by up to half at random), and three that need a person, after which the console stops trying: `token_missing`, `token_rejected` and `version_mismatch`. The state carries the exact command in `fix` where one command helps. In every state other than `connected` the web app and its data files still work.
+
+**Approvals.** A decision is sent to the gateway once and never repeated. If the answer is lost the page gets `gateway_unavailable`, and the list of pending approvals shows what happened.
+
+| Bound | Value |
+|---|---|
+| Tabs | 16; the next gets 503 `too_many_tabs` |
+| Buffer per tab | 256 events and 8 MiB, oldest dropped and counted |
+| One gateway event | 4 MiB, then the connection is dropped |
+| One gateway answer | 16 MiB and 10 s |
+| Silence on the stream | 45 s, three missed heartbeats, then reconnect |
+| Sessions | 1 per start of the console |
+| Wait for a stalled tab at shutdown | 2 s |
+
 ## Bounded memory
 
 | Map | Bound | Eviction |

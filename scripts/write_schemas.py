@@ -717,8 +717,10 @@ events = {
 console = {
     "$schema": D,
     "$id": "https://provgate.local/schemas/console.schema.json",
-    "title": "provgate-console HTTP API v1: GET /api/session and GET /api/live state (ADR 0078)",
+    "title": "provgate-console HTTP API v1: session, link, approvals, health and errors (ADR 0078)",
     "$defs": {
+        "label": LABEL,
+        "flow_step": FLOW_STEP,
         "session": {
             "type": "object",
             "additionalProperties": False,
@@ -756,6 +758,67 @@ console = {
                 },
             },
         },
+        "link_event": {
+            "type": "object",
+            "description": "On GET /api/events: sent to a new tab before any other event, then each time the gateway link changes state or schedules another attempt. Every other event on that stream is a gateway event (events.schema.json), unchanged. It has no seq, because seq is the gateway's.",
+            "additionalProperties": False,
+            "required": ["type", "ts", "gateway"],
+            "properties": {
+                "type": {"const": "link"},
+                "ts": {"type": "number"},
+                "gateway": {"$ref": "#/$defs/link"},
+            },
+        },
+        "approval": {
+            "type": "object",
+            "description": "One approval as the gateway sends it: an item of GET /api/approvals, and the answer to approve and deny.",
+            "additionalProperties": False,
+            "required": [
+                "approval_id",
+                "call_hash",
+                "context_id",
+                "server",
+                "tool",
+                "arguments",
+                "rule",
+                "path",
+                "created_at",
+                "expires_at",
+                "status",
+                "batched",
+            ],
+            "properties": {
+                "approval_id": {"type": "string"},
+                "call_hash": {"type": "string"},
+                "context_id": {"type": "string"},
+                "server": {"type": "string"},
+                "tool": {"type": "string"},
+                "arguments": {"type": "object"},
+                "rule": {"type": "string"},
+                "path": {"type": "array", "items": {"$ref": "#/$defs/flow_step"}},
+                "content_args": CONTENT_ARGS,
+                "created_at": {"type": "number"},
+                "expires_at": {"type": "number"},
+                "status": {"enum": ["pending", "approved", "denied", "expired", "used"]},
+                "batched": {"type": "integer"},
+            },
+        },
+        "approvals": {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["approvals"],
+            "properties": {"approvals": {"type": "array", "items": {"$ref": "#/$defs/approval"}}},
+        },
+        "health": {
+            "type": "object",
+            "description": "GET /api/health, the one API route that needs no session.",
+            "additionalProperties": False,
+            "required": ["status", "console_version"],
+            "properties": {
+                "status": {"const": "ok"},
+                "console_version": {"type": "string"},
+            },
+        },
         "error": {
             "type": "object",
             "additionalProperties": False,
@@ -771,6 +834,9 @@ console = {
                         "unknown_approval",
                         "approval_not_pending",
                         "too_many_tabs",
+                        "bad_host",
+                        "method_not_allowed",
+                        "internal_error",
                     ]
                 }
             },
@@ -779,6 +845,10 @@ console = {
     "oneOf": [
         {"$ref": "#/$defs/session"},
         {"$ref": "#/$defs/link"},
+        {"$ref": "#/$defs/link_event"},
+        {"$ref": "#/$defs/approval"},
+        {"$ref": "#/$defs/approvals"},
+        {"$ref": "#/$defs/health"},
         {"$ref": "#/$defs/error"},
     ],
 }
