@@ -14,13 +14,14 @@ COV_MIN := 80
 PW_SYSLIBS := $(wildcard $(HOME)/.cache/ms-playwright/syslibs/root/usr/lib/x86_64-linux-gnu)
 PW_ENV  := LD_LIBRARY_PATH="$(PW_SYSLIBS):$${LD_LIBRARY_PATH:-}"
 PERF_RUNS ?= 5
+QUIET_MINUTES ?= 30
 SOAK_SECS ?= 60
 
 .PHONY: help sync check-fast check full lint-py text-lint fmt typecheck imports hook-test test-fast \
         test-cov dup web-lint web-typecheck web-test web-build web-size web-smoke console doctor \
-        test-full e2e mutants perf lighthouse bench-replay pip-audit npm-audit audit-crash soak \
+        test-full e2e mutants perf perf-check perf-when-quiet lighthouse bench-replay pip-audit npm-audit audit-crash soak \
         bench-smoke bench-dev bench-project bench-regen keys-check keys-set screenshots spike \
-        scripts-test secret-scan mutants-check gate-status soak-short audits
+        scripts-test secret-scan mutants-check gate-status soak-short audits workflow-lint ci-local
 
 help: ## list targets
 	@awk 'BEGIN {FS = ":.*## "} /^[a-z][a-z0-9-]*:.*## / {printf "  %-16s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -41,11 +42,17 @@ check-fast-serial: $(FAST)
 
 check: check-fast-serial test-cov web-test dup web-build web-size web-smoke doctor ## merge gate: coverage, duplication, bundle budgets, Playwright smoke
 
-full: ## main-branch gate: the stages in scripts/gate.py, resumable per commit (STAGE=name runs one)
-	$(RUN) python scripts/gate.py run $(if $(STAGE),--only $(STAGE))
+full: ## main-branch gate: the stages in scripts/gate.py, resumable per commit (STAGE=name runs one, NOT_HERE=name leaves one out)
+	$(RUN) python scripts/gate.py run $(if $(STAGE),--only $(STAGE)) $(if $(NOT_HERE),--not-here $(NOT_HERE))
 
 gate-status: ## which make full stages passed on HEAD; fails unless all did
 	$(RUN) python scripts/gate.py status
+
+workflow-lint: ## check .github/workflows with a pinned actionlint, kept in this user's cache
+	./scripts/actionlint.sh
+
+ci-local: ## run the commands of every CI job in clean clones, hours long (CI_ARGS="--without perf --only ci.yml")
+	$(RUN) python scripts/ci_local.py $(CI_ARGS)
 
 # ---- Python ------------------------------------------------------------------
 
@@ -154,6 +161,13 @@ mutants: ## apply each injected bug to a clean worktree and run the general suit
 
 perf: ## latency floor and gateway overhead, median of PERF_RUNS runs
 	$(RUN) python -m provgate_bench.perf --runs $(PERF_RUNS) --out web/public/data/perf.json
+
+perf-check: ## one short pass of the benchmark: does it work? No number is shown or written
+	$(RUN) python -m provgate_bench.perf --check
+
+perf-when-quiet: ## wait up to 30 minutes for a quiet machine, then run the perf stage of make full
+	$(RUN) python -m provgate_bench.perf.wait --minutes $(QUIET_MINUTES)
+	$(RUN) python scripts/gate.py run --only perf
 
 spike: ## passthrough floor spike: FastMCP proxy against raw SDK (ADR 0009)
 	$(RUN) python bench/perf/spike_passthrough.py

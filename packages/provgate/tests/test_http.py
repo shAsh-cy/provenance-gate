@@ -3,12 +3,15 @@
 import asyncio
 import hmac
 import json
+import subprocess
+import sys
+import time
 from pathlib import Path
 from typing import Any
 
 import pytest
 from mcp_relay.types import JsonObject
-from provgate.clock import ManualClock
+from provgate.clock import ManualClock, SystemClock
 from provgate.config import GatewayConfig
 from provgate.gateway.fakes import Harness, MemoryStore, build_harness, tool_def
 from provgate.gateway.http_guard import (
@@ -433,5 +436,93 @@ def test_server_key_file(tmp_path: Path) -> None:
         load_or_create_key(path)
     path.chmod(0o600)
     path.write_bytes(b"short")
-    with pytest.raises(TokenError):
+    with pytest.raises(TokenError, match="put back a copy of it"):
         load_or_create_key(path)
+    assert path.read_bytes() == b"short"
+
+
+TOGETHER = """
+import sys, time
+from pathlib import Path
+from provgate.clock import SystemClock
+from provgate.gateway.tokens import TokenError, TokenStore, load_or_create_key
+from provgate.storage import FileStore
+def key(root, number):
+    return load_or_create_key(Path(root, str(number), "server.key")).hex()
+def add(root, number):
+    try:
+        return clients.add(f"c{number}", "mcp")
+    except TokenError as exc:
+        return str(exc).replace(" ", "_")
+if sys.argv[2] == "add":
+    clients = TokenStore(FileStore(Path(sys.argv[1])), b"k" * 32, SystemClock())
+print("ready", flush=True)
+start = float(sys.stdin.readline())
+for number in range(300):
+    time.sleep(max(0, start + number * 0.01 - time.time()))
+    print(globals()[sys.argv[2]](sys.argv[1], number))
+"""
+
+
+def _together(root: Path, what: str) -> list[list[str]]:
+    """The 300 answers of each of six processes that do ``what`` at the same moments."""
+    command, pipe = [sys.executable, "-c", TOGETHER, str(root), what], subprocess.PIPE
+    processes = [
+        subprocess.Popen(command, stdin=pipe, stdout=pipe, stderr=pipe, text=True) for _ in range(6)
+    ]
+    try:
+        for process in processes:
+            assert process.stdout is not None
+            assert process.stdout.readline() == "ready\n"
+        start = f"{time.time() + 0.2}\n"
+        for process in processes:
+            assert process.stdin is not None
+            process.stdin.write(start)
+            process.stdin.flush()
+        ended = [process.communicate(timeout=100) for process in processes]
+    finally:
+        for process in processes:
+            process.kill()
+    assert [err for _, err in ended] == [""] * 6
+    return [out.split() for out, _ in ended]
+
+
+def test_processes_that_start_together_get_one_key(tmp_path: Path) -> None:
+    for number in range(300):
+        (tmp_path / str(number)).mkdir()
+    answers = _together(tmp_path, "key")
+    on_disk = [(tmp_path / str(n) / "server.key").read_bytes().hex() for n in range(300)]
+    assert answers == [on_disk] * 6
+    assert {p.name for p in tmp_path.glob("*/*")} == {"server.key"}
+
+
+def test_of_processes_that_add_one_client_together_one_gets_a_token(tmp_path: Path) -> None:
+    answers = _together(tmp_path, "add")
+    clients = TokenStore(FileStore(tmp_path), b"k" * 32, SystemClock())
+    for number, given in enumerate(zip(*answers, strict=True)):
+        tokens = [answer for answer in given if answer.startswith("pgt_")]
+        assert len(tokens) == 1
+        client = clients.verify(tokens[0])
+        assert client is not None
+        assert client.client_id == f"c{number}"
+        assert sorted(given)[:5] == [f"client_c{number}_already_exists"] * 5
+
+
+def test_a_client_added_meanwhile_keeps_its_token(tmp_path: Path) -> None:
+    store, tokens = FileStore(tmp_path), []
+
+    class Meanwhile(ManualClock):
+        """Reading the time is the last thing ``add`` does before it writes."""
+
+        def now(self) -> float:
+            if not tokens:
+                tokens.append("")
+                tokens.append(TokenStore(store, b"k" * 32, ManualClock()).add("a", "operator"))
+            return super().now()
+
+    late = TokenStore(store, b"k" * 32, Meanwhile())
+    with pytest.raises(TokenError, match="client a already exists"):
+        late.add("a", "mcp")
+    client = TokenStore(store, b"k" * 32, ManualClock()).verify(tokens[1])
+    assert client is not None
+    assert client.scope == "operator"

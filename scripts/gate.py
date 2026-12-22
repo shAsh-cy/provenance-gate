@@ -5,7 +5,9 @@ targets; after a stage passes on a clean working tree, write
 ``.gate/<full commit SHA>/<stage>.ok`` with the command, its duration and the
 tool versions; skip a stage whose stamp for HEAD exists while the tree is
 clean; and report which stages are done for HEAD (``make gate-status``). A
-gate is complete only when every stage has a stamp for the same commit. This
+gate is complete only when every stage has a stamp for the same commit. A
+stage left out with ``--not-here`` (a CI runner cannot measure latency) is
+reported as not run here, and the gate as incomplete, never as passed. This
 module must not decide what a stage checks: that is the make target's job.
 """
 
@@ -143,14 +145,19 @@ def stamp_text(
 
 
 def status_report(
-    stages: Sequence[Stage], sha: str, stamps: dict[str, dict[str, object]], dirty: bool
+    stages: Sequence[Stage],
+    sha: str,
+    stamps: dict[str, dict[str, object]],
+    dirty: bool,
+    not_here: Iterable[str] = (),
 ) -> tuple[list[str], bool]:
     """Lines for ``make gate-status`` and whether the gate is complete for ``sha``."""
-    lines = [f"gate for {sha}"]
+    lines, left_out = [f"gate for {sha}"], set(not_here)
     for stage in stages:
         stamp = stamps.get(stage.name)
         if stamp is None:
-            lines.append(f"  {stage.name:<12} missing")
+            state = "not run here" if stage.name in left_out else "missing"
+            lines.append(f"  {stage.name:<12} {state}")
         else:
             lines.append(f"  {stage.name:<12} passed in {stamp.get('seconds')} s")
     left = missing(stages, set(stamps))
@@ -218,9 +225,14 @@ def versions() -> dict[str, str]:
     return found
 
 
-def run(make: str, names: Sequence[str]) -> int:
+def run(make: str, names: Sequence[str], not_here: Sequence[str] = ()) -> int:
     sha = head()
-    stages = by_name(STAGES, names) if names else list(STAGES)
+    left_out = {stage.name for stage in by_name(STAGES, not_here)}
+    both = sorted(left_out & set(names))
+    if both:
+        raise SystemExit(f"gate: {', '.join(both)} is both asked for and left out")
+    wanted = by_name(STAGES, names) if names else STAGES
+    stages = [stage for stage in wanted if stage.name not in left_out]
     dirty = is_dirty(porcelain())
     done = set(read_stamps(ROOT, sha, stages))
     pending = to_run(stages, done, dirty)
@@ -239,9 +251,10 @@ def run(make: str, names: Sequence[str]) -> int:
             print(f"gate: {stage.name} failed after {seconds:.0f} s (exit {code})")
             return code
         _stamp(stage, sha, command, seconds)
-    lines, complete = status_report(STAGES, sha, read_stamps(ROOT, sha, STAGES), dirty)
+    stamps = read_stamps(ROOT, sha, STAGES)
+    lines, _ = status_report(STAGES, sha, stamps, dirty, left_out)
     print("\n".join(lines))
-    return 0 if complete or names or dirty else 1
+    return 0 if names or dirty or set(missing(STAGES, set(stamps))) <= left_out else 1
 
 
 def _stamp(stage: Stage, sha: str, command: Sequence[str], seconds: float) -> None:
@@ -272,11 +285,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     runner = sub.add_parser("run", help="run the stages not yet stamped for HEAD")
     runner.add_argument("--make", default="make", help="make executable")
     runner.add_argument("--only", action="append", default=[], help="run only this stage")
+    runner.add_argument(
+        "--not-here", action="append", default=[], help="leave this stage out and say so"
+    )
     sub.add_parser("status", help="which stages passed for HEAD; exit 1 unless all did")
     sub.add_parser("stages", help="list the stage names in run order")
     args = parser.parse_args(argv)
     if args.command == "run":
-        return run(args.make, args.only)
+        return run(args.make, args.only, args.not_here)
     if args.command == "stages":
         print("\n".join(f"{s.name}: make {' '.join(s.targets)}" for s in STAGES))
         return 0

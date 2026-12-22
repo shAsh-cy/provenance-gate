@@ -103,8 +103,11 @@ The audit log is closed before the process ends, on stdio and on HTTP, after SIG
 Every command looks at the modes and owners of `state_dir`, of every file and directory in it, and of every directory on the way to it, links followed. `serve` and the commands that change something refuse when another user could replace any of them; commands that only read print a warning and go on; `doctor` reports a failure. All name the directory in the same words.
 
 - A directory above `state_dir` must belong to you or to root. With the sticky bit set, as in `/tmp`, others may write to it if the entry below belongs to you or to root.
-- Write access for your private group (your user name, no other member) is accepted, except on `state_dir` itself, so a checkout made with umask 002 works.
-- Access control lists are not read, and a running gateway does not look again.
+- Write access for your private group is accepted, except on `state_dir` itself, so a checkout made with umask 002 works. That group has your user name, no other member, and no other account that has it as its own group. A directory service (LDAP, SSSD) may leave accounts out when it lists all of them, as SSSD does by default, so an account that only the service knows and that has your private group can be missed.
+- That exception does not hold for a file or directory with a POSIX access control list, because the group's write bit then stands for everyone the list names. The entries of the list are not read.
+- Directories nested more than 32 deep in `state_dir` are refused.
+- On a mount where `chmod` changes nothing, such as `/mnt/c` under WSL, the advice is a path in the Linux home directory.
+- A running gateway does not look again.
 
 ## Bounded memory
 

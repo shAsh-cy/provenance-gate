@@ -6,8 +6,9 @@ written to the committed perf.json.
 """
 
 import json
-from collections.abc import AsyncIterator, Mapping, Sequence
+from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -38,11 +39,21 @@ from provgate_bench.perf.servers import empty_relay, noop_server, payload, proxy
 ROOT = Path(__file__).resolve().parents[3]
 SCHEMA = json.loads((ROOT / "schemas" / "perf.schema.json").read_text())
 TINY = Load(calls=5, warmup=1)
-CALM = Verdict(load1=0.4, mem_available_mb=8000, heavy=(), ollama="not reachable")
+CALM = Verdict(
+    load1=0.4,
+    mem_available_mb=8000,
+    heavy=(),
+    ollama="not reachable",
+    cpu_idle_percent=97.5,
+    sample_seconds=30.0,
+)
 
 
 def quiet() -> Verdict:
     return CALM
+
+
+QUIET = {"guard": quiet, "watch": lambda: quiet}
 
 
 @asynccontextmanager
@@ -174,7 +185,16 @@ async def test_proxy_server_passes_results_through() -> None:
 def test_cli_writes_perf_json(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     out = tmp_path / "perf.json"
     argv = ["--runs", "1", "--calls", "3", "--warmup", "0", "--out", str(out)]
-    assert main(argv, clock=ManualClock(1_800_000_000.0), opener=memory_opener, guard=quiet) == 0
+    assert (
+        main(
+            argv,
+            clock=ManualClock(1_800_000_000.0),
+            opener=memory_opener,
+            guard=quiet,
+            watch=lambda: quiet,
+        )
+        == 0
+    )
     perf = json.loads(out.read_text())
     validate(perf)
     assert perf["valid"] is True
@@ -201,27 +221,70 @@ async def test_real_fastmcp_reference_on_stdio_and_http() -> None:
             assert 0 < sample.p50_us <= sample.p99_us
 
 
+def test_a_check_writes_nothing_and_fails_when_something_is_not_measured(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def never() -> Verdict:
+        raise AssertionError("a check takes no verdict")
+
+    out, rejected = tmp_path / "perf.json", tmp_path / "rejected.json"
+    argv = ["--check", "--out", str(out), "--rejected-out", str(rejected)]
+    code = main(argv, opener=memory_opener, guard=never, watch=never)
+    printed = capsys.readouterr().out
+    assert code == 1
+    assert "not measured: added p50 over the stdio floor" in printed
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_work_during_the_run_is_not_published(tmp_path: Path) -> None:
+    out, rejected, order = tmp_path / "perf.json", tmp_path / "rejected.json", []
+    during = replace(CALM, others_cpu_percent=22.5, reasons=("others used 22.5% of all CPUs",))
+
+    def watch() -> Callable[[], Verdict]:
+        order.append("start")
+        return lambda: order.append("end") or during
+
+    def opener(transport: Transport):
+        order.append("run")
+        return memory_opener(transport)
+
+    argv = ["--runs", "1", "--calls", "3", "--warmup", "0", "--out", str(out)]
+    argv += ["--rejected-out", str(rejected)]
+    assert main(argv, opener=opener, guard=quiet, watch=watch) == EXIT_NOT_QUIET
+    assert order == ["start", "run", "run", "run", "end"]
+    assert not out.exists()
+    perf = json.loads(rejected.read_text())
+    validate(perf)
+    assert perf["guard"]["reasons"] == ["during: others used 22.5% of all CPUs"]
+    assert perf["guard"]["during"]["others_cpu_percent"] == 22.5
+
+
 def test_a_busy_machine_is_not_published(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     out, rejected = tmp_path / "perf.json", tmp_path / "rejected.json"
     out.write_text("published\n")
-    busy = Verdict(3.2, 900, (Heavy(42, "pytest", 0.93),), "loaded: qwen3:8b", ("load1 3.2",))
+    heavy = (Heavy(42, "pytest", 0.93),)
+    busy = Verdict(3.2, 900, heavy, "loaded: qwen3:8b", 71.2, 30.0, ("the CPUs were 71.2% idle",))
     argv = ["--runs", "1", "--calls", "3", "--warmup", "0", "--out", str(out)]
     argv += ["--rejected-out", str(rejected)]
     verdicts = iter([CALM, busy])
-    code = main(argv, opener=memory_opener, guard=lambda: next(verdicts))
+    code = main(argv, opener=memory_opener, guard=lambda: next(verdicts), watch=lambda: quiet)
     assert code == EXIT_NOT_QUIET
     assert out.read_text() == "published\n", "the published file is left as it was"
     perf = json.loads(rejected.read_text())
     validate(perf)
     assert perf["valid"] is False
-    assert perf["guard"]["reasons"] == ["after: load1 3.2"]
+    assert perf["guard"]["reasons"] == ["after: the CPUs were 71.2% idle"]
     assert perf["guard"]["after"]["heavy_processes"] == [
         {"pid": 42, "name": "pytest", "cpu_share": 0.93}
     ]
     assert perf["guard"]["before"]["load1"] == 0.4
-    assert "NOT PUBLISHED" in capsys.readouterr().out
+    assert perf["guard"]["after"]["cpu_idle_percent"] == 71.2
+    assert perf["guard"]["after"]["sample_seconds"] == 30.0
+    printed = capsys.readouterr().out
+    assert "NOT PUBLISHED" in printed
+    assert "CPUs 97.5% idle over 30 s before and 71.2% over 30 s after" in printed
 
 
 async def test_reference_rows_and_new_micro_hooks() -> None:

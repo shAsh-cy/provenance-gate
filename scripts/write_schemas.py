@@ -1137,6 +1137,7 @@ perf = {
                 "valid": {"type": "boolean"},
                 "reasons": {"type": "array", "items": {"type": "string"}},
                 "before": {"$ref": "#/$defs/verdict"},
+                "during": {"$ref": "#/$defs/verdict"},
                 "after": {"$ref": "#/$defs/verdict"},
             },
         },
@@ -1237,7 +1238,19 @@ perf = {
             ],
             "properties": {
                 "valid": {"type": "boolean"},
-                "load1": {"type": "number"},
+                "cpu_idle_percent": {
+                    "description": "Idle time of all CPUs together over the sample (ADR 0081).",
+                    "type": "number",
+                },
+                "sample_seconds": {"type": "number"},
+                "others_cpu_percent": {
+                    "description": "During the benchmark: CPU time of everything else, of all CPUs.",
+                    "type": "number",
+                },
+                "load1": {
+                    "description": "The load average, recorded only; it decides nothing.",
+                    "type": "number",
+                },
                 "mem_available_mb": {"type": "integer"},
                 "heavy_processes": {
                     "type": "array",

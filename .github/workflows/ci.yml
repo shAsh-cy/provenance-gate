@@ -30,9 +30,15 @@ jobs:
       - run: git config core.hooksPath .githooks
       - run: make check
 
+  # The stages of make full, one job each: together they take longer than one job
+  # may. The stage "check" is the job above; "perf" is the job below.
   full:
     if: github.event_name == 'push'
     needs: check
+    strategy:
+      fail-fast: false
+      matrix:
+        stage: [test-full, e2e, audit-crash, mutants, lighthouse, replay, oracle, soak-short, audits]
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
@@ -51,4 +57,29 @@ jobs:
       # The sandbox tests need unprivileged user namespaces, which Ubuntu 24.04
       # restricts through AppArmor by default.
       - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-      - run: make full
+      - run: make full STAGE=${{ matrix.stage }} NOT_HERE=perf
+
+  # Not the perf stage: a shared runner cannot give numbers that may be
+  # published. One short pass shows that the benchmark still starts and can
+  # measure everything it reports; it writes nothing and says nothing about
+  # latency. A failure does not fail the workflow. make full on the build
+  # machine still requires the stage itself.
+  perf:
+    if: github.event_name == 'push'
+    needs: check
+    continue-on-error: true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.13.10"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: uv python install 3.13
+      - run: make sync
+      - run: make perf-check

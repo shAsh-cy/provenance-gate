@@ -46,6 +46,7 @@ from provgate.labelers.registry import UnknownLabelerError
 from provgate.pins.store import PinError
 from provgate.policy.cedar import CedarLoadError
 from provgate.secrets.store import SecretError
+from provgate.storage import NoExclusiveCreateError
 
 CONFIG_ENV = "PROVGATE_CONFIG"
 EXAMPLE_CONFIG = "gateway.yaml"
@@ -235,6 +236,7 @@ def _port_failure(exc: PortUnavailableError, command: Command) -> Failure:
 
 FAILURES = (
     CliError,
+    NoExclusiveCreateError,
     ServicesUnavailableError,
     ProvgateError,
     RelayError,
@@ -282,7 +284,7 @@ def explain(exc: Exception, command: Command) -> Failure:
     match exc:
         case ExceptionGroup():
             return explain(_representative(exc), command)
-        case CliError() | StateDirError():
+        case CliError() | StateDirError() | NoExclusiveCreateError():
             return Failure(exc.problem, exc.step)
         case GatewayError():
             return _gateway_failure(exc, command)

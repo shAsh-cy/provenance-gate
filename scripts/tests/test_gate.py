@@ -103,6 +103,35 @@ def test_status_is_complete_only_when_every_stage_has_a_stamp():
     assert lines[-1].startswith("complete")
 
 
+def test_a_stage_left_out_is_never_shown_as_passed():
+    lines, complete = gate.status_report([A, B], SHA, {"a": {"seconds": 1}}, False, ["b"])
+    assert not complete
+    assert lines[2].split(maxsplit=1) == ["b", "not run here"]
+    assert lines[-1].startswith("incomplete")
+
+
+@pytest.mark.parametrize(("not_here", "code"), [(["perf"], 0), ([], 1)])
+def test_only_a_stage_left_out_on_purpose_may_be_missing(tmp_path, monkeypatch, not_here, code):
+    """All stages but perf have a stamp; ``make`` is a command that fails."""
+    monkeypatch.setattr(gate, "ROOT", tmp_path)
+    monkeypatch.setattr(gate, "head", lambda: SHA)
+    monkeypatch.setattr(gate, "porcelain", lambda: "")
+    for stage in gate.STAGES:
+        if stage.name != "perf":
+            path = gate.stamp_path(tmp_path, SHA, stage.name)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps({"commit": SHA, "seconds": 1}))
+    assert gate.run("false", [], not_here) == code
+    assert not gate.stamp_path(tmp_path, SHA, "perf").exists()
+
+
+def test_a_stage_that_is_asked_for_cannot_be_left_out(monkeypatch):
+    monkeypatch.setattr(gate, "head", lambda: SHA)
+    monkeypatch.setattr(gate, "porcelain", lambda: "")
+    with pytest.raises(SystemExit, match="perf is both asked for and left out"):
+        gate.main(["run", "--make", "false", "--only", "perf", "--not-here", "perf"])
+
+
 def test_status_notes_a_dirty_tree():
     lines, _ = gate.status_report([A], SHA, {"a": {"seconds": 1}}, dirty=True)
     assert "working tree has changes" in lines[-1]

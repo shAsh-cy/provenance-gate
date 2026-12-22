@@ -27,7 +27,7 @@ jobs:
       - run: make sync
       - run: |
           mkdir -p dist
-          for p in mcp-relay provgate provgate-agent provgate-bench; do uv build --package "$p" --out-dir dist; done
+          for p in mcp-relay provgate provgate-agent provgate-bench provgate-console; do uv build --package "$p" --out-dir dist; done
           make web-build
           tar -C web -czf dist/provgate-web.tar.gz dist
       - id: hash

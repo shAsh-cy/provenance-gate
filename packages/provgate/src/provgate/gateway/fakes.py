@@ -54,6 +54,12 @@ class MemoryStore:
     def put(self, key: str, value: bytes) -> None:
         self.data[key] = value
 
+    def create(self, key: str, value: bytes) -> bool:
+        if key in self.data:
+            return False
+        self.data[key] = value
+        return True
+
     def delete(self, key: str) -> None:
         self.data.pop(key, None)
 

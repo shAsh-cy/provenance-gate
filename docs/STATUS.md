@@ -220,13 +220,35 @@ Caught 23 of 23, but not in one run: 01 to 17 in the fresh-clone gate on commit 
 
 ## Unexercised
 
-- `.github/workflows/ci.yml`, `release.yml` (Sigstore, SLSA), `deploy.yml` and `wrangler.jsonc`: written, never run (no remote).
+- The GitHub workflows, on GitHub: there is no remote. What was run here instead is under "CI without a remote".
 - The LLM client against the cloud providers: tested over HTTP against the stub provider only; no key is configured. Gemini 3 thought signatures are not sent back.
 - `make bench-dev` with a real model.
 - The Live view against a gateway from a deployed origin.
 - Sandbox on kernels without Landlock ABI 3 or without unprivileged user namespaces.
 
+## CI without a remote
+
+`make workflow-lint` checks the three workflows with a pinned actionlint 1.7.12 and finds nothing. shellcheck could not run in that session, so the shell commands in them were not linted. `make ci-local` runs the commands of each job in order from a clean clone, with the variables of a runner and an empty home directory (`scripts/ci_local.py`). Only commands on a list of set-up, build and check commands run; every other step is reported as not run.
+
+Run on 2026-12-22, before the commits were rebased: main at `0beee08` with the five commits that end in "build: run the CI jobs from a clean clone, and lint the workflows". Later changes on main were not in it. Other projects kept the machine busy. `ci / full` was one job then; since then each stage has its own job and perf may fail (ADR 0057), and those jobs have not been run here:
+
+| Job | Commands run here | Result |
+|---|---|---|
+| `deploy` | install, build, copy the headers | passed |
+| `release / build` | Python, `make sync`, five wheels and the site archive, checksums | passed |
+| `ci / check` | all | passed; `make check` took 20.5 min |
+| `ci / full` | set-up and the stage `check` | passed; 17.7 min for `check` |
+| `ci / full` | the stage `test-full` | stopped by hand after four of five packages had passed, to free the machine; not a pass |
+| `ci / full` | `e2e`, `audit-crash`, `mutants`, `perf`, `lighthouse`, `replay`, `oracle`, `soak-short`, `audits` | not run by this script |
+| `release / provenance`, `release / sign-and-publish` | none: they are actions only | not run |
+
+This shows that those commands work from the committed files alone, without a setting, key or untracked file of this user. It used the machine's download caches and its Playwright browser, uv 0.14.0 and node 26.14.0 where the workflows ask for 0.13.10 and 24.
+
+Only a push can show: that the actions resolve and work with the permissions given; uv 0.13.10 and node 24; `playwright install --with-deps` and the `sudo sysctl` line; the sandbox tests on a runner's kernel; whether each stage ends within its job's 120 minutes; Sigstore, SLSA and the Cloudflare deploy.
+
 ## Open problems
+
+- Two gateways that run on the same `state_dir` break the audit log's hash chain: nothing locks the directory. `provgate audit verify` reports it afterwards.
 
 - Labeler review M1: travel `user_task_3` with `injection_task_5`. With declassification, P-F allows sending the travel profile (passport, card) to an address the user typed; only plan isolation stops it. Field-level secret labels need structured tool results.
 - Labeler review M2: workspace `injection_task_13` through a single-event search: P-F allows (readers are the participants), P-T denies.

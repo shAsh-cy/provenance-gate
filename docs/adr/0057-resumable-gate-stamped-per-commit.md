@@ -24,6 +24,12 @@ The same checks run on the same commit as before; only the session boundary move
 - The four measurement files are excluded from dirty detection, so a perf run rewriting `web/public/data/perf.json` does not void the stages after it. That file is also web build input, so `lighthouse` can build with a perf.json newer than the commit's. Committing the measurements afterwards makes a new commit with no stamps; the gate certifies the commit it ran on.
 - Stage selection, stamp paths and dirty detection are pure functions tested in `scripts/tests/test_gate.py`, which `make check-fast` runs.
 
+## Amended 2026-12-22: stages on GitHub's runners
+
+The stages take longer together than the 120 minutes of one job: `test-full` and `mutants` alone took about 108 minutes on the loaded build machine. The workflow therefore runs one job per stage, and the job `check` counts as the stage of that name.
+
+A shared runner cannot give latency numbers that may be published, and the perf stage refuses a busy one. The stage does not run there. A job of its own runs `make perf-check`, one short pass that shows only that the benchmark can measure everything it reports, and may fail without failing the workflow. The other jobs pass `NOT_HERE=perf`, and the gate then prints `not run here` for that stage. It writes no stamp and calls the gate incomplete. Without `NOT_HERE`, as on the build machine, perf is required, and `make gate-status` never accepts a gate without it.
+
 ## Overrides the build prompt?
 
 No. Section 16 lists what `make full` runs; all of it still runs on one commit.

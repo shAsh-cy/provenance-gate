@@ -13,10 +13,10 @@ Then, in the repository settings: enable private vulnerability reporting (SECURI
 
 ## 2. Initial CI run
 
-Pushing `main` runs `.github/workflows/ci.yml`: `make sync`, Playwright's Chromium with its system dependencies, then `make check`; on pushes, also `make full`. Never exercised. Expected differences from the build machine:
+Pushing `main` runs `.github/workflows/ci.yml`: `make sync`, Playwright's Chromium with its system dependencies, then `make check`; on pushes, also every other stage of `make full`, one job each. Never exercised. Expected differences from the build machine:
 
-- Landlock and unprivileged user namespaces on GitHub's `ubuntu-24.04` runners: the kernel allows Landlock; unprivileged user namespaces are restricted by AppArmor by default (`kernel.apparmor_restrict_unprivileged_userns=1`). The sandbox end-to-end tests run in `required` mode and do not skip: a missing protection fails them. The `full` job therefore sets `kernel.apparmor_restrict_unprivileged_userns=0` with `sudo sysctl` before `make full`. If a runner kernel lacks Landlock or a namespace, the `full` job fails and `provgate doctor` in its log names the protection.
-- Performance numbers from shared runners are not comparable with `docs/STATUS.md`; `make perf` there is a smoke check, not a measurement.
+- Landlock and unprivileged user namespaces on GitHub's `ubuntu-24.04` runners: the kernel allows Landlock; unprivileged user namespaces are restricted by AppArmor by default (`kernel.apparmor_restrict_unprivileged_userns=1`). The sandbox end-to-end tests run in `required` mode and do not skip: a missing protection fails them. The `full` job therefore sets `kernel.apparmor_restrict_unprivileged_userns=0` with `sudo sysctl` before its stage. If a runner kernel lacks Landlock or a namespace, the `full` job fails and `provgate doctor` in its log names the protection.
+- Performance numbers from shared runners are not comparable with `docs/STATUS.md`; the `perf` job there runs `make perf-check`, which measures nothing that is kept, and may fail without failing the workflow (ADR 0057).
 
 ## 3. Release signing and provenance
 
@@ -27,7 +27,7 @@ git tag -s v0.1.0 -m "v0.1.0"
 git push origin v0.1.0
 ```
 
-`.github/workflows/release.yml` builds the four wheels and `provgate-web.tar.gz`, signs every file with Sigstore (keyless, through GitHub's OIDC token; produces `.sigstore.json` bundles) and generates SLSA level 3 build provenance with `slsa-framework/slsa-github-generator`. Verify a download:
+`.github/workflows/release.yml` builds the five wheels and `provgate-web.tar.gz`, signs every file with Sigstore (keyless, through GitHub's OIDC token; produces `.sigstore.json` bundles) and generates SLSA level 3 build provenance with `slsa-framework/slsa-github-generator`. Verify a download:
 
 ```
 python -m sigstore verify github --cert-identity "https://github.com/shAsh-cy/provenance-gate/.github/workflows/release.yml@refs/tags/v0.1.0" provgate-0.1.0-py3-none-any.whl

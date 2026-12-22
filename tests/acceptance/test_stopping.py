@@ -74,13 +74,20 @@ class StdioSession:
 CLIENT = {"name": "stopping", "version": "1"}
 
 
+def heeds_ctrl_c(argv: list[str]) -> list[str]:
+    """``argv`` with SIGINT as a terminal gives it. A program started in the background,
+    as pytest may be, ignores SIGINT, and so does every program it starts."""
+    reset = "import os, signal, sys; signal.signal(signal.SIGINT, signal.SIG_DFL)"
+    return [sys.executable, "-c", f"{reset}; os.execv(sys.argv[1], sys.argv[1:])", *argv]
+
+
 @contextmanager
 def on_stdio(gateway: Gateway) -> Iterator[StdioSession]:
     argv = [sys.executable, "-m", "provgate.cli", "--config", str(gateway.config_path), "serve"]
     env = {k: os.environ[k] for k in ("PATH", "HOME") if k in os.environ}
     with (gateway.root / "stdio.log").open("ab") as log:
         process = subprocess.Popen(
-            argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log, env=env
+            heeds_ctrl_c(argv), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log, env=env
         )
     try:
         yield StdioSession(process)
@@ -308,7 +315,7 @@ def test_ctrl_c_while_the_program_loads_prints_no_traceback(new_gateway: NewGate
     argv += ["--config", str(gateway.config_path), "serve"]
     log = gateway.root / "imports.log"
     with log.open("wb") as err:
-        process = subprocess.Popen(argv, stdin=subprocess.PIPE, stderr=err)
+        process = subprocess.Popen(heeds_ctrl_c(argv), stdin=subprocess.PIPE, stderr=err)
     try:
         wait_until(lambda: "pydantic_core" in log.read_text(encoding="utf-8"), "the imports", 60)
         process.send_signal(signal.SIGINT)

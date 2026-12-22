@@ -20,6 +20,8 @@ import shlex
 import socket
 import ssl
 import stat
+import struct
+import subprocess
 import sys
 import threading
 import time
@@ -1094,21 +1096,155 @@ def test_which_parents_are_safe(
         lambda gid: private if gid == os.getgid() else grp.struct_group(("all", "x", gid, [])),
     )
     monkeypatch.setattr(state_dir, "_trusted", lambda: {ME, 0})
+    monkeypatch.setattr(state_dir.pwd, "getpwall", list)
+    monkeypatch.setattr(state_dir, "_has_acl", lambda _: False)
     check = contextlib.nullcontext() if safe else pytest.raises(state_dir.StateDirError)
     with check:
         state_dir._check_parent(Path("/above"), above, below)
 
 
-def _user(name: str) -> pwd.struct_passwd:
-    return pwd.struct_passwd((name, "x", ME, os.getgid(), "", "/", "/bin/sh"))
+def _user(name: str, uid: int = ME) -> pwd.struct_passwd:
+    return pwd.struct_passwd((name, "x", uid, os.getgid(), "", "/", "/bin/sh"))
 
 
-def test_a_group_with_another_member_is_not_private(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize(
+    ("members", "accounts", "private"),
+    [
+        ([], ["me"], True),
+        (["me"], ["me"], True),
+        (["me", "eve"], ["me"], False),
+        ([], ["me", "eve"], False),
+    ],
+    ids=["alone", "listed", "another member", "another account's own group"],
+)
+def test_who_shares_the_private_group(
+    members: list[str], accounts: list[str], private: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    group = grp.struct_group(("me", "x", os.getgid(), members))
+    known = [_user(name, ME if name == "me" else OTHER) for name in accounts]
     monkeypatch.setattr(state_dir.pwd, "getpwuid", lambda _: _user("me"))
-    for members, private in (([], True), (["me"], True), (["me", "eve"], False)):
-        group = grp.struct_group(("me", "x", os.getgid(), members))
-        monkeypatch.setattr(state_dir.grp, "getgrgid", lambda _, group=group: group)
-        assert state_dir._is_private(os.getgid()) == private
+    monkeypatch.setattr(state_dir.pwd, "getpwall", lambda: known)
+    monkeypatch.setattr(state_dir.grp, "getgrgid", lambda _: group)
+    state_dir._accounts_of.cache_clear()
+    assert state_dir._is_private(os.getgid()) == private
+
+
+def test_the_accounts_are_listed_once_for_each_check(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    group, listed = grp.struct_group(("me", "x", os.getgid(), [])), []
+    monkeypatch.setattr(state_dir.pwd, "getpwuid", lambda _: _user("me"))
+    monkeypatch.setattr(state_dir.grp, "getgrgid", lambda _: group)
+    monkeypatch.setattr(state_dir.pwd, "getpwall", lambda: listed.append(1) or [_user("me")])
+    state = _state_of_mode(tmp_path, 0o700)
+    for name in ("pins", "clients", "audit"):
+        (state / name).mkdir()
+        (state / name).chmod(0o770)
+    state_dir.check_access(state)
+    assert len(listed) == 1
+    state_dir.check_access(state)
+    assert len(listed) == 2
+
+
+def test_a_directory_removed_during_the_check_is_left_out(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    state = _state_of_mode(tmp_path, 0o700)
+    (state / "contexts").mkdir(mode=0o700)
+
+    def access(path: Path, _: int) -> bool:
+        path.rmdir()
+        return True
+
+    monkeypatch.setattr(state_dir.os, "access", access)
+    assert state_dir.check_access(state) is not None
+    assert list(state.iterdir()) == []
+
+
+def _give_write_access_to(uid: int, path: Path) -> None:
+    """What ``setfacl -m u:UID:rwx`` does: owner, the named user, group, mask, others."""
+    unnamed = 0xFFFFFFFF
+    entries = [(1, 7, unnamed), (2, 7, uid), (4, 0, unnamed), (16, 7, unnamed), (32, 0, unnamed)]
+    packed = struct.pack("<I", 2) + b"".join(struct.pack("<HHI", *e) for e in entries)
+    try:
+        os.setxattr(path, "system.posix_acl_access", packed)
+    except OSError as exc:
+        if exc.errno != errno.ENOTSUP:
+            raise
+        pytest.skip("this file system has no access control lists")
+
+
+@pytest.mark.usefixtures("serve_returns")
+@pytest.mark.parametrize("where", ["pins", "parent"])
+def test_an_access_control_list_ends_the_private_group_exception(
+    where: str, site: Site, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(state_dir, "_is_private", lambda _: True)
+    root = site.config.parent
+    loose = root if where == "parent" else root / "state" / "pins"
+    loose.chmod(0o770)
+    assert main(["--config", str(site.config), "doctor"]) == 0
+    _give_write_access_to(65534, loose)
+    doctor, served = _doctor_and_serve(site.config, capsys)
+    assert str(loose) in served
+    assert OTHERS_CAN_WRITE in served
+    assert OTHERS_CAN_WRITE in doctor
+
+
+@pytest.mark.usefixtures("serve_returns")
+def test_a_very_deep_state_dir_is_refused_in_one_sentence(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    config = _write_config(tmp_path)
+    inner = _state_of_mode(tmp_path, 0o700) / "pins"
+    inner.mkdir(mode=0o700)
+    held = os.open(inner, os.O_RDONLY)
+    for _ in range(1500):  # longer than a path may be, so each is made in the one above
+        os.mkdir("d", 0o700, dir_fd=held)
+        below = os.open("d", os.O_RDONLY, dir_fd=held)
+        os.close(held)
+        held = below
+    os.close(held)
+    try:
+        code = main(["--config", str(config), "client", "add", "agent"])
+        problem, _ = assert_explained(code, capsys.readouterr().err)
+        assert "nested more than 32 deep" in problem
+        assert main(["--config", str(config), "doctor"]) == 1
+        assert re.search(r"^fail  state_dir .* nested more", capsys.readouterr().out, re.M)
+    finally:
+        subprocess.run(["rm", "-rf", str(inner)], check=True)
+
+
+@pytest.mark.usefixtures("serve_returns")
+@pytest.mark.parametrize(
+    ("source", "changes"),
+    [
+        (r"9p C:\134 rw,aname=drvfs;path=C:\;uid=1000;gid=1000;symlinkroot=/mnt/,cache=5", False),
+        (r"9p C:\134 rw,aname=drvfs;path=C:\;uid=1000;gid=1000;metadata;symlinkroot=/mnt/", True),
+        ("vfat /dev/sdb1 rw,fmask=0000,dmask=0000", False),
+        ("ext4 /dev/sdd rw,discard", True),
+    ],
+)
+@pytest.mark.parametrize("mode", [0o777, 0o755])
+def test_the_advice_where_chmod_changes_nothing(
+    source: str,
+    changes: bool,
+    mode: int,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The lines are from /proc/self/mountinfo, the device number is that of the test's files."""
+    config = _write_config(tmp_path)
+    device = _state_of_mode(tmp_path, mode).stat().st_dev
+    mounts = tmp_path / "mountinfo"
+    numbers = f"{os.major(device)}:{os.minor(device)}"
+    mounts.write_text(f"80 1 8:99 / / rw - ext4 x rw\n129 80 {numbers} / /mnt/c rw - {source}\n")
+    monkeypatch.setattr(state_dir, "_MOUNTS", mounts)
+    main(["--config", str(config), "serve", "--http", f"127.0.0.1:{_free_port()}"])
+    err = capsys.readouterr().err
+    assert ("chmod 700" in err) == changes
+    assert ("~/.local/state/provgate" in err) == (not changes)
 
 
 def test_a_loop_of_links_is_an_error(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

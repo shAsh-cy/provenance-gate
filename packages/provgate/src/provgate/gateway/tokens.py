@@ -19,6 +19,7 @@ return a token after ``add`` returns it, and never expose a stored MAC.
 from __future__ import annotations
 
 import base64
+import contextlib
 import hashlib
 import hmac
 import json
@@ -31,6 +32,7 @@ from typing import Literal
 
 from provgate.ports import Clock, Store
 from provgate.secrets.store import check_private_file
+from provgate.storage import write_new
 
 type TokenScope = Literal["mcp", "operator"]
 TOKEN_PREFIX = "pgt_"  # noqa: S105 - a public prefix, not a secret
@@ -65,18 +67,20 @@ class _Record:
 
 
 def load_or_create_key(path: Path) -> bytes:
-    """The server key; created with mode 600 when absent. Refuses an unsafe file."""
-    try:
-        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    except FileExistsError:
-        check_private_file(path)
-        key = path.read_bytes()
-        if len(key) < KEY_BYTES:
-            raise TokenError(f"{path}: key too short") from None
-        return key
-    with os.fdopen(fd, "wb") as handle:
-        handle.write(secrets.token_bytes(KEY_BYTES))
-    return path.read_bytes()
+    """The server key; created with mode 600 when absent. Refuses an unsafe file.
+
+    Processes that start together all get the key of the one that created it."""
+    if not os.path.lexists(path):
+        with contextlib.suppress(FileExistsError):  # another process was faster
+            write_new(path, secrets.token_bytes(KEY_BYTES))
+    check_private_file(path)
+    key = path.read_bytes()
+    if len(key) < KEY_BYTES:
+        raise TokenError(
+            f"{path} is too short to be a server key; put back a copy of it, or, if you have"
+            " none, remove it and then give every client a new token"
+        )
+    return key
 
 
 class TokenStore:
@@ -100,8 +104,6 @@ class TokenStore:
         """Issue a token for a new client and return it. It is never shown again."""
         if not _CLIENT_ID.match(client_id):
             raise TokenError("client id must match [a-z0-9][a-z0-9_-]{0,63}")
-        if self._store.get(_PREFIX + client_id) is not None:
-            raise TokenError(f"client {client_id} already exists")
         raw = secrets.token_bytes(TOKEN_BYTES)
         token = TOKEN_PREFIX + base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
         record = {
@@ -110,7 +112,8 @@ class TokenStore:
             "mac": self._mac(token),
             "created_at": self._clock.now(),
         }
-        self._store.put(_PREFIX + client_id, json.dumps(record, sort_keys=True).encode())
+        if not self._store.create(_PREFIX + client_id, json.dumps(record, sort_keys=True).encode()):
+            raise TokenError(f"client {client_id} already exists")
         self._reload()
         return token
 
