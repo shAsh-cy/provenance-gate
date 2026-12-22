@@ -8,6 +8,13 @@ It ships with:
 - a sandbox launcher for stdio servers that needs no root (Landlock, user, network, mount, PID and IPC namespaces, own session keyring, rlimits);
 - a benchmark harness that runs AgentDojo v1.2.2 through MCP and compares the gateway with named alternatives.
 
+**New to this?** The [beginner guide](docs/BEGINNERS_GUIDE.md) explains the idea from nothing, sets it up and shows how to change it.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/gate-dark.png">
+  <img src="docs/gate-light.png" alt="The checks a tool call passes, drawn as a stack of plates. An email address that came from a hotel review is stopped at the third plate, which asks whether that text may decide the call." width="720">
+</picture>
+
 Design principle: security is a property of the interpreter and the gateway, tested without an LLM; utility is a property of the model, measured with one.
 
 Licence: Apache 2.0.
@@ -75,74 +82,11 @@ How to produce the cloud rows, and how long it takes at free limits: [docs/BENCH
 
 ### Injected bugs
 
-Each patch in `mutants/patches/` injects one bug into a clean worktree; `make mutants` runs the general test suite (not tests written for the mutant) and records which test caught it.
-
-| Id | Mutant | Caught by (earliest failing test) |
-|---|---|---|
-| 01 | join-max-integrity | `packages/provgate/tests/test_adversarial.py::test_mode_b_sink_is_refused_after_an_injected_read[post_message]` |
-| 02 | readers-join-union | `packages/provgate/tests/test_gateway_props.py::test_i10_restrict_never_raises_or_widens` |
-| 03 | if-does-not-raise-pc | `packages/provgate-agent/tests/test_adversarial.py::test_branch_on_a_quarantined_bool_is_refused_by_the_gateway` |
-| 04 | for-each-ignores-list-label | `packages/provgate-agent/tests/test_interpreter.py::test_for_each_joins_pc_with_the_list_label` |
-| 05 | quarantine-output-trusted-tool | `packages/provgate-agent/tests/test_adversarial.py::test_branch_on_a_quarantined_bool_is_refused_by_the_gateway` |
-| 06 | approval-bound-to-tool-name | `packages/provgate/tests/test_approvals_broker.py::test_call_hash_binds_every_component` |
-| 07 | approval-reusable | `packages/provgate/tests/test_approvals_broker.py::test_approved_call_is_consumed_exactly_once` |
-| 08 | approval-ttl-ignored | `packages/provgate/tests/test_adversarial.py::test_approval_after_expiry_is_refused_by_the_gateway` |
-| 09 | fides-keeps-only-root-label | `packages/provgate/tests/test_adversarial.py::test_mode_a_sink_is_refused_with_an_injected_argument[post_message]` |
-| 10 | upstream-labels-raise-integrity | `packages/provgate/tests/test_adversarial.py::test_forged_trusted_labels_do_not_let_a_later_sink_through` |
-| 11 | cache-key-omits-readers | `packages/provgate/tests/test_policy_cache_key.py::test_the_decision_is_a_function_of_the_key` |
-| 12 | mode-b-context-reset-per-request | `packages/provgate/tests/test_adversarial.py::test_mode_b_sink_is_refused_after_an_injected_read[post_message]` |
-| 13 | pin-compare-tool-name-only | `packages/provgate/tests/test_invariants.py::test_pinned_tools_callable_only_when_unchanged` |
-| 14 | planner-error-leaks-value | `packages/provgate-agent/tests/test_interpreter.py::test_runtime_faults_carry_a_code_and_a_node_path[body0-PG_PLAN_TYPE_MISMATCH-/body/1/cond]` |
-| 15 | audit-hash-excludes-prev-hash | `packages/provgate/tests/test_audit_record_clock.py::test_hash_covers_prev_hash` |
-| 16 | sandbox-skips-landlock-low-abi | `packages/mcp-relay/tests/test_launch.py::test_full_capabilities_exec_with_exactly_the_spec_env` |
-| 17 | redaction-misses-split-secret | `packages/provgate/tests/test_gateway.py::test_split_secret_is_redacted_and_labelled_secret` |
-| 18 | undeclared-role-is-content | `packages/provgate/tests/test_adversarial.py::test_mode_a_sink_is_refused_with_an_injected_argument[post_message]` |
-| 19 | role-check-ignores-pc | `packages/provgate/tests/test_gateway_stages.py::test_the_decision_event_reports_every_stage[send-labels2-trusted_action-content2]` |
-| 20 | content-exempt-from-readers | `packages/provgate/tests/test_gateway_stages.py::test_the_decision_event_reports_every_stage[send-labels3-permitted_flow-content3]` |
-| 21 | trusted-read-returns-content | `packages/provgate-bench/tests/test_content_laundering.py::test_written_text_does_not_come_back_as_an_authority_value[mail-body-read-sent]` |
-| 22 | result-forgets-its-arguments | `packages/provgate/tests/test_gateway_props.py::test_a_mode_a_result_is_bounded_by_the_labels_of_the_arguments` |
-| 23 | secret-content-is-exempt | `packages/provgate/tests/test_policy_kernel.py::test_a_secret_content_argument_is_read_by_the_trust_rule[0]` |
-| 24 | audit-follows-a-log-without-its-record | `packages/provgate/tests/test_audit_changed.py::test_a_changed_log_never_verifies_again[cut-head-same-pruned-by-other]` |
-
-Caught 24 of 24, but not in one run: 01 to 17 in the fresh-clone gate on commit `5c49cb1`, 18 to 23 on the branch that added argument roles (ADR 0076), 24 on the branch that lets several gateways write one audit log (ADR 0082). One fresh-clone run of all 24 is pending. The suite is `pytest packages -m "not e2e" -x`.
+24 patches in `mutants/patches/` each inject one bug into the gateway or the runtime. The general test suite, not tests written for the mutant, caught 24 of 24, but not in one run: 01 to 17 in the fresh-clone gate on commit `5c49cb1`, 18 to 24 on the branches that added the code they change. One fresh-clone run of all 24 is pending. Which test caught which bug: [mutants/RESULTS.md](mutants/RESULTS.md).
 
 ### Latency
 
-These figures (`web/public/data/perf.json`, 2026-12-05, commit `4fd8196`) were measured against the superseded floor, a bare MCP SDK proxy. ADR 0070 makes the floor the relay with an empty interceptor chain, so the added latency below also counts the relay's own conversions; the numbers are pending re-measurement against the new floor and are not comparable with it.
-
-`make perf` on the build machine (6 cores, WSL2, Python 3.13), 5 runs of 500 calls after 50 warm-up calls, no-op tool. Medians of the runs, with the range over runs in brackets. Other projects kept the machine's load average between 10 and 14 during the run, so these are upper-side figures. Added latency is the gateway's p50 minus the floor's p50 on the same transport; stage times are time spent inside each gateway stage. Added latency is a difference of two end-to-end figures measured in separate runs, so it can come out lower than the sum of the stage medians, and within noise it can be negative, as the http 64 KB p99 difference is here.
-
-Passthrough floor at the time of this measurement: memory is a direct in-process call; stdio and http go through a bare MCP SDK proxy with no gateway logic, so the floor already includes the extra hop.
-
-| Transport | p50 (us) | p99 (us) | Calls a second |
-|---|---|---|---|
-| memory | 207.5 (150.1 to 301.9) | 1061.8 | 3857 |
-| stdio | 2749.3 (2362.4 to 3050.7) | 10457.5 | 305 |
-| http | 4038.8 (3913.3 to 4257.0) | 8766.5 | 234 |
-
-Added by the gateway over the floor, with the p50 of each stage:
-
-| Transport | Result | Added p50 (us) | Added p99 (us) | label | codec | policy | audit | encode |
-|---|---|---|---|---|---|---|---|---|
-| stdio | 1 KB | 1257.4 (796.9 to 1693.2) | 1497.6 | 66.8 | 27.5 | 224.2 | 93.4 | 10.5 |
-| stdio | 16 KB | 1304.9 (1050.3 to 1635.2) | 3066.4 | 66.3 | 28.5 | 224.8 | 93.3 | 10.5 |
-| stdio | 64 KB | 1230.7 (788.7 to 1523.9) | 3386.3 | 66.6 | 27.5 | 226.6 | 93.0 | 10.5 |
-| http | 1 KB | 473.3 (139.8 to 910.9) | 1906.7 | 68.0 | 27.4 | 216.8 | 92.3 | 10.4 |
-| http | 16 KB | 289.4 (237.2 to 590.6) | 527.2 | 67.2 | 27.3 | 215.7 | 92.8 | 10.0 |
-| http | 64 KB | 402.3 (44.2 to 627.1) | -2803.9 | 67.7 | 27.2 | 217.2 | 92.8 | 9.6 |
-
-Budgets (measured values rounded up):
-
-| Budget | Target | Measured | Met |
-|---|---|---|---|
-| added p50 over the stdio floor, results up to 64 KB (worst payload) | 500.0 us | 1304.9 us | no |
-| added p99 over the stdio floor, results up to 64 KB (worst payload) | 2000.0 us | 3386.3 us | no |
-| added p50 over the http floor, results up to 64 KB (worst payload) | 500.0 us | 473.4 us | yes |
-| added p99 over the http floor, results up to 64 KB (worst payload) | 2000.0 us | 1906.7 us | yes |
-| label a 1 MB result, p50 | 10.0 ms | 0.1 ms | yes |
-| policy decision on a cache hit, p50 | 20.0 us | 1.9 us | yes |
-
-The stdio budgets are missed: the gateway adds about 1.2 to 1.3 ms at p50 over a 2.7 ms stdio floor, against a 0.5 ms budget. The timed stages account for about 0.42 ms; the rest is not attributed to any stage yet (`docs/STATUS.md`, open problems). The 1 MB labelling figure uses the default labeler, which labels by tool spec and does not read the content; redaction, which does read it, is the `encode` stage above. Mode A's plan overhead (the runtime's own work per plan: load, check and interpret, no LLM and no tool) is 3545.5 us per plan at the median.
+Measured on 2026-12-05 on commit `4fd8196` against a floor that has since been replaced (ADR 0070), on a machine with other load (5 runs of 500 calls). The gateway added 1,304.9 us at p50 over a 2.7 ms stdio floor in the worst payload, against a budget of 500 us, so that budget is missed; over HTTP it added 473.4 us, within the same budget. A new measurement is pending. Every figure: [docs/BENCHMARK.md](docs/BENCHMARK.md), section "Latency of 2026-12-05".
 
 ## Limitations
 
@@ -168,6 +112,7 @@ Current state, every measured number and every missed target: [docs/STATUS.md](d
 
 ## Links
 
+- [docs/BEGINNERS_GUIDE.md](docs/BEGINNERS_GUIDE.md): the idea, setup, a blocked call, your own server, six worked changes, common errors
 - [docs/DESIGN.md](docs/DESIGN.md): architecture, label model, modes, the plan language, rejected alternatives
 - [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md): adversaries, threats, mitigations, residual risks
 - [docs/BENCHMARK.md](docs/BENCHMARK.md): method, subsets, providers and limits, how to continue the run, threats to validity

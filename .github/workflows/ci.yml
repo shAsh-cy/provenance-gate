@@ -38,7 +38,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        stage: [test-full, e2e, audit-crash, mutants, lighthouse, replay, oracle, soak-short, audits]
+        stage: [test-full, e2e, audit-crash, mutants, lighthouse, replay, oracle, soak-short, audits, guide]
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:

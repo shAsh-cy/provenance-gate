@@ -33,6 +33,7 @@ def test_every_named_stage_of_make_full_is_listed_once_in_order():
         "replay",
         "oracle",
         "soak-short",
+        "guide",
         "audits",
     ]
     assert all(s.targets for s in gate.STAGES)

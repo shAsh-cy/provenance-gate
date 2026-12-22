@@ -52,6 +52,7 @@ STAGES: tuple[Stage, ...] = (
     Stage("replay", ("bench-replay",)),
     Stage("oracle", ("oracle",)),
     Stage("soak-short", ("soak-short",)),
+    Stage("guide", ("guide-check",)),
     Stage("audits", ("pip-audit", "npm-audit")),
 )
 

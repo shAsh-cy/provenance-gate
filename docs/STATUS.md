@@ -259,6 +259,10 @@ Only a push can show: that the actions resolve and work with the permissions giv
 - Checkpoint: "/" is ignored until the lower part of the page has loaded. The test of the animation counts work and costly effects; it does not catch a script that forces the page to be laid out again and again. Smooth motion is not proven, because this machine has no graphics card.
 - Both interfaces: with several undefended rows for one model, the headline of the benchmark takes the row that `benchFinding` in `web/src/checkpoint/Evidence.tsx` picks (`native` or `native-mcp`) and does not say which of them it is.
 - Live, both interfaces: the page does not watch the gate while the reader is in another view. Calls that came and ended in that time are missing in the list and in its count.
+- An approved call runs only when the client sends it again with the approval id in `_meta` (docs/BEGINNERS_GUIDE.md shows how). The refusal text does not say so, and an ordinary MCP client cannot do it by itself. The text was left alone because the benchmarked models read it.
+- A new labeler has to be named in `registry.py` and in `doctor.py`.
+- The guide's steps that install uv and Node on a new computer are not verified; its check uses the copies that are there.
+- Checkpoint: the opening screen does not say that a script plays the agent, the page gives latency in ms and in us, and one headline runs 20 px past its column at 1366 px.
 - docs/TEST_MATRIX.md marks with `none:` what a component has no test for.
 - Labeler review M1: travel `user_task_3` with `injection_task_5`. With declassification, P-F allows sending the travel profile (passport, card) to an address the user typed; only plan isolation stops it. Field-level secret labels need structured tool results.
 - Labeler review M2: workspace `injection_task_13` through a single-event search: P-F allows (readers are the participants), P-T denies.

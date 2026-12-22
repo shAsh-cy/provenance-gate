@@ -21,7 +21,7 @@ SOAK_SECS ?= 60
         test-cov dup web-lint web-typecheck web-test web-build web-size web-smoke console doctor \
         test-full e2e mutants perf perf-check perf-when-quiet lighthouse bench-replay pip-audit npm-audit audit-crash soak \
         bench-smoke bench-dev bench-project bench-regen keys-check keys-set screenshots spike \
-        scripts-test secret-scan mutants-check gate-status soak-short audits workflow-lint ci-local
+        scripts-test secret-scan mutants-check gate-status soak-short guide-check audits workflow-lint ci-local
 
 help: ## list targets
 	@awk 'BEGIN {FS = ":.*## "} /^[a-z][a-z0-9-]*:.*## / {printf "  %-16s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -177,6 +177,9 @@ spike: ## passthrough floor spike: FastMCP proxy against raw SDK (ADR 0009)
 
 soak-short: ## the soak inside make full: 60 s (ADR 0011); its result is not the published one
 	$(RUN) python -m provgate_bench.integration.soak_gateway --seconds 60 --out bench/runs/soak-short.json
+
+guide-check: ## follow docs/BEGINNERS_GUIDE.md in a new clone of HEAD with an empty home directory
+	$(RUN) python scripts/check_guide.py
 
 audits: pip-audit npm-audit ## known vulnerabilities in both lockfiles (reported, not fatal)
 
