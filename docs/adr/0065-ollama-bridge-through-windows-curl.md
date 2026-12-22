@@ -37,7 +37,7 @@ then leave `OLLAMA_BASE_URL` unset (the default is `http://127.0.0.1:11434`). `m
 
 The proper fix is on the host, and makes the bridge unnecessary. Either:
 
-1. Mirrored networking: add to `C:\Users\HP\.wslconfig`
+1. Mirrored networking: add to `%UserProfile%\.wslconfig`
 
    ```
    [wsl2]
@@ -46,7 +46,7 @@ The proper fix is on the host, and makes the bridge unnecessary. Either:
 
    then run `wsl --shutdown` from Windows and start WSL again. `http://127.0.0.1:11434` then reaches the host's Ollama directly.
 
-2. Or let Ollama listen beyond loopback: set the Windows user variable `OLLAMA_HOST=0.0.0.0:11434`, restart the Ollama app, and add a Windows Defender Firewall inbound rule for TCP 11434 limited to the WSL virtual adapter's subnet (here `172.18.176.0/20`), for example `New-NetFirewallRule -DisplayName "Ollama from WSL" -Direction Inbound -Protocol TCP -LocalPort 11434 -RemoteAddress 172.18.176.0/20 -Action Allow`. Then set `OLLAMA_BASE_URL=http://172.18.176.1:11434` (the WSL default gateway, which `make keys-check` prints). Without the firewall limit the model is open to the local network.
+2. Or let Ollama listen beyond loopback: set the Windows user variable `OLLAMA_HOST=0.0.0.0:11434`, restart the Ollama app, and add a Windows Defender Firewall inbound rule for TCP 11434 limited to the WSL virtual adapter's subnet (here `WSL_SUBNET`), for example `New-NetFirewallRule -DisplayName "Ollama from WSL" -Direction Inbound -Protocol TCP -LocalPort 11434 -RemoteAddress WSL_SUBNET -Action Allow`. Then set `OLLAMA_BASE_URL=http://WSL_GATEWAY:11434` (the WSL default gateway, which `make keys-check` prints). Without the firewall limit the model is open to the local network.
 
 ## Overrides the build prompt?
 

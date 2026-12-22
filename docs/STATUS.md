@@ -54,12 +54,12 @@ Preflight, 2026-12-14:
 
 - A stale agent worktree left by the previous run: no process had its working directory there; removed with `git worktree remove --force --force`, branch deleted, pruned.
 - Machine idle at start: load 0.18, 10 GB available of 12 GB, swap 4 GB, 6 CPUs.
-- Ollama: Windows host, version 0.40.21, process listening on 127.0.0.1:11434 only (Windows side). WSL networking is NAT (eth0 172.18.187.181/20, gateway 172.18.176.1); C:\Users\HP\.wslconfig sets memory=12GB, processors=6, swap=4GB and no networkingMode=mirrored. From WSL, 127.0.0.1:11434, localhost and 172.18.176.1:11434 do not answer. Windows' own curl.exe through WSL interop reaches it (0.14 s per call).
+- Ollama: Windows host, version 0.40.21, process listening on 127.0.0.1:11434 only (Windows side). WSL networking is NAT (eth0 WSL_ADDRESS, gateway WSL_GATEWAY); %UserProfile%\.wslconfig sets memory=12GB, processors=6, swap=4GB and no networkingMode=mirrored. From WSL, 127.0.0.1:11434, localhost and WSL_GATEWAY:11434 do not answer. Windows' own curl.exe through WSL interop reaches it (0.14 s per call).
 - /api/tags: qwen3:8b (8.2B, Q4_K_M, model max context 40960, capabilities completion, tools, thinking) and glm-5.3-flash:cloud (a remote model on ollama.com; not used: not local and not a provider named in the build prompt).
 - One short generation through /v1/chat/completions succeeded (1.8 s wall). The model emitted reasoning although the prompt said /no_think.
 - /api/ps after it: qwen3:8b fully on GPU (size_vram 5586592726 = size), context_length 4096. The Windows user environment has OLLAMA_CONTEXT_LENGTH=16384, so the running server process did not pick it up (started before the variable was set).
 
-Consequence: the local model is reached through a WSL-side bridge that runs Windows' curl (ADR 0065), and its context is what `/api/ps` reports. The host-side fix is to restart the Ollama app so it starts with `OLLAMA_CONTEXT_LENGTH=16384`, and to set `networkingMode=mirrored` in `C:\Users\HP\.wslconfig` followed by `wsl --shutdown` (which stops every WSL session).
+Consequence: the local model is reached through a WSL-side bridge that runs Windows' curl (ADR 0065), and its context is what `/api/ps` reports. The host-side fix is to restart the Ollama app so it starts with `OLLAMA_CONTEXT_LENGTH=16384`, and to set `networkingMode=mirrored` in `%UserProfile%\.wslconfig` followed by `wsl --shutdown` (which stops every WSL session).
 
 Ollama preflight values, measured through the bridge (ADR 0065, 0066): `qwen3:8b` on the RTX 4060 (8 GB) at `num_ctx` 4,096: 100% on GPU; 8,192: 100%, 45.5 output tokens a second; 12,288: 87.1%, 29.4; 16,384 (chosen): 80.3%, 22.7. Those rates are from one 457-token prompt with 256 output tokens; benchmark requests run at 13.6 output tokens a second (`make model-check`, n = 39). The bridge retries side-effect-free requests with exponential backoff (6 tries, 2 s doubling to 30 s): under load 30 to 45 from other projects, WSL interop dropped some connections before they reached Ollama (`UtilAcceptVsock ... abnormally long accept` in dmesg).
 
@@ -252,7 +252,6 @@ Caught 24 of 24, but not in one run: 01 to 17 in the fresh-clone gate on commit 
 - The GitHub workflows, on GitHub: there is no remote. What was run here instead is under "CI without a remote".
 - The LLM client against the cloud providers: Gemini is measured live on its OpenAI-compatible route (smoke tier, 2026-12-22); Groq, OpenRouter and the native Gemini route only against the stub provider.
 - `make bench-dev` to its end: 22 of 100 cases of `native-mcp` are measured on Gemini.
-- The Live view against a gateway from a deployed origin.
 - Sandbox on kernels without Landlock ABI 3 or without unprivileged user namespaces.
 
 ## CI without a remote

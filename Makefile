@@ -154,7 +154,7 @@ console: web-build ## the live web console (needs PROVGATE_TOKEN; ARGS="--gatewa
 lighthouse: web-build ## Lighthouse budgets on vite preview in Playwright Chromium
 	$(PW_ENV) ./scripts/lighthouse.sh
 
-screenshots: web-build ## Playwright screenshots of every view and state into docs/screenshots
+screenshots: web-build ## the chosen screenshots into docs/screenshots (SHOT_DIR=/abs/folder: every view and state)
 	cd web && $(PW_ENV) SCREENSHOTS=1 npx playwright test e2e/screenshots.spec.ts
 
 # ---- evidence ----------------------------------------------------------------

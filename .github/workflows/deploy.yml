@@ -1,7 +1,7 @@
-# Deploys web/dist to Cloudflare Workers static assets (free tier) on pushes to
-# main, once the repository variable DEPLOY_WEB is "true". Needs the repository
-# secrets CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID.
-# Written, not yet exercised: see docs/PUBLISHING.md.
+# Deploys web/dist to Cloudflare Pages on pushes to main, once the repository
+# variable DEPLOY_WEB is "true". Needs the repository secrets CLOUDFLARE_API_TOKEN
+# (it may only edit Pages) and CLOUDFLARE_ACCOUNT_ID, and the repository variable
+# CLOUDFLARE_PROJECT_NAME. See docs/PUBLISHING.md.
 name: deploy
 
 on:
@@ -11,6 +11,10 @@ on:
 
 permissions:
   contents: read
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
 
 jobs:
   deploy:
@@ -23,8 +27,17 @@ jobs:
           node-version: "24"
       - run: cd web && npm ci && npm run build
       - run: cp deploy/cloudflare/_headers web/dist/_headers
-      - uses: cloudflare/wrangler-action@v3
+      # Fails when the project is there already; the deploy then says what is wrong, if anything.
+      - name: Create the Pages project
+        continue-on-error: true
+        uses: cloudflare/wrangler-action@v3
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          command: deploy --config wrangler.jsonc
+          command: pages project create ${{ vars.CLOUDFLARE_PROJECT_NAME }} --production-branch=main
+      - name: Deploy
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          command: pages deploy web/dist --project-name=${{ vars.CLOUDFLARE_PROJECT_NAME }} --branch=main

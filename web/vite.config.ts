@@ -4,8 +4,8 @@ import react from "@vitejs/plugin-react";
 
 /**
  * Headers served by `vite preview`, identical to the Cloudflare _headers file
- * (deploy/cloudflare/_headers). No inline script is allowed. connect-src
- * allows the local gateway for the Live view only.
+ * (deploy/cloudflare/_headers). No inline script is allowed, and the
+ * page talks to its own origin only: a gateway is reached through the console.
  */
 const CSP = [
   "default-src 'self'",
@@ -13,7 +13,7 @@ const CSP = [
   "style-src 'self'",
   "font-src 'self'",
   "img-src 'self' data:",
-  "connect-src 'self' http://127.0.0.1:* http://localhost:*",
+  "connect-src 'self'",
   "base-uri 'none'",
   "form-action 'none'",
   "frame-ancestors 'none'",

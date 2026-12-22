@@ -38,14 +38,12 @@ Never exercised.
 
 ## 4. Cloudflare static deploy
 
-The site is static: `web/dist` with the security headers of `deploy/cloudflare/_headers`, served by Workers static assets on the free tier (`wrangler.jsonc`).
+The site is static: `web/dist` with the security headers of `deploy/cloudflare/_headers`, served by Cloudflare Pages on the free tier. The page talks to its own origin only, so Live plays a recorded session there; the real one needs the console on your own machine.
 
-1. Create a Cloudflare API token with the "Edit Cloudflare Workers" template.
-2. Add repository secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`, and the repository variable `DEPLOY_WEB` with the value `true`. Without the variable the deploy job is skipped.
-3. Push to `main` or run the `deploy` workflow by hand. It builds the site, copies `_headers` into `web/dist` and runs `wrangler deploy --config wrangler.jsonc`.
-4. Check the deployed headers: `curl -sI https://provenance-gate.<account>.workers.dev/ | grep -i content-security-policy`.
-
-The Live view connects to a gateway on the visitor's own machine (`http://127.0.0.1:PORT`); add the deployed origin to the gateway's `http.allowed_origins` to use it from the deployed site. Never exercised.
+1. Create a Cloudflare API token that may edit Cloudflare Pages and nothing else.
+2. Add the repository secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`, and the repository variables `CLOUDFLARE_PROJECT_NAME` (`provenance-gate`) and `DEPLOY_WEB` (`true`). Without `DEPLOY_WEB` the deploy job is skipped.
+3. Push to `main` or run the `deploy` workflow by hand. It builds the site, copies `_headers` into `web/dist`, creates the Pages project if it is missing and deploys.
+4. Check the headers: `curl -sI https://<project>.pages.dev/ | grep -i content-security-policy`.
 
 ## What has never been exercised
 
@@ -53,5 +51,3 @@ The Live view connects to a gateway on the visitor's own machine (`http://127.0.
 |---|---|
 | `.github/workflows/ci.yml` | written, not exercised |
 | `.github/workflows/release.yml` (Sigstore, SLSA) | written, not exercised |
-| `.github/workflows/deploy.yml` and `wrangler.jsonc` | written, not exercised |
-| Live view against a gateway from the deployed origin | written, exercised only from `vite preview` |
