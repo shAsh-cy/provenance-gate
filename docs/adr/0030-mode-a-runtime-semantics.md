@@ -5,7 +5,7 @@
 
 ## Context
 
-The workstream specification fixes the plan DSL, the label rules and the invariants, but leaves several runtime choices open: what a name bound to a call result refers to, how the static flow pre-check obtains labels, what a call result's label depends on, what an approval raises, and what happens after a denial. Each choice affects soundness or utility, so they are recorded here.
+The original specification fixes the plan DSL, the label rules and the invariants, but leaves several runtime choices open: what a name bound to a call result refers to, how the static flow pre-check obtains labels, what a call result's label depends on, what an approval raises, and what happens after a denial. Each choice affects soundness or utility, so they are recorded here.
 
 ## Decision
 
@@ -23,6 +23,6 @@ The workstream specification fixes the plan DSL, the label rules and the invaria
 
 The static pre-check never rejects a plan that some run could execute legally, at the price of missing violations that depend on data. The runtime's own check before sending, and the gateway, catch those. Re-running calls after a re-plan can repeat non-consequential reads; consequential calls are guarded by the same checks each time.
 
-## Overrides the build prompt?
+## Differs from the original specification?
 
 No.

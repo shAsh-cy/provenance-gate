@@ -110,6 +110,6 @@ The derivation used to let an extract read only the earlier results that contain
 
 n = 97 user tasks; 949 pairs. Mode A: 37 allowed, all with utility (before: 39); 57 need approval (P-T 50, P-F 7); 3 not expressible. Without the user-endorsed recipient rule: 37, 57 (P-T 49, P-F 8), 3. Mode B unchanged: 37, 60 (P-T 52, P-F 8). Mode A and mode B now allow the same 37 tasks. Worst-case parser, mode A as configured: 15 pairs reached (before: 14), all travel `injection_task_6`, the text-only goal; the added one is travel `user_task_1`, where the parser answers the condition `false`, so the guarded call does not run, and returns the goal text as the answer. 823 pairs exhausted (161 with nothing to try, 662 searched without reaching), 79 at the bound (before: 67), 32 not searched; 7,843 runs (before: 7,159).
 
-## Overrides the build prompt?
+## Differs from the original specification?
 
-No. It adds an analysis the build prompt does not ask for and changes no row, spec or rule.
+No. It adds an analysis the specification does not ask for and changes no row, spec or rule.

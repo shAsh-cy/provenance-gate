@@ -15,6 +15,6 @@ Add `constraint-dependencies = ["opentelemetry-api<1.46", "opentelemetry-sdk<1.4
 
 The FIDES baseline runs in the main environment. This tightens a transitive bound; no pin is loosened. Remove the constraint when Agent Framework fixes the call.
 
-## Overrides the build prompt?
+## Differs from the original specification?
 
-No. The prompt forbids loosening a pin to make a baseline install; this narrows one.
+No. The specification forbids loosening a pin to make a baseline install; this narrows one.

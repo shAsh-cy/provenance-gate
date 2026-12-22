@@ -1,5 +1,5 @@
-# Runs the merge gate on every push and pull request. Written, not yet exercised:
-# the repository has no remote. See docs/PUBLISHING.md for the steps of the initial run.
+# Runs the merge gate on every push and pull request. Written before the repository
+# was pushed to GitHub. See docs/PUBLISHING.md for the steps of the initial run.
 name: ci
 
 on:
@@ -28,6 +28,9 @@ jobs:
       - run: make sync
       - run: cd web && npx playwright install --with-deps chromium
       - run: git config core.hooksPath .githooks
+      # The sandbox tests need unprivileged user namespaces, which Ubuntu 24.04
+      # restricts through AppArmor by default.
+      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: make check
 
   # The stages of make full, one job each: together they take longer than one job
@@ -82,4 +85,7 @@ jobs:
           cache-dependency-path: web/package-lock.json
       - run: uv python install 3.13
       - run: make sync
+      # The measured servers run in the sandbox. It needs user namespaces,
+      # which Ubuntu 24.04 restricts through AppArmor by default.
+      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: make perf-check

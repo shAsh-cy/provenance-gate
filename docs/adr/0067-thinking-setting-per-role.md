@@ -30,8 +30,8 @@ Documented ways to turn it off per request, checked on 2026-12-14:
 ## Consequences
 
 - Both settings can be measured on the same tasks and compared without one serving the other's cached answers.
-- With plan validity at 1 of 37, below the 50 percent the iteration set as the bar, the local column's dev tier is not started (STATUS records the failure modes).
+- With plan validity at 1 of 37, below the bar of 50 percent, the local column's dev tier is not started (STATUS records the failure modes).
 
-## Overrides the build prompt?
+## Differs from the original specification?
 
 No.

@@ -17,6 +17,6 @@ ADR 0073 puts a mode A run beside the existing two traces of each replay scenari
 
 The trace schema is unchanged; the scenario schema gains one optional field and one kind. A plan with branches would need a step-to-node record from the interpreter itself; the builder refuses such a plan rather than mapping it wrongly.
 
-## Overrides the build prompt?
+## Differs from the original specification?
 
 No.

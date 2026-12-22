@@ -32,7 +32,7 @@ The interceptor chain alone is below 0.5 ms. The whole per-call CPU difference e
 
 ## Decision
 
-Keep all four budgets as section 10 states them. Do not revise them from numbers taken on a loaded machine. The lead's `make perf` run on a quiet machine (the guard passing before and after) decides whether they are met; this ADR records what was measured until then.
+Keep all four budgets as section 10 states them. Do not revise them from numbers taken on a loaded machine. The `make perf` run on a quiet machine (the guard passing before and after) decides whether they are met; this ADR records what was measured until then.
 
 ## Consequences
 
@@ -40,6 +40,6 @@ Keep all four budgets as section 10 states them. Do not revise them from numbers
 - The next work on the stdio added p50, in order of measured size: the not-attributed 265 us (profile the gateway child with the writer thread present, on a quiet machine), the policy stage (control labels, call hash and decision record are about 55 us of its 127 us), and the audit writer's per-call flush (about 70 us of CPU plus most of the 127 us of system time).
 - If the quiet run still misses a budget, a later ADR states the revised budget and why, as section 10 requires.
 
-## Overrides the build prompt?
+## Differs from the original specification?
 
 No. It records a missed budget, as section 10 asks, and does not change it.

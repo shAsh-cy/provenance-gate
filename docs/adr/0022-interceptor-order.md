@@ -5,7 +5,7 @@
 
 ## Context
 
-The gateway is a list of `mcp_relay` interceptors. The build prompt names pin gate, policy and approvals, secret redaction, labelling, and "audit records and events" as interceptors. Order matters: a stage sees the result only after every stage inside it.
+The gateway is a list of `mcp_relay` interceptors. The original specification names pin gate, policy and approvals, secret redaction, labelling, and "audit records and events" as interceptors. Order matters: a stage sees the result only after every stage inside it.
 
 ## Decision
 
@@ -22,6 +22,6 @@ Audit records and events are written by a `Recorder` collaborator injected into 
 
 Each stage is testable alone, and the composition is tested end to end with fakes (`test_gateway.py`). The label map of one result lives only in local variables of one call.
 
-## Overrides the build prompt?
+## Differs from the original specification?
 
 Yes, in form: audit and events are a collaborator rather than a fifth interceptor.

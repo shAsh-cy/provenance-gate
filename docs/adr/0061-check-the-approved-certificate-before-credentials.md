@@ -23,6 +23,6 @@ A pinned server that presents another certificate no longer connects at all, so 
 
 Initial contact still trusts the certificate it meets: before any approval, the probed certificate is the only reference.
 
-## Overrides the build prompt?
+## Differs from the original specification?
 
 No.

@@ -21,6 +21,6 @@ ADR 0009 set the stdio and HTTP floor to a bare MCP SDK passthrough proxy (`prov
 - The relay's cost over a hand-written SDK proxy is no longer visible in the budget rows. It can be read from the floor rows against the FastMCP reference, and `bench/perf/attribute_stdio.py` measures it directly.
 - The bare SDK proxy stays in `perf/servers.py` for comparisons with earlier numbers, but `make perf` no longer runs it.
 
-## Overrides the build prompt?
+## Differs from the original specification?
 
 In part. Section 10 asks for the floor as "(b) a bare FastMCP proxy over stdio" and "(c) over Streamable HTTP". ADR 0009 already replaced FastMCP with the SDK. The floor is now the relay itself, which is what the gateway runs on; the FastMCP proxy is still measured and reported, as a reference.

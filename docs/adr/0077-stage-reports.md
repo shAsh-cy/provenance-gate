@@ -41,6 +41,6 @@ All fields are optional additions, so the event schema version stays 1.
 - Stage reports are built from the decision that was made, never by deciding again.
 - The timing added to the hot path is measured by `make perf` like any other cost.
 
-## Overrides the build prompt?
+## Differs from the original specification?
 
 No.

@@ -43,6 +43,6 @@ Two windows of one MCP client start two stdio gateways on one state directory. E
 
 This amends ADR 0016, 0051 and 0062, which speak of one writer.
 
-## Overrides the build prompt?
+## Differs from the original specification?
 
 No.

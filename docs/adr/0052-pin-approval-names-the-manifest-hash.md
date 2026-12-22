@@ -17,6 +17,6 @@
 
 Approval takes one more argument; scripts read the hash from `pin diff` or from the `PinStatus` returned by `observe`. A server that changes its manifest between review and approval gets a refusal, and the operator reviews again.
 
-## Overrides the build prompt?
+## Differs from the original specification?
 
 No.

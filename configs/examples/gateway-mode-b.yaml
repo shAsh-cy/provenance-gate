@@ -59,7 +59,7 @@ servers:
       command: python3
       args: ["-m", "mcp_relay.testservers.mail", "--stdio"]
       env:
-        MAIL_API_TOKEN: secret://mail_api_token   # resolved at spawn time
+        MAIL_API_TOKEN: secret://mail_api_token   # read when the gateway starts
       sandbox:
         mode: required
         network: none
@@ -79,7 +79,7 @@ servers:
       kind: http
       url: http://127.0.0.1:8931/mcp   # python -m mcp_relay.testservers.fetch --http 8931
       headers:
-        Authorization: secret://fetch_bearer      # resolved per request
+        Authorization: secret://fetch_bearer      # read when the gateway starts
     tools:
       fetch:
         consequential: false

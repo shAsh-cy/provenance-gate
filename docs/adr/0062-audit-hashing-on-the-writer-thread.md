@@ -31,6 +31,6 @@ Measured with the same micro-benchmark after the change: median 12.2 to 12.5 us 
 
 (Amended 2026-12-14.) `tests/test_audit_writer.py` checks that bodies with lone surrogates in values or keys, or oversized integers, are refused by `append` while the records around them are written; that a record which fails serialisation on the writer thread (with the check switched off), and an fsync that fails with `ENOSPC` or `EIO`, fail the log with the head still naming the last fsynced record, every later `append`, `flush`, `head` and `close` raising, and the log on disk verifying with its anchor; that the writer thread logs the cause of an `ENOSPC` without the record's contents, and that an interrupt while writing fails the log and propagates. `tests/test_gateway.py::test_a_failed_audit_log_forwards_nothing` checks that the gateway forwards no call once `append` raises. The body check now does more work per value (a depth per container and an encode of non-ASCII text); its cost was not measured again, since the machine was running a benchmark.
 
-## Overrides the build prompt?
+## Differs from the original specification?
 
 Yes. Section 3.10 says the hash chain is extended synchronously in memory. It is now extended on the writer thread, in enqueue order, before the batch is written. The ordering, the crash window and the verifiability that the synchronous extension was there to give are kept.

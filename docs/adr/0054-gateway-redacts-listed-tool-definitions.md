@@ -17,6 +17,6 @@ The pin gate redacts known secret values, and their encodings matched by the red
 
 Listing tools costs one redaction pass per tool; `tools/list` is not on the per-call path. A tool whose description legitimately contains a configured secret value shows the marker instead.
 
-## Overrides the build prompt?
+## Differs from the original specification?
 
 No.

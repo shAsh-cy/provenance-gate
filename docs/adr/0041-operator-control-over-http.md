@@ -24,6 +24,6 @@ One port per gateway config. An operator who runs several stdio gateways gives e
 
 `provgate serve --http HOST:PORT` can listen on another port than the config names. An operator command then asked the config's port: another program there got the operator token, and an empty answer read as "nothing is waiting". `approvals list`, `approve`, `deny` and `context reset` take `--gateway HOST:PORT`, a loopback address only, since the operator routes have no TLS. The console prints its command with the address of its own gateway, and `approvals list` names the address it asked when nothing is waiting. Without the option the commands use the config's address as before.
 
-## Overrides the build prompt?
+## Differs from the original specification?
 
 No.

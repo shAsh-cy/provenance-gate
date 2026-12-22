@@ -15,6 +15,6 @@ For a stdio downstream the context is the gateway process lifetime. For an HTTP 
 
 Two agents sharing a token share a context label, which only makes the policy stricter. Mode B is coarse by design: one untrusted result taints every later consequential call in the context.
 
-## Overrides the build prompt?
+## Differs from the original specification?
 
 No.

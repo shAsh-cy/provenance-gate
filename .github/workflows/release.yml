@@ -1,6 +1,6 @@
 # Builds wheels and the static site on a version tag, signs them with Sigstore
-# (keyless, GitHub OIDC) and attaches SLSA build provenance. Written, not yet
-# exercised: see docs/PUBLISHING.md.
+# (keyless, GitHub OIDC) and attaches SLSA build provenance. Written before the
+# repository was pushed to GitHub: see docs/PUBLISHING.md.
 name: release
 
 on:

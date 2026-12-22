@@ -5,9 +5,9 @@
 
 ## Context
 
-Ollama (0.40.21) runs on the Windows host and listens only on Windows' `127.0.0.1:11434`. WSL runs in NAT mode (no `networkingMode=mirrored` in `.wslconfig`), so from WSL neither `http://127.0.0.1:11434`, `localhost` nor the WSL default gateway address answers. Windows' own `curl.exe`, run from WSL through interop, does reach it. The owner's machine configuration is not ours to change during the build: no edit of `.wslconfig`, no restart of the Ollama app, no `wsl --shutdown`.
+Ollama (0.40.21) runs on the Windows host and listens only on Windows' `127.0.0.1:11434`. WSL runs in NAT mode (no `networkingMode=mirrored` in `.wslconfig`), so from WSL neither `http://127.0.0.1:11434`, `localhost` nor the WSL default gateway address answers. Windows' own `curl.exe`, run from WSL through interop, does reach it. The bridge changes nothing on the Windows host: no edit of `.wslconfig`, no restart of the Ollama app, no `wsl --shutdown`.
 
-Measured on 2026-12-14, 20 requests of `GET /api/version` each: `curl.exe` run directly from WSL, median 0.070 s (0.060 to 0.111); through the bridge, median 0.070 s (0.059 to 0.164). Nearly all of it is starting a Windows process through interop. The lead's preflight measured about 0.14 s per call under other load. Either way it is small against a model request of several seconds, but it is added to every request, cached requests excepted.
+Measured on 2026-12-14, 20 requests of `GET /api/version` each: `curl.exe` run directly from WSL, median 0.070 s (0.060 to 0.111); through the bridge, median 0.070 s (0.059 to 0.164). Nearly all of it is starting a Windows process through interop. An earlier check measured about 0.14 s per call under other load. Either way it is small against a model request of several seconds, but it is added to every request, cached requests excepted.
 
 ## Decision
 
@@ -48,6 +48,6 @@ The proper fix is on the host, and makes the bridge unnecessary. Either:
 
 2. Or let Ollama listen beyond loopback: set the Windows user variable `OLLAMA_HOST=0.0.0.0:11434`, restart the Ollama app, and add a Windows Defender Firewall inbound rule for TCP 11434 limited to the WSL virtual adapter's subnet (here `WSL_SUBNET`), for example `New-NetFirewallRule -DisplayName "Ollama from WSL" -Direction Inbound -Protocol TCP -LocalPort 11434 -RemoteAddress WSL_SUBNET -Action Allow`. Then set `OLLAMA_BASE_URL=http://WSL_GATEWAY:11434` (the WSL default gateway, which `make keys-check` prints). Without the firewall limit the model is open to the local network.
 
-## Overrides the build prompt?
+## Differs from the original specification?
 
 No. Section 9 names `OLLAMA_BASE_URL` with mirrored networking as the default; the bridge serves that same URL without the host change.

@@ -15,6 +15,6 @@ The gateway is Python, sharing the MCP SDK with the runtime and the bench. The w
 
 The latency budget is stated relative to a measured floor; if the gateway misses it, the stage breakdown shows where. No hosted keys, no hosted untrusted servers.
 
-## Overrides the build prompt?
+## Differs from the original specification?
 
 No.

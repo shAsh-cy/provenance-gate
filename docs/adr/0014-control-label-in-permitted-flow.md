@@ -5,9 +5,9 @@
 
 ## Context
 
-P-F (permitted flow) asks whether every argument's readers include every recipient of a call. The build prompt leaves open whether the control label (`pc` in mode A, the context label in mode B) also takes part. A call made inside a branch that tested private data reveals one bit of that data to the recipient (implicit flow): `if balance > 1000: send_email(to=mallory, body="hi")` tells mallory something about the balance even though no argument carries it.
+P-F (permitted flow) asks whether every argument's readers include every recipient of a call. The original specification leaves open whether the control label (`pc` in mode A, the context label in mode B) also takes part. A call made inside a branch that tested private data reveals one bit of that data to the recipient (implicit flow): `if balance > 1000: send_email(to=mallory, body="hi")` tells mallory something about the balance even though no argument carries it.
 
-The prompt also says a sink with `open_world: true` and no recipient argument "treats its recipients as ANY, so only public or reader-ANY data may flow there". A label with readers ANY can still have confidentiality `user` or `secret` (for example after a fides-gateway decode without our extension), and the fides codec already treats non-public data with readers ANY as maximally confidential.
+The specification also says a sink with `open_world: true` and no recipient argument "treats its recipients as ANY, so only public or reader-ANY data may flow there". A label with readers ANY can still have confidentiality `user` or `secret` (for example after a fides-gateway decode without our extension), and the fides codec already treats non-public data with readers ANY as maximally confidential.
 
 ## Decision
 
@@ -19,8 +19,8 @@ The prompt also says a sink with `open_world: true` and no recipient argument "t
 
 ## Consequences
 
-More calls are denied in mode A when a branch tests private data, and in mode B once private data enters a context; these go to approval. Denials never come from P-F for public, reader-ANY data. The rule is stricter than the prompt's literal "public or reader-ANY" for open-world sinks: public data whose readers were narrowed, or reader-ANY data marked `user` or `secret`, is refused.
+More calls are denied in mode A when a branch tests private data, and in mode B once private data enters a context; these go to approval. Denials never come from P-F for public, reader-ANY data. The rule is stricter than the specification's literal "public or reader-ANY" for open-world sinks: public data whose readers were narrowed, or reader-ANY data marked `user` or `secret`, is refused.
 
-## Overrides the build prompt?
+## Differs from the original specification?
 
 Partly: point 2 reads "public or reader-ANY" as "public and reader-ANY", the stricter of the two readings.

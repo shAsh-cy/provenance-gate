@@ -15,6 +15,6 @@ A context returns to BOTTOM only through `provgate context reset`. Every read an
 
 Memory stays bounded: live entries, tombstones, the cleared list and 8 KiB. The filter has false positives, so in a deployment that has forgotten many contexts an unrelated new context may start at TOP and need approvals until reset. That over-blocks. A long idle session resumes with the label it had, not a clean one. `tests/test_contexts.py` checks the retry-after-TTL case, eviction, overflow to TOP and the memory bound.
 
-## Overrides the build prompt?
+## Differs from the original specification?
 
 No.

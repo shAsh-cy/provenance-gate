@@ -144,6 +144,6 @@ The root of a label block is the join of what it covers. In mode A the gateway u
 - The roles in `configs/agentdojo/` are reviewed against the tools' meaning by someone who has not seen the results.
 - Mutants cover an undeclared role read as `content`, the role check skipped inside a branch, `content` exempted from P-F, a trusted label on a tool that returns content, a result that does not carry the labels of its arguments, and `secret` content exempted from P-T.
 
-## Overrides the build prompt?
+## Differs from the original specification?
 
-Yes. Section 3.3 states P-T over every argument label. Iteration 2 changes it.
+Yes. Section 3.3 states P-T over every argument label. This record exempts arguments declared as content, within the limits it states.

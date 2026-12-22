@@ -5,7 +5,7 @@
 
 ## Context
 
-The prompt asks for added latency with a stage breakdown: decode, label, codec, policy, audit append, encode. The gateway is a relay on the MCP SDK. The SDK decodes and encodes MCP messages in the gateway, and it does the same in the bare proxy that sets the floor, so the floor already includes that work.
+The specification asks for added latency with a stage breakdown: decode, label, codec, policy, audit append, encode. The gateway is a relay on the MCP SDK. The SDK decodes and encodes MCP messages in the gateway, and it does the same in the bare proxy that sets the floor, so the floor already includes that work.
 
 ## Decision
 
@@ -27,6 +27,6 @@ Labelling a 1 MB result is timed on the labelling stage alone. With a static res
 
 The breakdown shows where the gateway's own work goes. It does not explain the remainder, which is mostly SDK and relay overhead outside the stages. Profiling the remainder is listed as follow-up work.
 
-## Overrides the build prompt?
+## Differs from the original specification?
 
 Yes, in part: `decode` is not a separate stage, and `encode` means the redaction stage. The reasons are above.

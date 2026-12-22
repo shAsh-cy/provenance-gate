@@ -37,6 +37,6 @@ Read or measured before deciding:
 - No recording from before the change of the cache key is reused: all 505 in `bench/cache/llm` are misses. They are kept.
 - The schema names the approved tools to the provider. The planner's prompt already did.
 
-## Overrides the build prompt?
+## Differs from the original specification?
 
 No.

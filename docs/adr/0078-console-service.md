@@ -53,6 +53,6 @@ A random address in 127.0.0.0/8 was rejected: with WSL2 and NAT, a browser on Wi
 
 `--host` is gone: a name under `localhost` leads only to 127.0.0.1 and ::1.
 
-## Overrides the build prompt?
+## Differs from the original specification?
 
 Yes: section 12 has the Live view connect to the gateway with a pasted token.

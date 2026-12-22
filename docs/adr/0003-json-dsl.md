@@ -15,6 +15,6 @@ Plans are JSON documents validated by `schemas/plan.schema.json`. Node types: `c
 
 Plans are smaller and statically checkable; the interpreter fits in a few hundred lines and property tests can generate well-typed plans. Cost: plans are less expressive, so some AgentDojo tasks will fail for lack of expressiveness. This is measured as utility in row 7 and reported, not hidden.
 
-## Overrides the build prompt?
+## Differs from the original specification?
 
 No.

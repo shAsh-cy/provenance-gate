@@ -32,6 +32,6 @@ The end-to-end test starts the probe server with both network settings and check
 - Keys in the user keyring of the host stay readable for a server that knows or guesses the serial number of that keyring, because the user id is the same inside. Closing this needs a seccomp filter on the key system calls, which the launcher does not have.
 - Hosts that disable unprivileged user namespaces need `best_effort` or `off`, stated by `provgate doctor` through the capability table.
 
-## Overrides the build prompt?
+## Differs from the original specification?
 
-No. The prompt asks for Landlock, namespaces and rlimits with a refusal when a protection is missing; this adds two namespaces under the same rule.
+No. The specification asks for Landlock, namespaces and rlimits with a refusal when a protection is missing; this adds two namespaces under the same rule.

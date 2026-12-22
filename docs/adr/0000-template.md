@@ -15,6 +15,6 @@ What we do.
 
 What becomes easier, what becomes harder, what is measured to check it.
 
-## Overrides the build prompt?
+## Differs from the original specification?
 
-No, or: which instruction, and why.
+No, or: which point of the specification, and why.

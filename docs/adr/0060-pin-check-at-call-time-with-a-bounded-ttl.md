@@ -24,6 +24,6 @@ The window is exact on the gateway's clock: a forwarded call is preceded by a li
 
 The property test `tests/test_pin_freshness.py::test_no_call_reaches_a_changed_tool_more_than_pin_ttl_after_the_change` drives the gate with a manual clock, an upstream whose tool changes between calls or during a listing, listings that take time, and client listings in between, for `pin_ttl` of 0, 0.5, 5 and 30 s; it checks the predicate for every call, that calls are forwarded while nothing changed, and that with 0 no call made after a change is forwarded. Recording the listing time at its end instead of its start makes it fail. (Amended 2026-12-14.) Client listings are also modelled as a start, which takes the definition then served, and a completion, as separate steps interleaved with changes and calls. The 5,000-example run found a late client listing that reopened a changed tool; that sequence is kept as an explicit example so every profile runs it, and `test_a_late_client_listing_does_not_reopen_a_changed_tool` states it directly.
 
-## Overrides the build prompt?
+## Differs from the original specification?
 
 No. Section 3.6 asks that any later difference blocks the changed tool; this bounds how much later the difference is seen.

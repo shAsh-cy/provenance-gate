@@ -37,6 +37,6 @@ The existing transparency properties (`test_policy_properties.py`) and mutant 11
 - An operator who writes a Cedar rule on `context.recipients` gets per-value keys and the lower hit rate back, which is correct for such a rule.
 - In mode B the endorsement bit is always false in practice (the gateway never computes endorsement there), so it adds no keys.
 
-## Overrides the build prompt?
+## Differs from the original specification?
 
 Section 3.3 keys the cache by `(tool_id, arg_labels, pc_or_context_label, principal)`. ADR 0013 added recipients by value because that key is unsound for P-F; this ADR keeps it sound while keying recipients by what P-F reads from them.

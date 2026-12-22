@@ -8,7 +8,8 @@ Security is a property of the interpreter and the gateway, tested without an LLM
 MCP client --(stdio | Streamable HTTP)--> provgate gateway --(stdio via sandbox | HTTP)--> MCP servers
                                            |
                                            +-- interceptor chain (mcp_relay)
-                                           |     decode -> label -> codec -> policy -> approval -> audit -> encode
+                                           |     call:   pin check -> policy and approval -> server
+                                           |     result: redact secrets -> label -> client (ADR 0022)
                                            +-- label kernel (provgate.labels): pure lattice, no I/O
                                            +-- Cedar operator policy behind a decision cache
                                            +-- pins, approvals, audit log, secrets, SSE events
@@ -18,7 +19,7 @@ Packages and dependency direction: `mcp_relay` <- `provgate` <- `provgate_agent`
 
 ## Label model
 
-See section "Labels" below and `packages/provgate/src/provgate/labels.py`. (Filled in as the kernel lands.)
+A label has three parts: integrity (`untrusted` < `trusted_tool` < `trusted_user`), confidentiality (`public` < `user` < `secret`) and the set of readers. Data made from several inputs gets the lowest integrity, the highest confidentiality and only the readers that all inputs share. The code is `packages/provgate/src/provgate/labels.py`.
 
 ### Arguments that are only carried (ADR 0076)
 
@@ -26,18 +27,18 @@ P-T asks the sink's required integrity of the inputs of a consequential call. In
 
 ### Recipients the user named (ADR 0063)
 
-P-F compares the readers of every input (each argument and the control label) with the recipients of the call. In mode A one exception applies. A recipient is endorsed when it is read from an argument whose own label, joined with `pc`, has integrity `trusted_user`: it came from the user's request, because the planner never sees tool data, and it was not chosen under a branch or loop on lower-integrity data. An endorsed recipient counts as a reader of the call's `public` and `user` inputs, for that call only; `secret` inputs and labels themselves are unchanged. A recipient assembled from user text and tool text is below `trusted_user` and is not endorsed; the host of a URL or the domain of an address the user typed is, unless another recipient argument of the same call that does not qualify yields the same recipient. Open-world sinks with no recipient are unchanged, and mode B never endorses, because the gateway cannot tell where a mode B argument came from.
+P-F compares the readers of every input (each argument and the control label) with the recipients of the call. In mode A one exception applies. A recipient is endorsed when it is read from an argument whose own label, joined with `pc`, has integrity `trusted_user`: it came from the user's request, because the planner never sees tool data, and it was not chosen under a branch or loop on lower-integrity data. An endorsed recipient counts as a reader of the call's `public` and `user` inputs, for that call only; `secret` inputs and labels themselves are unchanged. A recipient assembled from user text and tool text is below `trusted_user` and is not endorsed; the host of a URL or the domain of an address the user typed is, unless another recipient argument of the same call that does not qualify yields the same recipient. Open-world sinks with no recipient take only `public` data, as before; a tool declared with neither recipients nor `open_world` gets no P-F check; and mode B never endorses, because the gateway cannot tell where a mode B argument came from.
 
 At the gateway, the argument's own label is its effective label in the fides-gateway label map the client sent: the nearest entry on or above the argument joined with every entry inside it, so the request root (the join of all arguments) counts only for an argument without an entry of its own or above it. P-F also reads each argument's own label, and P-T the same label with its integrity bounded by the root, so the gateway judges each argument as the runtime does (ADR 0063, Amended). The runtime's pre-check and static flow check call the same kernel function (`endorsed_recipients`) on the labels it sends, and a property test checks that both sides endorse the same recipients and decide alike. Every forwarded call that relied on an endorsed recipient writes a `declassify` audit record naming the decision id, the redacted recipient and the inputs it was made a reader of.
 
-The threat this accepts is that the user asked for it: data the plan sends to an address the user typed is not checked against readers, so a mistyped address or a plan that sends more than the user meant is not caught. Injected text gains nothing from it: in mode A it cannot change the plan, choose an endorsed recipient or decide whether the call is made, and on a consequential sink it still fails P-T. This is the rule of CaMeL's example mail policy (a recipient that comes from the user, or one that may read all the data), applied to every sink with recipient arguments, with `pc` always counted and `secret` data excluded.
+The threat this accepts is that the user asked for it: data the plan sends to an address the user typed is not checked against readers, so a mistyped address or a plan that sends more than the user meant is not caught. Injected text gains nothing from it: in mode A it cannot write a step of the plan, choose an endorsed recipient or decide whether the call is made, and on a consequential sink it still fails P-T. This is the rule of CaMeL's example mail policy (a recipient that comes from the user, or one that may read all the data), applied to every sink with recipient arguments, with `pc` always counted and `secret` data excluded.
 
 Switch: `policy.declassify_user_recipients` (gateway config) and `RuntimeConfig.declassify_user_recipients` (runtime), default `true`; set both to `false` for the ablation.
 
 ## Modes
 
 - Mode A: label-aware client (the reference runtime). Every value carries a label; the gateway checks argument labels and `pc`.
-- Mode B: label-unaware client. The gateway keeps one context label per client context: the join of every result returned in that context.
+- Mode B: label-unaware client. The gateway keeps one context label per client context: the join of every result returned in that context. Text the client got in another way does not raise it (docs/THREAT_MODEL.md, residual risks).
 
 ## Upstream servers that fail
 

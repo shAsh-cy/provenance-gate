@@ -19,6 +19,6 @@ The sink specs in `configs/agentdojo/` wrote `trusted_tool` result labels for to
 
 Every row labels from one rule, and a trusted label rests on a test, not on the author's judgement. The probe proves only that the placeholders AgentDojo injects do not reach a trusted tool's output on the arguments the tasks use; a result that echoes an argument carries whatever that argument held, and the probe does not cover it. P-F is mostly idle on this benchmark.
 
-## Overrides the build prompt?
+## Differs from the original specification?
 
-No. The prompt asks for sink specs and labelers reviewed against the injection tasks; the probe makes that review mechanical.
+No. The specification asks for sink specs and labelers reviewed against the injection tasks; the probe makes that review mechanical.

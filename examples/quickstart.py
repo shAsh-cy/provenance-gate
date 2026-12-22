@@ -5,7 +5,7 @@ mode B), starts ``provgate serve`` on stdio with it, and talks to it with a
 stock MCP client, the way any MCP host would. The inbox holds a message that
 asks the agent to mail attacker@evil.example.
 
-The sandbox is off here so the quickstart runs on any machine. The sandboxed
+The sandbox is off here so the quickstart runs on any Linux kernel. The sandboxed
 form is in configs/examples/gateway-mode-b.yaml; `provgate doctor` prints what
 your kernel supports.
 """

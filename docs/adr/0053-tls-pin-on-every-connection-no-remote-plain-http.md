@@ -17,6 +17,6 @@ The HTTP upstream took the TLS fingerprint on a separate probe connection and th
 
 A certificate change between connections makes calls fail instead of reaching another server; reconnecting records the new fingerprint, which the pin then blocks until re-approval. Remaining gap: the opening connection after a start sends credentials to whichever certificate the probe saw, before the pin gate compares it with the approved fingerprint; an attacker with a trusted certificate who is present at that moment receives the credentials, and the server is then blocked. `tests/test_http_pinning.py` serves two trusted certificates in turn and checks that the second never receives the request.
 
-## Overrides the build prompt?
+## Differs from the original specification?
 
 No.

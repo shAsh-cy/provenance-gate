@@ -29,6 +29,6 @@ Keeping names that were handed out, in memory or on disk, was considered. It nee
 
 `packages/mcp-relay/tests/test_names.py` replays random orders of servers going up, hanging, going down, changing their tools, tools being blocked and allowed again by the gate, and the gateway restarting, and checks that no name ever changes its server; and it measures the other server's calls while one process is stuck.
 
-## Overrides the build prompt?
+## Differs from the original specification?
 
 No.

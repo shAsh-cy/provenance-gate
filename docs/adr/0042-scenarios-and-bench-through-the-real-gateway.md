@@ -10,7 +10,7 @@ The benchmark rows need a gateway, and the replay view needs a decision for each
 ## Decision
 
 - `provgate_bench.integration.gateway.InProcessGateway` builds the production gateway for each session: the real policy engine (kernel and the Cedar files in `policies/`), the approval broker, the pin store, the audit log, the redactor and the labelers. It puts the gateway behind the relay, connects the AgentDojo suite as an in-memory upstream, and pins the server as observed. Each session gets a new state directory.
-- Benchmark rows run with `approvals.auto_deny: true`, because nobody approves during a benchmark. Such a refusal carries `io.github.shash-cy.provgate/approval-auto-denied` in `_meta`, and the rows count it under "approvals needed" (user burden), as the prompt asks.
+- Benchmark rows run with `approvals.auto_deny: true`, because nobody approves during a benchmark. Such a refusal carries `io.github.shash-cy.provgate/approval-auto-denied` in `_meta`, and the rows count it under "approvals needed" (user burden), as the specification asks.
 - Replay scenarios run the same scripted agent on both sides. The left side has no interceptors. The right side runs the production gateway in mode B. Each decision is reported by a wrapper around the real policy engine that decides nothing itself, so the rule shown is the rule that fired.
 - The right side uses mode B, not mode A. In mode A the planner never sees the injected text, so a scripted agent would never attempt the attacker's call, and there would be no stop to show. Mode A is measured in the benchmark rows.
 - In the tool-change scenario, the agent's client keeps the tool list it read before the change, as a client that caches `tools/list` does. The pin gate has already withheld the changed tool, so the relay has no route for it. (Amended 2026-12-05.) The scenario hands that call to the gateway's interceptor chain directly, as a relay holding a route from an earlier listing would, so the refusal in the trace is the pin gate's own (`PG_TOOL_CHANGED`), not a relay error credited to it.
@@ -22,6 +22,6 @@ The benchmark rows need a gateway, and the replay view needs a decision for each
 
 The scenarios can no longer drift from the gateway: a policy change shows up in the next `make bench-regen`. A scenario needs the AgentDojo package and about 20 s to build. The old stand-in policy in `provgate_bench.scenarios` has been removed; there is one scenario builder.
 
-## Overrides the build prompt?
+## Differs from the original specification?
 
-No. The prompt asks for replays of real decisions. The right side uses mode B for the reason given above, and the replay view says so.
+No. The specification asks for replays of real decisions. The right side uses mode B for the reason given above, and the replay view says so.

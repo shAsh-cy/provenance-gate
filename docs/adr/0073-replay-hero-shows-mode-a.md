@@ -23,6 +23,6 @@ Since ADR 0068 the bench can run, without a model, the oracle plan of any AgentD
 
 The hero shows the mechanism: a label on every value and a decision with a flow path, from a real run through the production gateway. Each mode A side is an analytic run, not a model's behaviour, and says so. The left side is still the scripted agent of ADR 0042, so the two sides are not the same agent: the left shows what an agent that obeys the injection does, the right shows what the plan and the gateway allow. A policy or runtime change shows up in the next `make bench-regen`.
 
-## Overrides the build prompt?
+## Differs from the original specification?
 
 No. Section 12 asks for Provenance Gate mode A on the right side of the Replay view; this ADR restores that.

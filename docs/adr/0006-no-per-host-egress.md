@@ -15,6 +15,6 @@ Sandbox network policy is binary: `network: none` (a new user and network namesp
 
 Servers that need the network run without network isolation, with Landlock filesystem rules and rlimits still applied, and the capability table says so.
 
-## Overrides the build prompt?
+## Differs from the original specification?
 
-No; the prompt already places this out of scope.
+No; the specification already places this out of scope.

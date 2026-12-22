@@ -5,7 +5,7 @@
 
 ## Context
 
-Approvals are rate limited to `per_minute` prompts per context; excess requests are collapsed into one batch summary request whose `batched` count grows (T6, approval fatigue). The prompt does not say what approving that summary means. If approving it authorised the collapsed calls, one click would grant several calls the human never saw, which is the fatigue attack the limit exists to stop.
+Approvals are rate limited to `per_minute` prompts per context; excess requests are collapsed into one batch summary request whose `batched` count grows (T6, approval fatigue). The specification does not say what approving that summary means. If approving it authorised the collapsed calls, one click would grant several calls the human never saw, which is the fatigue attack the limit exists to stop.
 
 ## Decision
 
@@ -19,6 +19,6 @@ Approvals are rate limited to `per_minute` prompts per context; excess requests 
 
 Under an injection that triggers many consequential calls, the human sees at most `per_minute` prompts and one summary per context per minute, and no approval covers more than one exact call.
 
-## Overrides the build prompt?
+## Differs from the original specification?
 
 No.

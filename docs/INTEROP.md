@@ -59,7 +59,7 @@ We write (`provgate.codecs.agent_framework`):
 
 What is lost: per-path labels (only the join of the whole result is written), the `trusted_user`/`trusted_tool` difference, and `user` versus `secret`. A principal from another tenant decodes as `tenant/user`, which matches no local recipient. A `user_identity` label without principals decodes with no readers. An Agent Framework client reading our results with the installed `_label_from_mcp_meta` sees `user_identity` without principals, because that function does not read `metadata`.
 
-In this environment `import agent_framework` fails inside `agent_framework.observability` (an OpenTelemetry API mismatch), so the test that feeds our block to the installed reader skips here; the mapping above was taken from the source.
+`test_installed_agent_framework_reads_our_block` in `packages/provgate/tests/test_codec_af.py` feeds our block to the installed reader. It needs opentelemetry-api below 1.46, which the lockfile holds (ADR 0040); with 1.46 `import agent_framework` fails and the test skips. The mapping above was taken from the source.
 
 ## SEP-1913 trust and sensitivity annotations (read only, experimental)
 
@@ -89,6 +89,7 @@ All under the namespace `io.github.shash-cy.provgate` (`wire.NS`):
 | `io.github.shash-cy.provgate/policy` | reserved | |
 | `io.github.shash-cy.provgate/error` | denied result `_meta` | a fixed error code from `provgate.errors.ErrorCode` |
 | `io.github.shash-cy.provgate/approval-request` | denied result `_meta` | the approval id to wait for |
+| `io.github.shash-cy.provgate/approval-used` | forwarded result `_meta` | the id of the approval the gateway used up for this call; the mode A runtime raises labels for an approved call only when this is the approval it sent |
 | `io.github.shash-cy.provgate/approval-auto-denied` | denied result `_meta` | the id of an approval request that `approvals.auto_deny` refused at once (benchmark configs); it cannot be approved |
 | `io.github.shash-cy.provgate/relay-error` | relay error result `_meta` | a fixed code from `mcp_relay.errors` for an error the relay returns itself (unknown tool, upstream unavailable); the same code starts the result text |
 

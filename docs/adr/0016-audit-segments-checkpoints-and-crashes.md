@@ -18,6 +18,6 @@ The audit log must stay verifiable after rotation, pruning and a crash at any po
 
 A segment holding a checkpoint is usually shorter than `segment_bytes`. Retention counts the open segment, so `keep_segments: 2` keeps the newest closed segment plus the open one. Records queued but not fsynced at a crash are lost, which is the documented window. A property test interleaves writes, rotations, prunes, clock jumps and crashes that truncate the last segment at a random byte; a subprocess test kills a writer with SIGKILL while it writes.
 
-## Overrides the build prompt?
+## Differs from the original specification?
 
 No.

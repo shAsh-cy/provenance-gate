@@ -40,6 +40,6 @@ The readings (`cpu_idle_percent`, `sample_seconds`, and `others_cpu_percent` for
 - Work on the host outside WSL is not in these counters.
 - The decision is tested with a recorded busy reading. The quiet reading in the tests is the start of that recording with an end written by hand, because the machine was busy when this was built. `make perf` has not been run with the new check yet.
 
-## Overrides the build prompt?
+## Differs from the original specification?
 
 No. It replaces the load check that ADR 0072 mentions.

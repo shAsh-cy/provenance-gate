@@ -21,6 +21,6 @@ A deny whose reasons are all approval forbids yields `APPROVAL_REQUIRED`; a deny
 
 Rule ids in decisions, audit records and the flow inspector are stable across file order. The gateway calls `decide_approved` only after `ApprovalBroker.consume` returns true. An operator who wants a rule that no approval can override writes a forbid without `@approval`.
 
-## Overrides the build prompt?
+## Differs from the original specification?
 
 No.

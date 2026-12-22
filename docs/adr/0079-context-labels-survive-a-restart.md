@@ -40,6 +40,6 @@ Cases:
 
 `tests/test_ledger.py` checks a model that never forgets against random sequences of results, reads, evictions, resets and crashes; damaged files; failed writes; when the reset text may appear; the bounds; processes that share the file; mode A in between; the stdio cases, with random orders of sessions that start, read, die, end and are reset; and a reset while a result waits.
 
-## Overrides the build prompt?
+## Differs from the original specification?
 
 No.

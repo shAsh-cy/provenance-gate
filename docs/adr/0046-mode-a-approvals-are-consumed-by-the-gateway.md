@@ -19,6 +19,6 @@ ADR 0030 item 5 had the runtime resend an approved call with every argument labe
 
 One approval forwards exactly one call: a replay of the approved call is denied after the approval is used. A Cedar approval forbid is satisfied in mode A by a consumed approval, through `decide_approved`. A violation found by the pre-check costs two approver decisions when the approver cannot create gateway approvals itself; the second names the gateway request id. Tested in `packages/provgate-agent/tests/test_mode_a_approvals.py` through the gateway's own policy stage, broker and Cedar policies.
 
-## Overrides the build prompt?
+## Differs from the original specification?
 
 No.

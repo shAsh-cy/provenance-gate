@@ -15,6 +15,6 @@ Operator policy is Cedar, evaluated with `cedarpy`, behind a decision cache keye
 
 Cedar is analysable and has typed schemas; the cache makes the warm hot path a dictionary lookup. Keeping the lattice checks out of Cedar keeps the trusted core small enough to read in one sitting and avoids an FFI call per decision on a cache miss for the safety-critical part.
 
-## Overrides the build prompt?
+## Differs from the original specification?
 
 No.

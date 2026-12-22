@@ -15,6 +15,6 @@ The gateway records hashes at initial contact (executable SHA-256 or URL plus TL
 
 This is trust on initial use (TOFU) plus change detection. It does not detect a server that was malicious from the start; the operator's review of the pin is the control for that. We never describe this as signing.
 
-## Overrides the build prompt?
+## Differs from the original specification?
 
 No.

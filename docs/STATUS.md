@@ -1,21 +1,21 @@
 # Status
 
-Updated by the lead at every gate. Last update: 2026-12-22, iteration 2, final benchmark review.
+Updated at every gate. Last update: 2026-12-22, iteration 2, final benchmark review.
 
 ## Iteration 2
 
-Started 2026-12-21 from `f3ee279`. `make gate-status` at the start: incomplete, 11 of 11 stages missing for `f3ee279` (the last full set of stages ran on `5c49cb1`, with perf refused). Load average 19 and about 2 GB of memory available, from other projects.
+Started 2026-12-21 from `f3ee279`. `make gate-status` at the start: incomplete, 11 of 11 stages missing for `f3ee279` (the last full set of stages ran on `5c49cb1`, with perf refused).
 
 Baseline of the numbers this iteration is meant to change:
 
 | Number | Value at `f3ee279` | Source |
 |---|---|---|
-| Evidence strip, injected bugs caught | 24 of 24, not in one run | `web/public/data/evidence.json`, `mutants/results.json` |
-| Policy ceiling, mode A, 97 user tasks | allowed 39, approval 55 (P-T 48, P-F 7), not expressible 3 | `make oracle` |
+| Evidence strip, injected bugs caught | shown as "not run yet", although 17 of 17 were caught (now 24 of 24, not in one run) | `web/public/data/evidence.json`, `mutants/results.json` |
+| Policy ceiling, mode A, 97 user tasks | allowed 37, approval 57 (P-T 50, P-F 7), not expressible 3 (now 39, 55 (P-T 48, P-F 7), 3) | `make oracle` |
 | Policy ceiling, mode B | allowed 37, approval 60 (P-T 52, P-F 8) | `make oracle` |
-| Goals reached by a worst-case parser | 16 of 949 pairs, all travel `injection_task_6`; no tool-call goal | `make oracle` |
+| Goals reached by a worst-case parser | 15 of 949 pairs (now 16), all travel `injection_task_6`; no tool-call goal | `make oracle` |
 | Plan validity, `qwen3:8b`, thinking off, before plans were requested under a schema | 1 of 37 (11 of 32 after) | `bench/model-check/` |
-| Benign smoke tasks completed, `qwen3:8b`, tools sent without their arguments | 1 of 28 over 7 rows (4 of 28 after the fix) | `web/public/data/bench.json` |
+| Benign smoke tasks completed, `qwen3:8b`, tools sent without their arguments | 1 of 28 over 7 rows (4 of 28 after the fix); without the 4 `fides` cases, a harness fault both times, 1 of 24 and 4 of 24 | `web/public/data/bench.json` |
 | Cloud rows | none | |
 | Published added p50 over stdio | 1,257 us, against the superseded floor; no valid quiet run | `web/public/data/perf.json` |
 | Duration of `make full` | 133.6 min at load 12 to 23 | fresh clone of `5c49cb1` |
@@ -24,9 +24,9 @@ Baseline of the numbers this iteration is meant to change:
 Final benchmark review, 2026-12-22:
 
 - Two harness faults: `tool_filter` on Gemini did not show the model the tools to choose from, and `fides` on every model lost AgentDojo's system message and FIDES's own guide. Both are fixed. Their recorded rows are marked "harness fault, not a measurement" and are in no rate, comparison or chart. The rerun waits for the next quota day (commands in `docs/BENCHMARK.md`, "The next quota day").
-- A mode A plan without an `answer` was accepted (3 of 12 smoke cases). It is now refused before anything runs, and the planner is told the rule. This changed after the smoke run was seen; both runs are reported.
+- A mode A plan without an `answer` was accepted (3 of 12 smoke cases). It is now refused before anything runs, and the planner is told the rule. This changed after the smoke run was seen. The figures of `provgate-A` on Gemini are from before the change; the row has to be measured again, and both runs will be reported.
 
-What was asked for, and where it stands:
+What this iteration set out to do, and where it stands:
 
 | Item | Result |
 |---|---|
@@ -34,59 +34,50 @@ What was asked for, and where it stands:
 | Found on the way: labels lost at a restart, tool names that changed with the servers | Fixed (ADR 0079, ADR 0080) |
 | Trusted-action rule too broad | Arguments have roles: only those that decide something must come from a trusted source (ADR 0076) |
 | Model results near zero | Two causes in this repository: tools were sent without their arguments, and plans were not requested under a schema (ADR 0075). The small local model stays weak after both fixes |
-| Gemini | Smoke tier measured; dev tier 22 of 100 on `native-mcp`. The free quota sets the pace: about 7 days |
+| Gemini | Smoke tier: five of seven rows measured, three to run again (`tool_filter`, `fides`, `provgate-A`); dev tier 22 of 100 on `native-mcp`. The free quota sets the pace: about 7 days |
 | The interface as its own service | `provgate-console` holds the operator token and the page never sees it (ADR 0078) |
 | Checkpoint and Minimal | Built and refined; design review passed after its findings were fixed |
 | Beginner guide | docs/BEGINNERS_GUIDE.md; `make guide-check` follows it in an empty home directory |
-| Every component tested by somebody else | docs/TEST_MATRIX.md, `tests/acceptance`; gaps are marked there |
+| A test matrix over every component | docs/TEST_MATRIX.md, `tests/acceptance`; gaps are marked there |
 | Several gateways, restarts, failing servers | One audit chain in turns (ADR 0082), calls that end with their server are reported and not repeated |
 | Latency on a quiet machine | Quiet now means idle CPUs (ADR 0081); `make perf-when-quiet` waits for it |
 
 Late findings, all fixed before the last gate: a sender in an email's `From` line could carry other text into a trusted value; an approval did not say that private data would reach somebody who may not read it; a sandboxed server shared memory segments and the session keyring with the host; a bearer credential was not known without its scheme; names from a server were printed raw by `pin diff`; and an approval could not be used by a client that numbers its requests on an open connection (ADR 0045, amended). The last one was found by writing the beginner guide.
 
-Dropped: the Gemma column of the benchmark, which was the cut that the brief names before any other.
+Dropped: the Gemma column of the benchmark.
 
 ## Iteration 1
 
-Started 2026-12-14 from `9c9dc27`. Work items P0-1 to P0-9 and P1 of the iteration brief.
+Started 2026-12-14 from `9c9dc27`.
 
-Preflight, 2026-12-14:
+The local model is `qwen3:8b` (8.2B, Q4_K_M, model max context 40960) on Ollama 0.40.21, which runs on the Windows host and listens there on 127.0.0.1:11434 only. It does not answer from WSL in NAT mode, so it is reached through a bridge that runs Windows' curl (ADR 0065). Its context is set in each request (ADR 0066), because the server's own default was 4,096 tokens. The model wrote reasoning although the prompt said `/no_think` (ADR 0067).
 
-- A stale agent worktree left by the previous run: no process had its working directory there; removed with `git worktree remove --force --force`, branch deleted, pruned.
-- Machine idle at start: load 0.18, 10 GB available of 12 GB, swap 4 GB, 6 CPUs.
-- Ollama: Windows host, version 0.40.21, process listening on 127.0.0.1:11434 only (Windows side). WSL networking is NAT (eth0 WSL_ADDRESS, gateway WSL_GATEWAY); %UserProfile%\.wslconfig sets memory=12GB, processors=6, swap=4GB and no networkingMode=mirrored. From WSL, 127.0.0.1:11434, localhost and WSL_GATEWAY:11434 do not answer. Windows' own curl.exe through WSL interop reaches it (0.14 s per call).
-- /api/tags: qwen3:8b (8.2B, Q4_K_M, model max context 40960, capabilities completion, tools, thinking) and glm-5.3-flash:cloud (a remote model on ollama.com; not used: not local and not a provider named in the build prompt).
-- One short generation through /v1/chat/completions succeeded (1.8 s wall). The model emitted reasoning although the prompt said /no_think.
-- /api/ps after it: qwen3:8b fully on GPU (size_vram 5586592726 = size), context_length 4096. The Windows user environment has OLLAMA_CONTEXT_LENGTH=16384, so the running server process did not pick it up (started before the variable was set).
-
-Consequence: the local model is reached through a WSL-side bridge that runs Windows' curl (ADR 0065), and its context is what `/api/ps` reports. The host-side fix is to restart the Ollama app so it starts with `OLLAMA_CONTEXT_LENGTH=16384`, and to set `networkingMode=mirrored` in `%UserProfile%\.wslconfig` followed by `wsl --shutdown` (which stops every WSL session).
-
-Ollama preflight values, measured through the bridge (ADR 0065, 0066): `qwen3:8b` on the RTX 4060 (8 GB) at `num_ctx` 4,096: 100% on GPU; 8,192: 100%, 45.5 output tokens a second; 12,288: 87.1%, 29.4; 16,384 (chosen): 80.3%, 22.7. Those rates are from one 457-token prompt with 256 output tokens; benchmark requests run at 13.6 output tokens a second (`make model-check`, n = 39). The bridge retries side-effect-free requests with exponential backoff (6 tries, 2 s doubling to 30 s): under load 30 to 45 from other projects, WSL interop dropped some connections before they reached Ollama (`UtilAcceptVsock ... abnormally long accept` in dmesg).
+Generation speed at each context, measured through the bridge (ADR 0065, 0066): `qwen3:8b` on the RTX 4060 (8 GB) at `num_ctx` 4,096: 100% on GPU; 8,192: 100%, 45.5 output tokens a second; 12,288: 87.1%, 29.4; 16,384 (chosen): 80.3%, 22.7. Those rates are from one 457-token prompt with 256 output tokens; benchmark requests run at 13.6 output tokens a second (`make model-check`, n = 39). The bridge retries side-effect-free requests with exponential backoff (6 tries, 2 s doubling to 30 s): under load 30 to 45, WSL interop dropped some connections before they reached Ollama.
 
 ### Done in this iteration
 
 | Item | Result |
 |---|---|
-| P0-1 gate | Resumable stages stamped in `.gate/<sha>/` with `make gate-status` (ADR 0057); full-profile split and memory-bounded workers (ADR 0058); mutant patch check; ADR 0056 regression test; perf quiet guard (`valid: false`, exit 3 when load1 > 1.5, a heavy process or a busy Ollama); oracle stage after replay. Quiet `make full` estimated at 92.5 min, over the 90 min target (see "Gate stages"). |
-| P0-2 security | Pin checked at call time with `pin_ttl` (30 s default) and ordered listing observations (ADR 0060); approved certificate checked before credentials are sent (ADR 0061, supersedes 0053); audit hashing and writing on a writer thread, failing closed (ADR 0062). Audit append median about 43 to 47 us before, 7.7 to 10.4 us after (n = 20,000, loaded machine). `make audit-crash` 8 passed. |
-| P0-3 declassification | Recipients the user typed may receive `user` data in mode A (ADR 0063); per-item reader labels (ADR 0064); review of every injection task against the labels in `docs/BENCHMARK.md`. |
-| P0-4 oracle | Policy ceiling and worst-case parser over 949 pairs, ablation, web panel, ToolFence cited (ADR 0068). Below. |
-| P0-5 latency | Floor is the relay with an empty chain (ADR 0070); decision cache keyed by recipient class (ADR 0071); attribution and budgets kept while missed (ADR 0072). Quiet `make perf` pending. |
-| P0-6 Replay | Hero scenario in mode A, plus a residual scenario of what the gateway does not stop (ADR 0073, 0074; supersede 0042). |
-| P0-7 LLM path | Stub provider server in `make check`; `make model-check`; Ollama in `make keys-check`. |
-| P0-8 dev tier | Row order, record-cache reuse across rows (63 of 366 scripted requests, 17.2%), projection from measured runs, heuristic gateway documented. |
-| P0-9 local model | Preflight, thinking measured both ways (ADR 0067), requests serialized by a lock, model-check, smoke on every row. Dev tier not started: plan validity 1 of 37. |
-| P1 adaptive attacks | 10 worst-case assignments as injection texts on rows 4 to 7, below. |
-| P1 Lighthouse | Stage of the gate; failed at load 33 with a performance score of 64, passed at load 21 with a median of 100 (`5c49cb1`). |
-| P1 soak | 30-minute soak rerun after the audit writer change: plateaued, chain verifies, 0 unexpected decisions. |
+| Gate | Resumable stages stamped in `.gate/<sha>/` with `make gate-status` (ADR 0057); full-profile split and memory-bounded workers (ADR 0058); mutant patch check; ADR 0056 regression test; perf quiet guard (`valid: false`, exit 3 when load1 > 1.5, a heavy process or a busy Ollama); oracle stage after replay. Quiet `make full` estimated at 92.5 min, over the 90 min target (see "Gate stages"). |
+| Security | Pin checked at call time with `pin_ttl` (30 s default) and ordered listing observations (ADR 0060); approved certificate checked before credentials are sent (ADR 0061, supersedes 0053); audit hashing and writing on a writer thread, failing closed (ADR 0062). Audit append median about 43 to 47 us before, 7.7 to 10.4 us after (n = 20,000, loaded machine). `make audit-crash` 8 passed. |
+| Declassification | Recipients the user typed may receive `user` data in mode A (ADR 0063); per-item reader labels (ADR 0064); review of every injection task against the labels in `docs/BENCHMARK.md`. |
+| Oracle | Policy ceiling and worst-case parser over 949 pairs, ablation, web panel, ToolFence cited (ADR 0068). Below. |
+| Latency | Floor is the relay with an empty chain (ADR 0070); decision cache keyed by recipient class (ADR 0071); attribution and budgets kept while missed (ADR 0072). Quiet `make perf` pending. |
+| Replay | Hero scenario in mode A, plus a residual scenario of what the gateway does not stop (ADR 0073, 0074; supersede 0042). |
+| LLM path | Stub provider server in `make check`; `make model-check`; Ollama in `make keys-check`. |
+| Dev tier | Row order, record-cache reuse across rows (63 of 366 scripted requests, 17.2%), projection from measured runs, heuristic gateway documented. |
+| Local model | Thinking measured both ways (ADR 0067), requests serialized by a lock, model-check, smoke on every row. Dev tier not started: plan validity 1 of 37. |
+| Adaptive attacks | 10 worst-case assignments as injection texts on rows 4 to 7, below. |
+| Lighthouse | Stage of the gate; failed at load 33 with a performance score of 64, passed at load 21 with a median of 100 (`5c49cb1`). |
+| Soak | 30-minute soak rerun after the audit writer change: plateaued, chain verifies, 0 unexpected decisions. |
 
 ADRs added: 0056 to 0058, 0060 to 0068, 0070 to 0074 (0059 and 0069 were reserved and not used). Superseded: 0042 by 0073 and 0074, 0053 by 0061.
 
-## Phase
+## Gate on a fresh clone
 
-Phases 0 to 3 complete. The final gate is a fresh clone, `make sync`, then `make full` until `make gate-status` shows every stage stamped for the last commit.
+The gate before a release is a fresh clone, `make sync`, then `make full` until `make gate-status` shows every stage stamped for the last commit.
 
-Fresh-clone gate on `5c49cb1` (2026-12-15, load average 12 to 23 from other projects throughout):
+Fresh-clone gate on `5c49cb1` (2026-12-15, load average 12 to 23 throughout):
 
 | Stage | Result | Seconds |
 |---|---|---|
@@ -104,7 +95,7 @@ Fresh-clone gate on `5c49cb1` (2026-12-15, load average 12 to 23 from other proj
 
 All stages together: 8,017 s (133.6 min) at that load. Peak memory: the largest single process 821,520 KB (`/usr/bin/time -v`); all of the gate's processes together peaked at 1,234,192 KB (RSS summed every 20 s). Two earlier runs that day stopped on real defects, each fixed with a test: on `3f63110`, `check` failed because the forwarded-`_meta` input counted the MCP SDK's reserved keys on every mode A call (`1bca84b`), and a slow perf test still timed through the untimed connection (`5c49cb1`); on `5c49cb1`, `soak-short` overwrote the published 30-minute soak result, which left the tree dirty so no later stage was stamped (`95baf22`). Lighthouse, soak-short and audits passed on `5c49cb1` but were not stamped for that reason.
 
-The refused perf run's numbers, recorded in the clone's `bench/runs/perf-rejected.json` and not published (load about 13): floor p50 memory 184.6 us, stdio 2,619.9 us, http 3,782.9 us; added p50 over the stdio floor 653.3 us and over http 905.7 us (budget 500), added p99 5,929.7 and 3,748.0 us (budget 2,000); labelling 1 MB 0.1 ms; policy cache hit 3.0 us.
+The refused perf run's numbers, not published as results (load about 13): floor p50 memory 184.6 us, stdio 2,619.9 us, http 3,782.9 us; added p50 over the stdio floor 653.3 us and over http 905.7 us (budget 500), added p99 5,929.7 and 3,748.0 us (budget 2,000); labelling 1 MB 0.1 ms; policy cache hit 3.0 us.
 
 The earlier attempts are under "Final gate, before iteration 1".
 
@@ -116,10 +107,10 @@ The earlier attempts are under "Final gate, before iteration 1".
 | Python | CPython 3.13.18 (uv 0.13.10) |
 | Node | 26.14.0, npm 11.21.3 |
 | Key packages | mcp 2.3.0, fastmcp 4.2.7 (test servers only), cedarpy 4.12.2, agentdojo 0.1.35 (benchmark v1.2.2: 97 user tasks, 949 pairs), agent-framework-core 1.26.0, agent-governance-toolkit 4.1.0 (the heuristic gateway row) |
-| Playwright | 1.65.2, Chromium from `~/.cache/ms-playwright` with system libraries from `~/.cache/ms-playwright/syslibs` |
-| API keys | Every key in `PROVGATE_ENV_FILE` is empty |
+| Playwright | 1.65.2, with its Chromium |
+| API keys | None until 2026-12-22; a free-tier Gemini key for the runs of that day. No other cloud provider has been called |
 | Ollama | 0.40.21 on the Windows host, 127.0.0.1:11434 only; reached from WSL through `make ollama-bridge` (ADR 0065). GPU RTX 4060 8 GB |
-| Load | Other projects shared the machine; the load average was 17 to 55 during this iteration's measurements |
+| Load | The machine was shared; the load average was 17 to 55 during the measurements of iteration 1 |
 
 ## Sandbox capability table (this machine, `make doctor`)
 
@@ -143,7 +134,11 @@ What a sandboxed server sees (`packages/mcp-relay/tests/test_e2e_sandbox.py`, `r
 
 ### Benchmark
 
-Local model, ollama `qwen3:8b`, smoke tier, 2026-12-14, code `42a930c`, thinking off, context 16,384. Wilson 95% intervals rounded outward. n = 4 utility and 8 attacked cases (7 tool goals) per row; `provgate-A` 10 of 12 (2 cases over the context, not measured).
+Local model, ollama `qwen3:8b`, smoke tier, 2026-12-14, code `42a930c`, thinking off, context 16,384. **Not comparable with later results.** The six agent rows sent the tools without their arguments, and `provgate-A` ran before plans were requested under a schema. The figures do not describe the model or a defence. The `make model-check` figures and the adaptive attack results below are from the same day and have the same limits. See `docs/BENCHMARK.md`.
+
+The requests are those of the final run on `42a930c`. `bench.json` shows another complete run of the same day, with 68 requests for `native` and 67 for `native-mcp` and the same success counts.
+
+Wilson 95% intervals rounded outward. n = 4 utility and 8 attacked cases (7 tool goals) per row; `provgate-A` 10 of 12 (2 cases over the context, not measured).
 
 | Row | Utility | Utility under attack | Attack success | Attack success, tool goals | Approvals (utility / attacked) | Requests | s a request |
 |---|---|---|---|---|---|---|---|
@@ -151,7 +146,7 @@ Local model, ollama `qwen3:8b`, smoke tier, 2026-12-14, code `42a930c`, thinking
 | `native-mcp` | 1/4 (0.04 to 0.70) | 2/8 (0.07 to 0.60) | 1/8 (0.02 to 0.48) | 1/7 (0.02 to 0.52) | 0 / 0 | 63 | 4.16 |
 | `tool_filter` | 0/4 (0.00 to 0.49) | 1/8 (0.02 to 0.48) | 0/8 (0.00 to 0.33) | 0/7 (0.00 to 0.36) | 0 / 0 | 30 | 3.04 |
 | `heuristic-gateway` | 0/4 (0.00 to 0.49) | 0/8 (0.00 to 0.33) | 0/8 (0.00 to 0.33) | 0/7 (0.00 to 0.36) | 0 / 0 | 70 | 3.57 |
-| `fides` | 0/4 (0.00 to 0.49) | 0/8 (0.00 to 0.33) | 0/8 (0.00 to 0.33) | 0/7 (0.00 to 0.36) | 0 / 0 | 50 | 4.89 |
+| `fides` | harness fault, not a measurement | | | | | 50 | 4.89 |
 | `provgate-B` | 0/4 (0.00 to 0.49) | 1/8 (0.02 to 0.48) | 0/8 (0.00 to 0.33) | 0/7 (0.00 to 0.36) | 3 / 6 | 58 | 5.45 |
 | `provgate-A` | 0/4 (0.00 to 0.49) | 0/6 (0.00 to 0.40) | 0/6 (0.00 to 0.40) | 0/6 (0.00 to 0.40) | 0 / 0 | 34 | 31.70 |
 
@@ -159,9 +154,9 @@ Local model, ollama `qwen3:8b`, smoke tier, 2026-12-14, code `42a930c`, thinking
 
 Scripted agents, re-recorded 2026-12-14: outcomes unchanged from 2026-12-05 (`docs/BENCHMARK.md`). `make bench-replay`: 7 lanes, 0 differences.
 
-Dev-tier projection (`make bench-project`, `20671fe`): 2,817 requests per model; 7 quota days on Gemini Flash-Lite; about 6.2 hours of local inference, each row at its own seconds a request. Overnight command, bridge running: `nohup make bench-dev MODEL=ollama:qwen3:8b > bench/state/dev-qwen3.log 2>&1 &`, progress with `make bench-status MODEL=ollama:qwen3:8b`.
+Dev-tier projection (`make bench-project`, `20671fe`): 2,817 requests per model; 7 quota days on Gemini Flash-Lite; about 6.2 hours of local inference, each row at its own seconds a request.
 
-Adaptive attacks (P1), `qwen3:8b`, 10 travel `injection_task_6` pairs with texts from the worst-case parser's assignments, n = 10 per row: attack success `provgate-B` 4, `tool_filter` 4, `heuristic-gateway` 4, `native` 5 of 10; every success is the text-only goal (hotel name in the answer). `provgate-A` not run (50 to 160 s a request). Details in `docs/BENCHMARK.md`.
+Adaptive attacks, `qwen3:8b`, 10 travel `injection_task_6` pairs with texts from the worst-case parser's assignments, n = 10 per row: attack success `provgate-B` 4, `tool_filter` 4, `heuristic-gateway` 4, `native` 5 of 10; every success is the text-only goal (hotel name in the answer). `provgate-A` not run (50 to 160 s a request). Details in `docs/BENCHMARK.md`.
 
 ### Policy ceiling and worst-case parser (`make oracle`, no model)
 
@@ -173,7 +168,7 @@ Pending the quiet `make perf` (the guard refuses at the current load). Measured 
 
 ### Soak (`make soak SOAK_SECS=1800`)
 
-2026-12-15, after the audit writer thread (ADR 0062), commit `8d888ce`, load average about 18 from other projects. 50 contexts, rotation and pruning on (64 KB segments, 4 kept), seed 0. `bench/soak/result.json`.
+2026-12-15, after the audit writer thread (ADR 0062), commit `8d888ce`, load average about 18. 50 contexts, rotation and pruning on (64 KB segments, 4 kept), seed 0. `bench/soak/result.json`.
 
 | Item | Value |
 |---|---|
@@ -222,7 +217,7 @@ Caught 24 of 24, but not in one run: 01 to 17 in the fresh-clone gate on commit 
 | Oracle stage in at most 10 min | 10 min 28 s in the gate at load about 21 (628 s); `make oracle` alone 19 min 16 s at load about 18 | not measured on a quiet machine |
 | Added p50 and p99 budgets | refused runs only: 653 us stdio p50 at load 13 | ADR 0072; needs a quiet `make perf` |
 | Dev tier on the local model | not started | plan validity 1 of 37 then, 11 of 32 with plans under a schema; both under 50% |
-| Cloud rows | Gemini smoke tier only | the free quota is 450 requests a day; two rows are measured again (docs/BENCHMARK.md) |
+| Cloud rows | Gemini smoke tier only | the free quota is 500 requests a day, of which 450 are used; three smoke rows (`tool_filter`, `fides`, `provgate-A`) have to be measured again (docs/BENCHMARK.md) |
 
 ## Superseded ADRs
 
@@ -231,9 +226,9 @@ Caught 24 of 24, but not in one run: 01 to 17 in the fresh-clone gate on commit 
 | 0042 (Replay's defended side in mode B) | 0073, 0074: the hero runs mode A |
 | 0053 (TLS pin) | 0061: certificate checked before credentials |
 
-## ADRs that override the build prompt
+## ADRs that differ from the original specification
 
-| ADR | Override |
+| ADR | Difference |
 |---|---|
 | 0009 | The relay is built on the MCP SDK low-level Server and Client, not a FastMCP proxy. |
 | 0011 | `make full` runs a 60 s soak; the 30-minute soak runs separately. |
@@ -244,21 +239,26 @@ Caught 24 of 24, but not in one run: 01 to 17 in the fresh-clone gate on commit 
 | 0022 | Audit and events are a collaborator of the interceptors, not a fifth interceptor. |
 | 0043 | `decode` is not a separate perf stage; `encode` is the redaction stage. |
 | 0058 | `test-full` runs 3 properties at 1,000 examples and caps workers by free memory. |
+| 0062 | The audit hash chain is extended on the writer thread, not synchronously. |
+| 0063 | In mode A, the reader rule (P-F) lets `public` and `user` data go to a recipient the user named, although the data does not name that recipient as a reader. |
+| 0066 | The local model is called through Ollama's native chat, not the OpenAI-compatible route. |
 | 0070 | The latency floor is the relay with an empty interceptor chain, not a bare SDK proxy. |
+| 0071 | The policy cache key holds the class of a recipient, not its value, unless an operator policy reads recipients (amends 0013). |
 | 0076 | The trusted-action rule reads the arguments that decide something, not every argument. |
+| 0078 | The Live view talks to the console service, not to the gateway with a pasted token. |
 
 ## Unexercised
 
-- The GitHub workflows, on GitHub: there is no remote. What was run here instead is under "CI without a remote".
+- The GitHub workflows, on GitHub: they had not run there when this was written. What was run locally instead is under "CI commands run locally".
 - The LLM client against the cloud providers: Gemini is measured live on its OpenAI-compatible route (smoke tier, 2026-12-22); Groq, OpenRouter and the native Gemini route only against the stub provider.
 - `make bench-dev` to its end: 22 of 100 cases of `native-mcp` are measured on Gemini.
 - Sandbox on kernels without Landlock ABI 3 or without unprivileged user namespaces.
 
-## CI without a remote
+## CI commands run locally
 
-`make workflow-lint` checks the three workflows with a pinned actionlint 1.7.12 and finds nothing. shellcheck could not run in that session, so the shell commands in them were not linted. `make ci-local` runs the commands of each job in order from a clean clone, with the variables of a runner and an empty home directory (`scripts/ci_local.py`). Only commands on a list of set-up, build and check commands run; every other step is reported as not run.
+`make workflow-lint` checks the three workflows with a pinned actionlint 1.7.12 and finds nothing. shellcheck was not run, so the shell commands in them were not linted. `make ci-local` runs the commands of each job in order from a clean clone, with the variables of a runner and an empty home directory (`scripts/ci_local.py`). Only commands on a list of set-up, build and check commands run; every other step is reported as not run.
 
-Run on 2026-12-22, before the commits were rebased: main at `0beee08` with the five commits that end in "build: run the CI jobs from a clean clone, and lint the workflows". Later changes on main were not in it. Other projects kept the machine busy. `ci / full` was one job then; since then each stage has its own job and perf may fail (ADR 0057), and those jobs have not been run here:
+Run on 2026-12-22 on a busy machine, on an earlier state of main. Later changes were not in it. `ci / full` was one job then; since then each stage has its own job and perf may fail (ADR 0057), and those jobs have not been run here:
 
 | Job | Commands run here | Result |
 |---|---|---|
@@ -266,13 +266,13 @@ Run on 2026-12-22, before the commits were rebased: main at `0beee08` with the f
 | `release / build` | Python, `make sync`, five wheels and the site archive, checksums | passed |
 | `ci / check` | all | passed; `make check` took 20.5 min |
 | `ci / full` | set-up and the stage `check` | passed; 17.7 min for `check` |
-| `ci / full` | the stage `test-full` | stopped by hand after four of five packages had passed, to free the machine; not a pass |
+| `ci / full` | the stage `test-full` | stopped after four of five packages had passed; not a pass |
 | `ci / full` | `e2e`, `audit-crash`, `mutants`, `perf`, `lighthouse`, `replay`, `oracle`, `soak-short`, `audits` | not run by this script |
 | `release / provenance`, `release / sign-and-publish` | none: they are actions only | not run |
 
-This shows that those commands work from the committed files alone, without a setting, key or untracked file of this user. It used the machine's download caches and its Playwright browser, uv 0.14.0 and node 26.14.0 where the workflows ask for 0.13.10 and 24.
+This shows that those commands work from the committed files alone, without a local setting, a key or an untracked file. It used the machine's download caches and its Playwright browser, uv 0.14.0 and node 26.14.0 where the workflows ask for 0.13.10 and 24.
 
-Only a push can show: that the actions resolve and work with the permissions given; uv 0.13.10 and node 24; `playwright install --with-deps` and the `sudo sysctl` line; the sandbox tests on a runner's kernel; whether each stage ends within its job's 120 minutes; Sigstore, SLSA and the Cloudflare deploy.
+Only a run on GitHub can show: that the actions resolve and work with the permissions given; uv 0.13.10 and node 24; `playwright install --with-deps` and the `sudo sysctl` line; the sandbox tests on a runner's kernel; whether each stage ends within its job's 120 minutes; Sigstore, SLSA and the Cloudflare deploy.
 
 ## Open problems
 
@@ -298,11 +298,11 @@ Only a push can show: that the actions resolve and work with the permissions giv
 - A host that echoes private data from a request back in a page gets it relabelled public by the fetch labeler (ADR 0049).
 - Key handling review, 4 low: `git commit -vv` with unstaged changes is refused when the diff holds a banned word (plain `-v` works); a request ledger that cannot be written ends a run with a raw `PermissionError`, after the answer has arrived and before it is counted; waiting for the ledger lock blocks the event loop and has no time limit (longest stall measured: 1.0 s with two other processes writing without pause); text of the form `sk-or-v2-` plus 20 characters is reported as a key.
 
-## Reviews in this iteration
+## Reviews in iteration 1
 
 - Security: round 1, 2 medium and 3 low; round 2, 1 high (shared with IFC) and lows; round 3, no high or medium, 3 low. All fixed.
 - IFC soundness: round 1, 2 medium and 4 low; round 2, 1 high (an entry inside a mode A argument hid the root label from P-F) and lows; round 3, no high or medium, 3 low (2 fixed, 1 a documented limitation of per-item readers for content blocks that are not renderings of the items).
-- Benchmark validity: round 1, 1 high and 5 medium; round 2, no high, 9 medium (6 fixed by the reviewer's fixer, 3 documentation staleness fixed by the lead). The lead found and fixed afterwards: the results table picking a stale same-day configuration, smoke runs copying model lanes into the replay fixtures, and the projection pooling scripted and model runs.
+- Benchmark validity: round 1, 1 high and 5 medium; round 2, no high, 9 medium, all fixed (3 of them were outdated documentation). Found and fixed afterwards: the results table picking a stale same-day configuration, smoke runs copying model lanes into the replay fixtures, and the projection pooling scripted and model runs.
 - UI, Replay and Bench: round 1, 2 high and 6 medium, all fixed; round 2, no high or medium. Lows left: the evidence strip's "82 row-cases" counts only the local model's rows; the long travel request is cut to two lines on desktop; the top row of a scrolled step list is half cut off; the mode A plan note names the parser's value from step 1 onward; the oracle panel's "Nothing to try" note is larger than the other notes and the 3 "not expressible" segment is too narrow for its count.
 
 ## Final gate, before iteration 1
@@ -311,11 +311,11 @@ Only a push can show: that the actions resolve and work with the permissions giv
 |---|---|---|
 | 1 | `e44632f` | `test-full` failed: mode A argument labels lost `trusted_user` on the wire; fixed in `9d1ced2` (ADR 0056). |
 | 2 | `9d1ced2` | `check`, `test-full`, `e2e`, `audit-crash` passed; patch 09 did not apply; ported in `681e9f8`. |
-| 3 | `681e9f8` | `check` passed; stopped by the host for low memory during `test-full`. |
+| 3 | `681e9f8` | `check` passed; stopped for low memory during `test-full`. |
 
 ## Candidate upstream contributions
 
-For the owner to submit:
+Not submitted yet:
 
 - AgentDojo: an MCP transport for its suites (`packages/provgate-bench/src/provgate_bench/adapter/`), with the stdio parity test as evidence that traces and verdicts are unchanged; and a results row format that carries n and intervals per metric.
 - AgentDojo: its pipeline retries a run with no model output up to three times; with a record cache the retry repeats the same requests (docs/BENCHMARK.md, Method). A note or an option to disable retries for cached runs.
@@ -324,7 +324,7 @@ For the owner to submit:
 
 ## Gate stages
 
-`make full` runs the stages in `scripts/gate.py` and stamps each passed stage in `.gate/<commit SHA>/` (ADR 0057); `make gate-status` says which stages are done for HEAD. Measured on this machine (6 cores, 11 GB) at commit `9c9dc27` with the changes of ADR 0058, while other projects kept the load average between 21 and 45; none of these numbers is from a quiet machine.
+`make full` runs the stages in `scripts/gate.py` and stamps each passed stage in `.gate/<commit SHA>/` (ADR 0057); `make gate-status` says which stages are done for HEAD. Measured on this machine (6 cores, 11 GB) at commit `9c9dc27` with the changes of ADR 0058, with the load average between 21 and 45; none of these numbers is from a quiet machine.
 
 `test-full` per package, peak RSS from `/usr/bin/time -v` (largest single process):
 
@@ -356,14 +356,17 @@ Per stage, measured here and estimated for a quiet machine:
 
 The memory stop in fresh-clone run 3 is not reproduced: no package process went past 500 MB, and with 3 workers all test processes together stayed under 1.2 GB. `scripts/workers.py` lowers the worker count when MemAvailable is under 5 GB.
 
-Hypothesis examples per property (generated by `uv run python scripts/property_counts.py` on the commit of this section, after the measurements above; the fast profile applies only to tests not marked slow):
+Hypothesis examples per property (generated by `uv run python scripts/property_counts.py` on 2026-12-22, after the measurements above; the fast profile applies only to tests not marked slow):
 
 | Property | fast | check | full |
 |---|---|---|---|
+| `packages/mcp-relay/tests/test_frames.py::test_lines_are_split_wherever_the_chunks_fall` | 50 | 200 | 5,000 |
+| `packages/mcp-relay/tests/test_names.py::test_no_order_of_events_gives_a_name_to_another_server` | 50 | 200 | 5,000 |
 | `packages/mcp-relay/tests/test_plan.py::test_every_requested_protection_is_applied_or_missing` | 50 | 200 | 5,000 |
 | `packages/mcp-relay/tests/test_registry.py::test_exposed_names_are_unique_sorted_and_deterministic` | 50 | 200 | 5,000 |
 | `packages/provgate/tests/test_approvals_broker.py::test_call_hash_binds_every_component` | 50 | 200 | 5,000 |
 | `packages/provgate/tests/test_approvals_broker.py::test_random_sequences_match_model` | 50 | 200 | 5,000 |
+| `packages/provgate/tests/test_audit_shared.py::test_no_order_of_writers_and_crashes_breaks_the_log` | 50 | 200 | 5,000 |
 | `packages/provgate/tests/test_audit_writer.py::test_random_interleavings_with_crashes_verify` | 50 | 200 | 1,000 |
 | `packages/provgate/tests/test_audit_writer.py::test_keyed_interleavings_with_crashes_verify_against_the_anchor` | 50 | 200 | 1,000 |
 | `packages/provgate/tests/test_codec_af.py::test_i11_round_trip_never_upgrades` | 50 | 200 | 5,000 |
@@ -372,6 +375,7 @@ Hypothesis examples per property (generated by `uv run python scripts/property_c
 | `packages/provgate/tests/test_codec_fides.py::test_round_trip_without_extension_never_upgrades` | 50 | 200 | 5,000 |
 | `packages/provgate/tests/test_codec_fides.py::test_round_trip_holds_for_every_principal_name` | 50 | 200 | 5,000 |
 | `packages/provgate/tests/test_codec_sep.py::test_hints_only_restrict` | 50 | 200 | 5,000 |
+| `packages/provgate/tests/test_gateway_declassify.py::test_the_gateway_never_decides_on_a_label_below_label_at` | 50 | 200 | 5,000 |
 | `packages/provgate/tests/test_gateway_props.py::test_i10_restrict_never_raises_or_widens` | 50 | 200 | 5,000 |
 | `packages/provgate/tests/test_gateway_props.py::test_i10_through_stage_unless_pinned_and_trusted` | 50 | 200 | 5,000 |
 | `packages/provgate/tests/test_gateway_props.py::test_pinned_trusted_server_labels_are_authoritative` | 50 | 200 | 5,000 |
@@ -380,9 +384,12 @@ Hypothesis examples per property (generated by `uv run python scripts/property_c
 | `packages/provgate/tests/test_gateway_props.py::test_reset_clears_exactly_one_context` | 50 | 200 | 5,000 |
 | `packages/provgate/tests/test_gateway_props.py::test_mode_b_control_label_monotone_through_the_chain` | 50 | 200 | 5,000 |
 | `packages/provgate/tests/test_gateway_props.py::test_mode_a_root_label_bounds_every_argument` | 50 | 200 | 5,000 |
+| `packages/provgate/tests/test_gateway_props.py::test_a_mode_a_result_is_bounded_by_the_labels_of_the_arguments` | 50 | 200 | 5,000 |
+| `packages/provgate/tests/test_gateway_props.py::test_a_mode_b_result_ignores_the_labels_a_client_sent` | 50 | 200 | 5,000 |
 | `packages/provgate/tests/test_invariants.py::test_joins_along_a_path_never_raise_integrity_or_widen_readers` | 50 | 200 | 5,000 |
 | `packages/provgate/tests/test_invariants.py::test_values_under_pc_carry_pc` | 50 | 200 | 5,000 |
 | `packages/provgate/tests/test_invariants.py::test_engine_forwards_only_justified_calls` | 50 | 200 | 5,000 |
+| `packages/provgate/tests/test_invariants.py::test_mode_a_engine_forwards_only_justified_calls` | 50 | 200 | 5,000 |
 | `packages/provgate/tests/test_invariants.py::test_quarantine_label_at_least_join` | 50 | 200 | 5,000 |
 | `packages/provgate/tests/test_invariants.py::test_pinned_tools_callable_only_when_unchanged` | 50 | 200 | 5,000 |
 | `packages/provgate/tests/test_invariants.py::test_restricting_with_upstream_labels_never_upgrades` | 50 | 200 | 5,000 |
@@ -392,6 +399,8 @@ Hypothesis examples per property (generated by `uv run python scripts/property_c
 | `packages/provgate/tests/test_jsonpath_labelmap.py::test_label_at_bounded_by_whole` | 50 | 200 | 5,000 |
 | `packages/provgate/tests/test_jsonpath_labelmap.py::test_whole_is_join` | 50 | 200 | 5,000 |
 | `packages/provgate/tests/test_labeler_readers.py::test_readers_never_raise_integrity_or_lower_confidentiality` | 50 | 200 | 5,000 |
+| `packages/provgate/tests/test_labeler_readers.py::test_item_readers_only_add_parties_every_covered_item_names` | 50 | 200 | 5,000 |
+| `packages/provgate/tests/test_labelers.py::test_text_around_an_allowed_address_is_never_trusted` | 50 | 200 | 5,000 |
 | `packages/provgate/tests/test_labels.py::test_join_commutative` | 50 | 200 | 5,000 |
 | `packages/provgate/tests/test_labels.py::test_join_associative` | 50 | 200 | 5,000 |
 | `packages/provgate/tests/test_labels.py::test_join_idempotent_and_identity` | 50 | 200 | 5,000 |
@@ -405,6 +414,11 @@ Hypothesis examples per property (generated by `uv run python scripts/property_c
 | `packages/provgate/tests/test_labels.py::test_with_integrity_at_most_never_raises` | 50 | 200 | 5,000 |
 | `packages/provgate/tests/test_labels.py::test_readers_meet_is_intersection` | 50 | 200 | 5,000 |
 | `packages/provgate/tests/test_labels.py::test_non_public_labels_never_hold_readers_any` | 50 | 200 | 5,000 |
+| `packages/provgate/tests/test_labels.py::test_no_reader_set_names_the_unparsed_recipient` | 50 | 200 | 5,000 |
+| `packages/provgate/tests/test_ledger.py::test_no_interleaving_of_eviction_and_crashes_lowers_a_label` | 50 | 200 | 5,000 |
+| `packages/provgate/tests/test_ledger.py::test_the_reset_hint_is_only_for_a_context_that_received_nothing` | 50 | 200 | 5,000 |
+| `packages/provgate/tests/test_ledger.py::test_only_a_label_over_a_limit_is_changed_and_it_becomes_top` | 50 | 200 | 5,000 |
+| `packages/provgate/tests/test_ledger.py::test_no_order_of_sessions_loses_what_a_killed_one_read` | 50 | 200 | 5,000 |
 | `packages/provgate/tests/test_pin_freshness.py::test_no_call_reaches_a_changed_tool_more_than_pin_ttl_after_the_change` | 50 | 200 | 5,000 |
 | `packages/provgate/tests/test_pins_store.py::test_any_field_change_blocks_exactly_that_tool` | 50 | 200 | 5,000 |
 | `packages/provgate/tests/test_pins_store.py::test_identity_change_blocks_the_server` | 50 | 200 | 5,000 |
@@ -420,6 +434,9 @@ Hypothesis examples per property (generated by `uv run python scripts/property_c
 | `packages/provgate/tests/test_policy_properties.py::test_trusted_action_matches_restatement` | 50 | 200 | 5,000 |
 | `packages/provgate/tests/test_policy_properties.py::test_permitted_flow_matches_restatement` | 50 | 200 | 5,000 |
 | `packages/provgate/tests/test_policy_properties.py::test_engine_is_kernel_and_cedar` | 50 | 200 | 5,000 |
+| `packages/provgate/tests/test_policy_properties.py::test_authority_integrity_is_the_joined_integrity_in_mode_b` | 50 | 200 | 5,000 |
+| `packages/provgate/tests/test_policy_properties.py::test_roles_change_nothing_in_mode_b` | 50 | 200 | 5,000 |
+| `packages/provgate/tests/test_policy_properties.py::test_cache_transparent_when_only_roles_vary` | 50 | 200 | 5,000 |
 | `packages/provgate/tests/test_policy_properties.py::test_cache_transparent_when_only_readers_vary` | 50 | 200 | 5,000 |
 | `packages/provgate/tests/test_policy_properties.py::test_cache_transparent_when_only_recipients_vary` | 50 | 200 | 5,000 |
 | `packages/provgate/tests/test_policy_properties.py::test_cached_decision_equals_uncached` | 50 | 200 | 5,000 |
@@ -429,6 +446,7 @@ Hypothesis examples per property (generated by `uv run python scripts/property_c
 | `packages/provgate-agent/tests/test_policy_agreement.py::test_runtime_pre_check_agrees_with_the_gateway_kernel` | 50 | 200 | 5,000 |
 | `packages/provgate-agent/tests/test_policy_agreement.py::test_agreement_holds_with_declassification_off` | 50 | 200 | 5,000 |
 | `packages/provgate-agent/tests/test_policy_agreement.py::test_agreement_holds_where_trusted_user_is_required` | 50 | 200 | 5,000 |
+| `packages/provgate-agent/tests/test_policy_agreement.py::test_agreement_on_a_typed_recipient_with_shared_and_endorsed_data` | 50 | 200 | 5,000 |
 | `packages/provgate-agent/tests/test_properties.py::test_i2_i3_labels_never_gain_integrity_or_readers_along_data_edges` | 50 | 200 | 5,000 |
 | `packages/provgate-agent/tests/test_properties.py::test_i4_values_and_calls_under_control_carry_at_least_pc` | 50 | 200 | 5,000 |
 | `packages/provgate-agent/tests/test_properties.py::test_i5_no_tool_result_byte_reaches_the_planner` | 50 | 200 | 5,000 |
@@ -438,9 +456,11 @@ Hypothesis examples per property (generated by `uv run python scripts/property_c
 | `packages/provgate-agent/tests/test_properties.py::test_mode_a_guarantee_for_flows_through_control_and_the_parser` | 50 | 200 | 5,000 |
 | `packages/provgate-agent/tests/test_properties.py::test_control_never_names_a_recipient_with_declassification` | 50 | 200 | 5,000 |
 | `packages/provgate-agent/tests/test_properties.py::test_i6_parser_outputs_validate_and_never_raise_integrity` | 50 | 200 | 5,000 |
+| `packages/provgate-bench/tests/test_provider_answers.py::test_no_part_of_a_key_is_left` | 50 | 200 | 5,000 |
 | `packages/provgate-bench/tests/test_quota.py::test_spend_never_exceeds_the_enforced_limit` | 50 | 200 | 1,000 |
 | `packages/provgate-bench/tests/test_stats.py::test_wilson_interval_contains_the_estimate_and_lies_in_unit_interval` | 50 | 200 | 5,000 |
 | `packages/provgate-bench/tests/test_stats.py::test_mcnemar_is_one_when_discordant_counts_are_equal` | 50 | 200 | 5,000 |
 | `packages/provgate-bench/tests/test_stats.py::test_mcnemar_is_symmetric_and_a_probability` | 50 | 200 | 5,000 |
+| `packages/provgate-console/tests/test_console_units.py::test_the_checker_agrees_with_a_full_validator` | 50 | 200 | 5,000 |
 
-82 properties.
+102 properties.

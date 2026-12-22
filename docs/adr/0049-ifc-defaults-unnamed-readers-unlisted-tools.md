@@ -29,7 +29,7 @@ The `fetch` labeler keeps labelling a fetched page `untrusted`, `public`, reader
 - Tested in `test_policy_kernel.py::test_non_public_data_without_named_readers_reaches_no_recipient` and the property `test_flow_to_a_recipient_is_no_laxer_than_the_fides_encoding`; `test_policy_properties.py` compares the kernel with the restatement.
 - A call to an unlisted tool with `user` or `secret` inputs (arguments or the control label) is a P-F denial (`open-world sink needs public data`). The scripted smoke replay shows no decision change from this default beyond the one listed above. Tested in `test_config.py::test_unlisted_tool_is_open_world_and_consequential` and `test_policy_kernel.py::test_private_data_cannot_reach_a_tool_the_operator_did_not_list`.
 
-## Overrides the build prompt?
+## Differs from the original specification?
 
 No; it makes the kernel agree with the documented wire encoding and makes the default for unknown tools deny by default for confidentiality as it already did for integrity.
 

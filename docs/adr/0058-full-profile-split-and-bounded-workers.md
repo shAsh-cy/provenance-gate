@@ -34,6 +34,6 @@ No single process grew past 500 MB, and the Hypothesis database was already off 
 - The relay sandbox probe forks inside xdist workers, which are multi-threaded; Python warns that this may deadlock. No deadlock was seen; if one appears, the probe tests need a spawn start method or a non-xdist run.
 - Wall time now depends on the slowest property per package (`test_i5` and `test_i2_i3` in provgate-agent), not on the sum.
 
-## Overrides the build prompt?
+## Differs from the original specification?
 
 Partly. Section 16 asks for Hypothesis at 5,000 examples in `make full`; three properties outside the kernel, interpreter and gateway boundary run 1,000.

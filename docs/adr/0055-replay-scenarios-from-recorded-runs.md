@@ -23,6 +23,6 @@ We do not pick recordings by matching curated scenarios to arbitrary cases, and 
 
 Regeneration stays one command with no network and no keys. With no recordings, the output is byte-identical to the scripted output. A recorded scenario shows a real model's behaviour with the gateway's real decisions. The approval and tool-change scenarios are expected to stay scripted, and the curated scenarios outside the dev list stay scripted until a run records their case. A stale cache (a change to prompts or tool text since the run) shows up as a printed fallback, not a wrong trace. Tests in `packages/provgate-bench/tests/test_scenarios_recorded.py` record a stand-in model through the row runner and the record cache and check the recorded labels, that no request leaves the cache, that the right-side decisions match the gateway's, and the fallbacks.
 
-## Overrides the build prompt?
+## Differs from the original specification?
 
 No.

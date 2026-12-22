@@ -60,7 +60,7 @@ Run `make check-fast` before every commit and `make check` before declaring a ch
 
 - The bench never sends a request whose canonical hash is already in the record cache.
 - It batches nothing it cannot replay.
-- It stops at the quota ledger's limit rather than retrying into 429s; at most two retries with backoff, then the provider is marked exhausted for the day.
+- It stops at the quota ledger's limit rather than retrying into 429s. A 429 that names a daily limit, or a wait longer than `LONGEST_WAIT_SECONDS` in `openai_compat.py`, is not retried. Any other 429 is retried at most twice, after the time the provider asks for or a backoff, whichever is longer. The model is marked as used up for the day only when the error names a daily limit, or when it still refuses after the last retry and gives no reason or time.
 - Rows never mix models.
 - Never run `make perf` or the fresh-clone gate while a local benchmark (`make bench-dev`, `bench-smoke` or `model-check` on Ollama) is running: they would share the machine and change each other's timings.
 

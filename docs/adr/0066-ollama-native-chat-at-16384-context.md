@@ -7,7 +7,7 @@
 
 Measured on 2026-12-14 on the build machine (NVIDIA GeForce RTX 4060 Laptop GPU, 8,188 MiB; Ollama 0.40.21 on the Windows host; `qwen3:8b`, 8.2B parameters, Q4_K_M, model maximum context 40,960), through the bridge of ADR 0065:
 
-- The running server loads models at a 4,096-token context. The Windows user variable `OLLAMA_CONTEXT_LENGTH=16384` was not picked up by it, and restarting the app is not ours to do.
+- The running server loads models at a 4,096-token context. The Windows user variable `OLLAMA_CONTEXT_LENGTH=16384` was not picked up by it; that needs a restart of the app on the host.
 - `/v1/chat/completions` (OpenAI-compatible) with `"options": {"num_ctx": 8192}` in the body answered, and `/api/ps` still reported `context_length` 4096 afterwards: the OpenAI-compatible endpoint cannot set the context. Ollama's documentation says the same and points to a Modelfile, which would mean creating a model on the host.
 - The largest requests of the scripted smoke run (12 cases on every row), counted by Ollama's own `prompt_eval_count`: the `provgate-A` planner prompt is 4,274 tokens (18,959 characters, 4.4 characters a token); the largest agent prompts are 1,512 to 3,006 tokens. The planner asks for up to 4,096 output tokens. One planner request therefore needs about 8,400 tokens of context, twice the server default; Ollama would cut the prompt without an error. Real model runs have longer conversations than scripted ones.
 - `/api/chat` with `options.num_ctx` loads the model at the requested context. `/api/ps` after a request, with generation speed on a 457-token prompt and 256 output tokens, thinking off:
@@ -33,8 +33,8 @@ Loading the model at a new context took about 22 s.
 - One planner request and the agent conversations seen so far fit; a request that does not is reported, not silently truncated.
 - About 20% of the model is in system memory, and generation runs at roughly half the speed of a fully loaded 8,192 context. Seconds per request are recorded per case and by model-check, and `make bench-project` uses them for the wall time of the local column.
 - Requests that alternate between contexts make Ollama reload the model (about 22 s). Every row of the local column uses the same `num_ctx`, so a run reloads only when something else used the model in between.
-- If the owner applies the host fix of ADR 0065 and sets `OLLAMA_CONTEXT_LENGTH`, nothing here changes: `num_ctx` is sent with every request.
+- If the host fix of ADR 0065 is applied and `OLLAMA_CONTEXT_LENGTH` is set, nothing here changes: `num_ctx` is sent with every request.
 
-## Overrides the build prompt?
+## Differs from the original specification?
 
 Partly. Section 9 says all providers are called through one OpenAI-compatible client class. They still are one class with one configuration per provider, but the local provider speaks Ollama's native chat format, because the OpenAI-compatible endpoint cannot hold the requests the benchmark sends (measured above).

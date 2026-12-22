@@ -30,6 +30,6 @@ The stages take longer together than the 120 minutes of one job: `test-full` and
 
 A shared runner cannot give latency numbers that may be published, and the perf stage refuses a busy one. The stage does not run there. A job of its own runs `make perf-check`, one short pass that shows only that the benchmark can measure everything it reports, and may fail without failing the workflow. The other jobs pass `NOT_HERE=perf`, and the gate then prints `not run here` for that stage. It writes no stamp and calls the gate incomplete. Without `NOT_HERE`, as on the build machine, perf is required, and `make gate-status` never accepts a gate without it.
 
-## Overrides the build prompt?
+## Differs from the original specification?
 
 No. Section 16 lists what `make full` runs; all of it still runs on one commit.

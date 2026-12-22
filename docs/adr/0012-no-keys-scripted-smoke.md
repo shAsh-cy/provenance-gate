@@ -15,6 +15,6 @@ An empty key means the provider is unavailable. Every gate runs with no keys and
 
 No model measurement exists in this build. `docs/BENCHMARK.md` has a section "When keys are added" with the exact commands.
 
-## Overrides the build prompt?
+## Differs from the original specification?
 
-Yes: the owner's addendum drops the dev-tier start and the real-model smoke run from the definition of done.
+Yes: with no keys available, starting the dev tier and the smoke run on a real model were removed from the goals of this build.

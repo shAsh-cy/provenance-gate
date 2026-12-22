@@ -22,6 +22,6 @@ Not detected: loss or removal of records written after the last anchor (at most 
 
 Each flush costs one extra small file write with two fsyncs on the writer thread. `tests/test_audit_writer.py` covers truncation, rewrite, forged and missing anchors, rollback with an expected head, pruning, a crash property test with torn tails, and a SIGKILL test of a keyed writer.
 
-## Overrides the build prompt?
+## Differs from the original specification?
 
 No.

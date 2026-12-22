@@ -5,7 +5,7 @@
 
 ## Context
 
-The HTTP endpoint serves two kinds of caller. MCP clients (agents) call tools; the operator reads `GET /events`, resolves approvals and resets mode B contexts. The build prompt asks for "token required" on all of these without distinguishing them. With one kind of token, an agent's token could `POST /approvals/{id}/approve` for its own denied call, or `POST /contexts/{id}/reset` to clear its own taint. A prompt-injected agent that can reach localhost (for example through a fetch tool) would need only its own token to undo the controls that stopped it.
+The HTTP endpoint serves two kinds of caller. MCP clients (agents) call tools; the operator reads `GET /events`, resolves approvals and resets mode B contexts. The original specification asks for "token required" on all of these without distinguishing them. With one kind of token, an agent's token could `POST /approvals/{id}/approve` for its own denied call, or `POST /contexts/{id}/reset` to clear its own taint. A prompt-injected agent that can reach localhost (for example through a fetch tool) would need only its own token to undo the controls that stopped it.
 
 ## Decision
 
@@ -15,6 +15,6 @@ Each token has a scope fixed at issue time: `mcp` (default) or `operator` (`prov
 
 The web app's Live view needs an operator token. An operator token cannot call tools, so a leaked operator token does not give tool access, and a leaked agent token does not give approval power. Tested in `test_http.py::test_token_required_and_scoped`.
 
-## Overrides the build prompt?
+## Differs from the original specification?
 
-Yes, in detail: the prompt says "token required" for the operator routes; we require a token of the operator scope.
+Yes, in detail: the specification says "token required" for the operator routes; we require a token of the operator scope.

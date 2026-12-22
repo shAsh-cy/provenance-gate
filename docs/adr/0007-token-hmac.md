@@ -15,6 +15,6 @@ Tokens are 256-bit random values from `secrets.token_bytes`, shown once, stored 
 
 A slow password hash (argon2, scrypt) defends low-entropy secrets against offline guessing. A 256-bit random token cannot be guessed offline, so a slow hash buys nothing and adds milliseconds per request.
 
-## Overrides the build prompt?
+## Differs from the original specification?
 
 No.
