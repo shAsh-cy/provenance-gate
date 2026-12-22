@@ -1,5 +1,6 @@
 {
   "serve": "provgate serve --http 127.0.0.1:8787",
   "addToken": "provgate client add live-view --operator",
-  "removeToken": "provgate client remove live-view"
+  "removeToken": "provgate client remove live-view",
+  "console": "provgate-console serve --gateway http://127.0.0.1:8787 --port 4317"
 }

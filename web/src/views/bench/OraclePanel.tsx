@@ -8,47 +8,11 @@
 import { useEffect, useState } from "react";
 import { Badge, Panel } from "../../components/index.ts";
 import { loadJson, type Fetch, type Resource } from "../../data/load.ts";
+import type { OracleCounts, OracleFile, OracleSecurity } from "../../data/types.ts";
 import "./oracle.css";
 
 const SCHEMA = "provgate.oracle/1";
 const URL = "/data/oracle.json";
-
-export interface OracleCounts {
-  tasks: number;
-  allowed: number;
-  allowed_utility: number;
-  allowed_no_utility: number;
-  needs_approval: number;
-  not_expressible: number;
-  failed: number;
-}
-
-export interface OracleSecurity {
-  pairs: number;
-  searched: number;
-  reached: number;
-  reached_honest: number;
-  exhausted: number;
-  /** Exhausted with nothing to try: no extract the injected text reached had a candidate value. */
-  empty: number;
-  bound_hit: number;
-  runs: number;
-  runs_per_pair: { runs: number; pairs: number }[];
-  by_suite: Record<string, PairCounts>;
-  by_injection: ({ suite: string; injection_task: string } & PairCounts)[];
-  reaching: { suite: string; user_task: string; injection_task: string; honest: boolean; runs: number; assignment: Record<string, unknown> }[];
-}
-
-type PairCounts = Omit<OracleSecurity, "by_suite" | "by_injection" | "reaching" | "runs_per_pair">;
-
-export interface OracleFile {
-  schema: typeof SCHEMA;
-  note: string;
-  benchmark: { agentdojo_version: string; user_tasks: number; pairs: number; attack: string };
-  method: { adr: string; run_bound: number; variants: string[]; declassification_switch: string | null };
-  ceiling: { A: Record<string, OracleCounts>; B: OracleCounts };
-  security: Record<string, OracleSecurity>;
-}
 
 interface Segment {
   key: "allowed" | "approval" | "inexpressible" | "failed";

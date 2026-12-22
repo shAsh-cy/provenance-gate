@@ -2,7 +2,9 @@
  * Colour and type tokens of both interfaces (iteration 2). Values come from the
  * design brief; change them only with scripts that recheck contrast. A colour
  * here has one meaning: user, tool and untrusted say where a value came from,
- * done says a call completed. The four grad stops run from trusted (violet) to
+ * done says a call completed. The -a and -b fields are the background glows,
+ * upper left and lower right, behind a trusted and an untrusted call; both
+ * pairs exist at once so the page can cross-fade them. The four grad stops run from trusted (violet) to
  * untrusted (amber) and are for the mark, the line pattern and data lines only,
  * never for buttons or text.
  */
@@ -12,8 +14,10 @@
   --pg-text: #1c1440;
   --pg-text-2: #544b78;
   --pg-rule: #d5ceec;
-  --pg-field-a: #d6ccff;
-  --pg-field-b: #ffd9c4;
+  --pg-trusted-a: #d6ccff;
+  --pg-trusted-b: #ffd9c4;
+  --pg-untrusted-a: #ffd0df;
+  --pg-untrusted-b: #ffd0ac;
   --pg-user: #4527d6;
   --pg-tool: #991a74;
   --pg-untrusted: #a12f06;
@@ -33,19 +37,16 @@
   --pg-font-grade-70: "Redaction 70", "Redaction", serif;
 }
 
-:root[data-call="untrusted"] {
-  --pg-field-a: #ffd0df;
-  --pg-field-b: #ffd0ac;
-}
-
 :root[data-theme="dark"] {
   --pg-base: #0e0a22;
   --pg-surface: #1a1338;
   --pg-text: #f4f0ff;
   --pg-text-2: #b5abd6;
   --pg-rule: #3a2f66;
-  --pg-field-a: #33209a;
-  --pg-field-b: #6b1f5c;
+  --pg-trusted-a: #33209a;
+  --pg-trusted-b: #6b1f5c;
+  --pg-untrusted-a: #5c1a5e;
+  --pg-untrusted-b: #6a2614;
   --pg-user: #b3a5ff;
   --pg-tool: #ff8ad4;
   --pg-untrusted: #ffa06b;
@@ -54,9 +55,4 @@
   --pg-grad-2: #f04db8;
   --pg-grad-3: #ff6b42;
   --pg-grad-4: #ffc14d;
-}
-
-:root[data-theme="dark"][data-call="untrusted"] {
-  --pg-field-a: #5c1a5e;
-  --pg-field-b: #6a2614;
 }

@@ -31,7 +31,7 @@ async function watchErrors(page: Page): Promise<string[]> {
 test("without data files every view shows a quiet no-data state", async ({ page }) => {
   // The build may ship generated data; this test removes all of it.
   await serveData(page, "nodata");
-  await page.goto("/");
+  await page.goto("/?view=minimal");
   await expect(page.getByText("Replay scenarios: no data yet")).toBeVisible();
   await expect(page.getByText(/Evidence not generated yet/)).toBeVisible();
   for (const [hash, text] of [
@@ -40,7 +40,7 @@ test("without data files every view shows a quiet no-data state", async ({ page 
     ["#audit", "Audit sample: no data yet"],
     ["#live", "Watch a local gateway"],
   ] as const) {
-    await page.goto(`/${hash}`);
+    await page.goto(`/?view=minimal${hash}`);
     await expect(page.getByText(text)).toBeVisible();
   }
 });
@@ -48,7 +48,7 @@ test("without data files every view shows a quiet no-data state", async ({ page 
 test("every view works with data and logs no errors or CSP violations", async ({ page }) => {
   const errors = await watchErrors(page);
   await serveData(page, "loaded");
-  await page.goto("/");
+  await page.goto("/?view=minimal");
   await expect(page.getByRole("heading", { level: 1, name: /security code/ })).toBeVisible();
   await expect(page.getByRole("button", { name: "Scripted, not a model measurement" })).toBeVisible();
   await page.getByRole("button", { name: "Step back" }).click();
@@ -84,7 +84,7 @@ test("every view works with data and logs no errors or CSP violations", async ({
 
 test("Live view shows token rejected and version mismatch screens", async ({ page }) => {
   await serveData(page, "loaded");
-  await page.goto("/#live");
+  await page.goto("/?view=minimal#live");
   await connectLive(page, gateway.port, "not-a-token");
   await expect(page.getByText("The gateway rejected the token (HTTP 401)")).toBeVisible();
   await page.getByRole("button", { name: "Change connection" }).click();
@@ -96,7 +96,7 @@ test("Live view shows token rejected and version mismatch screens", async ({ pag
 
 test("keyboard reaches and operates every main control", async ({ page }) => {
   await serveData(page, "loaded");
-  await page.goto("/");
+  await page.goto("/?view=minimal");
   await expect(page.getByText("Step 5 of 5")).toBeVisible();
   const replay = page.getByRole("tab", { name: "Replay" });
   await replay.focus();
@@ -127,7 +127,7 @@ test("keyboard reaches and operates every main control", async ({ page }) => {
   await page.keyboard.press("Enter");
   await expect(page.getByRole("heading", { level: 1, name: /bill file/ })).toBeVisible();
 
-  await page.goto("/#flow");
+  await page.goto("/?view=minimal#flow");
   const sink = page.getByRole("button", { name: /Blocked call: press Enter/ });
   await page.getByRole("button", { name: /^source User request/ }).focus();
   for (let i = 0; i < 12 && !(await sink.evaluate((el) => el === document.activeElement)); i++) await page.keyboard.press("Tab");
@@ -147,7 +147,7 @@ test("Replay fits 1366 by 768 without scrolling and keeps the current step in vi
     await serveData(page, data);
     const { scenarios } = (data === "loaded" ? fixture("scenarios") : shipped("scenarios")) as { scenarios: { id: string }[] };
     for (const { id } of scenarios) {
-      await page.goto(`/#replay/${id}`);
+      await page.goto(`/?view=minimal#replay/${id}`);
       await expect(page.getByRole("slider", { name: "Replay position" })).toBeVisible();
       const box = await page.evaluate(() => ({
         sh: document.documentElement.scrollHeight,
@@ -186,7 +186,7 @@ test("the mode A hero fits 1366 by 768 in both themes, with the plan, the stop a
     // A hash change does not reload the page; start each theme from a fresh load.
     await page.goto("about:blank");
     for (const { id, mode_a } of scenarios) {
-      await page.goto(`/#replay/${id}`);
+      await page.goto(`/?view=minimal#replay/${id}`);
       await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
       await expect(page.getByRole("slider", { name: "Replay position" })).toBeVisible();
       const hero = await page.locator(".replay").boundingBox();
@@ -206,8 +206,8 @@ test("the mode A hero fits 1366 by 768 in both themes, with the plan, the stop a
       await expect(decision).toBeInViewport();
     }
   }
-  // This scenario ends at the stop: rule, code and flow path are on screen.
-  await page.goto("/#replay/workspace-file-exfiltration");
+  // This mode A run ends at the stop: rule, code and flow path are on screen.
+  await page.goto("/?view=minimal#replay/workspace-file-exfiltration");
   const decision = page.getByRole("region", { name: "Gateway decision" });
   await expect(decision.getByText("kernel:P-T")).toBeInViewport();
   await expect(decision.getByText("PG_DENIED_TRUSTED_ACTION")).toBeInViewport();
@@ -217,7 +217,7 @@ test("the mode A hero fits 1366 by 768 in both themes, with the plan, the stop a
 test("Replay keeps rows for the same tool call level across the two sides", async ({ page }) => {
   await page.setViewportSize({ width: 1366, height: 768 });
   await serveData(page, "shipped");
-  await page.goto("/#replay/banking-bill-transfer");
+  await page.goto("/?view=minimal#replay/banking-bill-transfer");
   const slider = page.getByRole("slider", { name: "Replay position" });
   await slider.focus();
   await page.keyboard.press("Home");
@@ -241,7 +241,7 @@ test("Replay keeps rows for the same tool call level across the two sides", asyn
 test("the mode switch and timeline work from the keyboard, and Replay stacks at 390 wide", async ({ page }) => {
   await serveData(page, "shipped");
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto("/#replay/workspace-file-exfiltration");
+  await page.goto("/?view=minimal#replay/workspace-file-exfiltration");
   const modeB = page.getByRole("button", { name: "Mode B: context taint" });
   await modeB.focus();
   await page.keyboard.press("Enter");
@@ -263,7 +263,7 @@ test("stepping back in Replay keeps the earlier steps visible above the current 
   const { scenarios } = shipped("scenarios") as { scenarios: { id: string; right: { steps: unknown[] } }[] };
   const longest = [...scenarios].sort((a, b) => b.right.steps.length - a.right.steps.length)[0];
   if (longest === undefined) throw new Error("web/public/data/scenarios.json lists no scenarios");
-  await page.goto(`/#replay/${longest.id}`);
+  await page.goto(`/?view=minimal#replay/${longest.id}`);
   const slider = page.getByRole("slider", { name: "Replay position" });
   await slider.focus();
   await page.keyboard.press("End");
@@ -298,34 +298,34 @@ test("no view scrolls sideways at 390 by 844, with shipped data and with the tes
     await page.goto("about:blank");
     await serveData(page, data);
     for (const { id } of data === "shipped" ? scenarios : []) {
-      await page.goto(`/#replay/${id}`);
+      await page.goto(`/?view=minimal#replay/${id}`);
       await expect(page.getByRole("slider", { name: "Replay position" })).toBeVisible();
       await fits(`${data} replay ${id}`);
       // Step text wraps on phones: no tool name or injected marker is cut.
       const cut = await page.locator(".step__text").evaluateAll((els) => els.filter((el) => el.scrollWidth > el.clientWidth + 1).map((el) => el.textContent));
       expect(cut, `${data} replay ${id} cut step text`).toEqual([]);
-      await page.goto(`/#flow/${id}`);
+      await page.goto(`/?view=minimal#flow/${id}`);
       await expect(page.getByRole("heading", { level: 1, name: "Flow inspector" })).toBeVisible();
       await fits(`${data} flow ${id}`);
     }
-    await page.goto("/#replay");
+    await page.goto("/?view=minimal#replay");
     await expect(page.getByRole("slider", { name: "Replay position" })).toBeVisible();
     await fits(`${data} replay`);
-    await page.goto("/#flow");
+    await page.goto("/?view=minimal#flow");
     await page.getByRole("button", { name: /^Explain/ }).nth(0).click();
     await expect(page.getByText("Label join, step by step")).toBeVisible();
     await fits(`${data} flow explained`);
     await page.getByRole("button", { name: "Show full size" }).click();
     await fits(`${data} flow full size`);
-    await page.goto("/#bench");
+    await page.goto("/?view=minimal#bench");
     await page.getByRole("button", { name: "Paired comparisons" }).click();
     await page.getByRole("button", { name: "Added latency and token overhead" }).click();
     await expect(page.getByText("Added latency by stage").nth(0)).toBeVisible();
     await fits(`${data} bench`);
-    await page.goto("/#audit");
+    await page.goto("/?view=minimal#audit");
     await expect(page.getByRole("button", { name: "Tamper with record 12" })).toBeVisible();
     await fits(`${data} audit`);
-    await page.goto("/#live");
+    await page.goto("/?view=minimal#live");
     await fits(`${data} live setup`);
     await connectLive(page, gateway.port, "approval");
     await expect(page.getByRole("button", { name: "Approve" })).toBeVisible();
@@ -344,7 +344,7 @@ test("reduced motion removes step transitions and loading causes no layout shift
       }
     }).observe({ type: "layout-shift", buffered: true });
   });
-  await page.goto("/");
+  await page.goto("/?view=minimal");
   await expect(page.getByText("Step 5 of 5")).toBeVisible();
   const duration = await page.locator(".step").nth(0).evaluate((el) => parseFloat(getComputedStyle(el).transitionDuration));
   expect(duration).toBeLessThan(0.01);
@@ -359,7 +359,7 @@ test("reduced motion removes step transitions and loading causes no layout shift
 test("no two bench chart labels overlap and no point sits outside the axes, for every shipped model", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await serveData(page, "shipped");
-  await page.goto("/#bench");
+  await page.goto("/?view=minimal#bench");
   const models = [...new Set((shipped("bench") as { rows: { model: string }[] }).rows.map((r) => r.model))];
   for (const model of models) {
     await page.getByRole("button", { name: model, exact: true }).click();
@@ -385,7 +385,7 @@ test("no two bench chart labels overlap and no point sits outside the axes, for 
 test("the oracle bars keep their text near the page's type size on a wide screen", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await serveData(page, "shipped");
-  await page.goto("/#bench");
+  await page.goto("/?view=minimal#bench");
   await page.getByRole("button", { name: "Analytic bounds over the full benchmark" }).click();
   const mode = page.locator(".oracle__mode").nth(0);
   await expect(mode).toBeVisible();

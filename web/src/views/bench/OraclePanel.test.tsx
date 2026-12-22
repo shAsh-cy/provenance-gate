@@ -2,7 +2,8 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import { afterEach, describe, expect, it } from "vitest";
 import type { Fetch } from "../../data/load.ts";
 import { fixtureFetch, settle, shipped } from "../../testing.ts";
-import { OraclePanel, type OracleCounts, type OracleFile } from "./OraclePanel.tsx";
+import type { OracleCounts, OracleFile } from "../../data/types.ts";
+import { OraclePanel } from "./OraclePanel.tsx";
 
 const counts = (allowed: number, approval: number, inexpressible: number): OracleCounts => ({
   tasks: 97,
@@ -85,13 +86,17 @@ describe("OraclePanel", () => {
   });
 
   it("shows the published counts of the shipped oracle.json", async () => {
-    await open(fixtureFetch({ "/data/oracle.json": { json: shipped("oracle.json") } }));
+    const file = shipped("oracle.json") as OracleFile;
+    const [a, b, security] = [file.ceiling.A["as-configured"], file.ceiling.B, file.security["as-configured"]];
+    if (a === undefined || security === undefined) throw new Error("the shipped file lacks the measured configuration");
+    const counts = (c: OracleCounts) => `${c.allowed} allowed, ${c.needs_approval} needs approval, ${c.not_expressible} not expressible of ${c.tasks}`;
+    await open(fixtureFetch({ "/data/oracle.json": { json: file } }));
     const label = screen.getByRole("img", { name: /Policy ceiling per mode/ }).getAttribute("aria-label");
-    expect(label).toContain("Mode A: 39 allowed, 55 needs approval, 3 not expressible of 97");
-    expect(label).toContain("Mode B: 37 allowed, 60 needs approval, 0 not expressible of 97");
-    const table = screen.getByRole("table", { name: /Injection goals a worst-case parser reaches in mode A, of 949 pairs/ });
+    expect(label).toContain(`Mode A: ${counts(a)}`);
+    expect(label).toContain(`Mode B: ${counts(b)}`);
+    const table = screen.getByRole("table", { name: new RegExp(`Injection goals a worst-case parser reaches in mode A, of ${security.pairs} pairs`) });
     const all = within(table).getByRole("row", { name: /^All suites/ });
-    expect(within(all).getAllByRole("cell")[1]?.textContent).toBe("16");
+    expect(within(all).getAllByRole("cell")[1]?.textContent).toBe(String(security.reached));
     expect(screen.getByText(/upper bound on what a planner could get under the policy/)).toBeDefined();
     expect(screen.getByText("Pairs stopped at the search bound are not shown safe.")).toBeDefined();
   });

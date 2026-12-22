@@ -10,7 +10,7 @@ import bench from "./fixtures/bench.json";
 import evidence from "./fixtures/evidence.json";
 import perf from "./fixtures/perf.json";
 import scenarios from "./fixtures/scenarios.json";
-import { AppStore, type Route, type Theme } from "./state/appStore.ts";
+import { AppStore, type Route, type Theme, type Ui } from "./state/appStore.ts";
 import type { AuditSampleFile, BenchFile, EvidenceFile, PerfFile, ScenarioFile } from "./data/types.ts";
 
 export const SCENARIOS = scenarios as ScenarioFile;
@@ -63,16 +63,17 @@ export function memoryStorage(initial: Record<string, string> = {}) {
   };
 }
 
-export function makeStore(options: { fetch?: Fetch; route?: Partial<Route>; theme?: Theme; storage?: ReturnType<typeof memoryStorage>; writeHash?: (h: string) => void } = {}) {
+export function makeStore(options: { fetch?: Fetch; route?: Partial<Route>; theme?: Theme; ui?: Ui; storage?: ReturnType<typeof memoryStorage>; writeHash?: (h: string) => void; writeUi?: (ui: Ui) => void } = {}) {
   return new AppStore(
     {
       fetch: options.fetch ?? fixtureFetch(),
       digest: nodeDigest,
       storage: options.storage ?? memoryStorage(),
       writeHash: options.writeHash ?? (() => undefined),
+      ...(options.writeUi === undefined ? {} : { writeUi: options.writeUi }),
       stepMs: 100,
     },
-    { route: { view: "replay", scenarioId: null, ...options.route }, theme: options.theme ?? "light" },
+    { route: { view: "replay", scenarioId: null, ...options.route }, theme: options.theme ?? "light", ui: options.ui ?? "minimal" },
   );
 }
 
@@ -134,6 +135,15 @@ export const APPROVAL = {
   expires_at: 1796000300,
   batched: 2,
 };
+
+/** One exact call as GET /api/approvals lists it: a status and a time, no event number. */
+export const WAITING = { ...Object.fromEntries(Object.entries(APPROVAL).filter(([k]) => !["type", "ts", "seq"].includes(k))), created_at: APPROVAL.ts, status: "pending", batched: 0 };
+
+/** `value`, or a failure when it is missing. */
+export function must<T>(value: T | null | undefined): T {
+  if (value === null || value === undefined) throw new Error("expected a value");
+  return value;
+}
 
 /** Resolve pending promises (fetches, digests) queued by the store. */
 export async function settle(rounds = 20): Promise<void> {

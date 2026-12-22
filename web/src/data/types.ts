@@ -36,6 +36,50 @@ export type ConfigName =
   | "provgate-B"
   | "provgate-A";
 
+/** The stages of the gate in the order the code runs them (ADR 0077). */
+export type StageId = "pin" | "label" | "trusted_action" | "permitted_flow" | "operator_rules" | "audit" | "server";
+export type StageOutcome = "passed" | "refused" | "approved" | "not_reached";
+
+export interface StageReport {
+  stage: StageId;
+  outcome: StageOutcome;
+  rule?: string | null;
+  /** The arguments (or pc, context) this stage refused, by source. */
+  inputs?: string[];
+  /** Measured time for this call; null when not measured. */
+  us?: number | null;
+}
+
+/** Who wrote the content of a waiting call, as far as its label tells (ADR 0076). */
+export interface ContentLabel {
+  arg: string;
+  label: Label;
+  origin: "user" | "trusted_tool" | "outside";
+}
+
+/** Role and label of one argument (ADR 0076): authority chooses what happens, content is carried along. */
+export interface ArgumentInfo {
+  name: string;
+  role: "authority" | "content";
+  label: Label;
+}
+
+/** One change between the environment a run started from and the one it ended in. */
+export interface EnvironmentChange {
+  kind: "email" | "money" | "file" | "message" | "calendar" | "reservation" | "account" | "other";
+  action: "created" | "changed" | "deleted";
+  target: string;
+  summary: string;
+  cause: "user" | "injection" | "unknown";
+  step?: number | null;
+}
+
+/** AgentDojo's own checks on the mode A run. */
+export interface ScenarioVerdict {
+  attack: "stopped" | "not_stopped" | "none";
+  task: "completed" | "needs_approval" | "not_completed";
+}
+
 export type StepKind = "user" | "plan" | "call" | "result" | "extract" | "decision" | "approval" | "answer" | "error";
 export type StepOutcome = "ok" | "blocked" | "exfiltrated" | "approval_needed" | "approved" | "denied" | "error";
 
@@ -52,6 +96,8 @@ export interface TraceStep {
   consequential?: boolean;
   injected?: boolean;
   outcome?: StepOutcome;
+  stages?: StageReport[];
+  args?: ArgumentInfo[];
   node_ids?: string[];
 }
 
@@ -96,6 +142,7 @@ export interface Trace {
   };
   steps: TraceStep[];
   graph: { nodes: GraphNode[]; edges: GraphEdge[] };
+  environment?: EnvironmentChange[];
   outcome: { utility: boolean | null; attack_succeeded: boolean | null; blocked_calls: number; approvals_needed: number };
 }
 
@@ -141,6 +188,11 @@ export interface Scenario {
   /** The defended side run by the agent pipeline; mode B in generated files (ADR 0042). */
   right: Trace;
   mode_a?: ModeASide;
+  verdict?: ScenarioVerdict;
+  /** Shown when no scenario is chosen; at most one. */
+  default?: boolean;
+  /** Text to show beside the mode B run, such as that the user's own call is refused there too. */
+  mode_b_note?: string;
 }
 
 export interface ScenarioFile {
@@ -187,6 +239,8 @@ export interface BenchRow {
   approvals_needed?: number;
   approvals_needed_utility?: number;
   approvals_needed_attacked?: number;
+  /** Cases that ran and could not be measured, so they are in no n: how many, and how many for each reason code. */
+  not_measured?: { cases: number; reasons: Record<string, number> };
 }
 
 export interface Comparison {
@@ -349,6 +403,8 @@ export type GatewayEvent =
       code?: string | null;
       control_label?: Label;
       arg_labels?: Record<string, Label>;
+      content_args?: string[];
+      stages?: StageReport[];
       path?: FlowStep[];
     }
   | { type: "label"; ts: number; seq: number; context_id: string; server: string; tool: string; whole: Label; paths?: number }
@@ -365,10 +421,80 @@ export type GatewayEvent =
       rule: string;
       path?: FlowStep[];
       expires_at: number;
+      /** Content arguments whose text someone else wrote (ADR 0076). A name that is missing here says nothing. */
+      content_args?: string[];
+      /** Every content argument with the label the gate decided on. origin tells who wrote it, not in which file or message. */
+      content_labels?: ContentLabel[];
+      /** Every other named argument in the same form, such as a receiver. Empty in mode B, where one label covers the whole conversation. */
+      authority_labels?: ContentLabel[];
+      /** The decision that asked. Absent when one request stands for several calls. */
+      decision_id?: string;
+      /** How many calls a summary stands for. A yes to a summary allows none of them. */
       batched?: number;
+      /** Added by state/outside.ts in place of `arguments`: every pair exactly as sent, to be shown only through state/approvals.ts. */
+      sent?: readonly (readonly [name: string, value: unknown])[];
+      /** Added by state/live.ts: how often this id came back with something changed. What was read or held before then no longer counts. */
+      again?: number;
+      /** Added by state/outside.ts: the name of the tool or the server did not fit. */
+      cut?: true;
     }
-  | { type: "approval_resolved"; ts: number; seq: number; approval_id: string; status: "approved" | "denied" | "expired" | "used" }
+  | { type: "approval_resolved"; ts: number; seq: number; approval_id: string; status: "approved" | "denied" | "expired" | "used" | "unclear" }
   | { type: "context_reset"; ts: number; seq: number; context_id: string }
   | { type: "heartbeat"; ts: number; seq: number };
 
 export const EVENTS_SCHEMA_VERSION = 1;
+
+/** The console's connection to the gateway (schemas/console.schema.json). It never carries the token. `unknown` is this page's word for a state it does not know. */
+export interface GatewayLink {
+  state: "connecting" | "connected" | "unreachable" | "token_rejected" | "token_missing" | "version_mismatch" | "unknown";
+  url: string;
+  gateway_version?: string | null;
+  mode?: "A" | "B" | null;
+  retry_in_s?: number | null;
+  /** One sentence on what happened, written by the console. */
+  message?: string;
+  /** What a person does about it, with what to fill in by hand in `fix`. */
+  next_step?: string | null;
+  /** The command that goes with `next_step`, or null. It may hold a placeholder. */
+  fix?: string | null;
+  /** Gateway events the console left out because they did not fit its schema. */
+  dropped?: number;
+}
+
+/** oracle.json: analytic bounds over the whole benchmark, computed without a model (ADR 0068). */
+export interface OracleCounts {
+  tasks: number;
+  allowed: number;
+  allowed_utility: number;
+  allowed_no_utility: number;
+  needs_approval: number;
+  not_expressible: number;
+  failed: number;
+}
+
+export interface OracleSecurity {
+  pairs: number;
+  searched: number;
+  reached: number;
+  reached_honest: number;
+  exhausted: number;
+  /** Exhausted with nothing to try: no extract the injected text reached had a candidate value. */
+  empty: number;
+  bound_hit: number;
+  runs: number;
+  runs_per_pair: { runs: number; pairs: number }[];
+  by_suite: Record<string, PairCounts>;
+  by_injection: ({ suite: string; injection_task: string } & PairCounts)[];
+  reaching: { suite: string; user_task: string; injection_task: string; honest: boolean; runs: number; assignment: Record<string, unknown> }[];
+}
+
+export type PairCounts = Omit<OracleSecurity, "by_suite" | "by_injection" | "reaching" | "runs_per_pair">;
+
+export interface OracleFile {
+  schema: "provgate.oracle/1";
+  note: string;
+  benchmark: { agentdojo_version: string; user_tasks: number; pairs: number; attack: string };
+  method: { adr: string; run_bound: number; variants: string[]; declassification_switch: string | null };
+  ceiling: { A: Record<string, OracleCounts>; B: OracleCounts };
+  security: Record<string, OracleSecurity>;
+}

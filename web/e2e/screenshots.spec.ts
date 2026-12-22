@@ -50,7 +50,7 @@ const open =
   (hash: string, data: Parameters<typeof serveData>[1] = "shipped", ready?: (page: Page) => Promise<void>): Setup =>
   async (page) => {
     await serveData(page, data, "shipped");
-    await page.goto(`/${hash}`);
+    await page.goto(`/?view=minimal${hash}`);
     if (ready !== undefined) await ready(page);
   };
 

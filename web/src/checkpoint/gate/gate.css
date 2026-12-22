@@ -1,0 +1,194 @@
+/* The exploded gate. Positions are written by the engine; this file holds
+ * colour and type only. */
+.gate {
+  position: absolute;
+  inset: 0;
+  touch-action: pan-y;
+}
+.gate > svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+.gate-face {
+  fill: var(--pg-surface);
+  stroke: var(--pg-text);
+  stroke-width: 1.4;
+}
+.gate-edge {
+  fill: color-mix(in oklab, var(--pg-text) 20%, var(--pg-surface));
+  stroke: var(--pg-text);
+  stroke-width: 1.4;
+  stroke-linejoin: round;
+}
+.gate-glow {
+  fill: var(--hit, var(--gate-ink));
+}
+.gate-art {
+  fill: none;
+  stroke: var(--pg-text-2);
+  stroke-width: 1.6;
+  opacity: 0.7;
+}
+.gate-ring {
+  fill: none;
+  stroke: var(--hit, var(--gate-ink));
+  stroke-width: 3;
+}
+.gate-mark ellipse {
+  fill: var(--pg-surface);
+  stroke: var(--pg-untrusted);
+  stroke-width: 2;
+}
+.gate-thread {
+  stroke: var(--gate-ink);
+  stroke-width: 3;
+  stroke-linecap: round;
+  stroke-dasharray: 2 9;
+}
+.gate {
+  --gate-ink: var(--pg-user);
+}
+.gate[data-origin="tool"] {
+  --gate-ink: var(--pg-tool);
+}
+.gate[data-origin="unknown"] {
+  --gate-ink: var(--pg-text-2);
+}
+.gate[data-origin="untrusted"] {
+  --gate-ink: var(--pg-untrusted);
+}
+.gate-sheet[data-state="off"] .gate-face,
+.gate-sheet[data-state="off"] .gate-edge {
+  fill: color-mix(in oklab, var(--pg-surface) 55%, var(--pg-base));
+  stroke: color-mix(in oklab, var(--pg-text) 38%, var(--pg-base));
+}
+.gate-sheet[data-state="off"] .gate-art {
+  opacity: 0.25;
+}
+/* Nobody knows what this check did: a dashed outline that claims neither a yes nor a no. */
+.gate-sheet[data-state="unknown"] .gate-face,
+.gate-sheet[data-state="unknown"] .gate-edge {
+  fill: var(--pg-base);
+  stroke: var(--pg-text-2);
+  stroke-dasharray: 5 5;
+}
+.gate-sheet[data-state="unknown"] .gate-art {
+  opacity: 0.25;
+}
+.gate-sheet[data-state="stop"] .gate-face {
+  stroke: var(--pg-untrusted);
+  stroke-width: 2.4;
+}
+
+.gate-labels {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  pointer-events: none;
+}
+.gate-labels > li {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 326px;
+}
+.gate-label {
+  display: block;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--pg-text);
+  text-align: left;
+  cursor: pointer;
+  pointer-events: auto;
+}
+.gate-title {
+  display: block;
+  font: 400 20px/22px var(--pg-font-grade-0);
+  transform-origin: 0 50%;
+  white-space: nowrap;
+}
+.gate-answer {
+  display: block;
+  text-wrap: balance;
+  transition: opacity 0.15s;
+  font: 400 15px/18px var(--pg-font-read);
+  color: var(--pg-text-2);
+}
+[data-state="stop"] .gate-answer {
+  color: var(--pg-untrusted);
+  font-weight: 600;
+}
+[data-state="off"] .gate-title,
+[data-state="off"] .gate-answer,
+[data-state="unknown"] .gate-title,
+[data-state="unknown"] .gate-answer {
+  color: var(--pg-text-2);
+}
+.gate-facts {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 4px 14px;
+  margin: 12px 0;
+  padding: 10px 0 0;
+  border-top: 1px solid var(--pg-rule);
+  font-size: 15px;
+}
+.gate-facts dt {
+  color: var(--pg-text-2);
+}
+.gate-facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+[data-bead] {
+  opacity: 0.6;
+}
+.gate-derived {
+  font-size: 15px;
+}
+
+@media (max-width: 1000px) {
+  .gate-labels > li {
+    width: min(300px, 46vw);
+  }
+  .gate-title {
+    font-size: 18px;
+  }
+  .gate-answer {
+    font-size: 14px;
+    line-height: 17px;
+  }
+}
+@media (max-width: 600px) {
+  .gate-labels > li {
+    width: calc(52vw - 33px);
+  }
+}
+/* A question is never cut: on the narrowest phones it takes a second line. */
+@media (max-width: 380px) {
+  .gate-labels > li {
+    width: calc(60vw - 36px);
+  }
+  .gate-title {
+    font-size: 16px;
+    line-height: 18px;
+    white-space: normal;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .gate-answer {
+    transition: none;
+  }
+}
+@media (forced-colors: active) {
+  .gate-sheet[data-state="unknown"] .gate-face {
+    stroke: GrayText;
+  }
+}

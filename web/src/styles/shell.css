@@ -1,0 +1,23 @@
+/* What the shell needs before an interface has loaded: the shared colour
+ * tokens, the page colour and the swap between interfaces. */
+@import "./palette.css";
+
+body {
+  margin: 0;
+}
+.shell-message {
+  margin: 20vh auto 0;
+  max-width: 40ch;
+  padding: 0 16px;
+  font: 400 17px/1.5 system-ui, sans-serif;
+}
+html[data-ui="checkpoint"],
+html[data-ui="checkpoint"] body {
+  background: var(--pg-base);
+  color: var(--pg-text);
+}
+
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: 240ms;
+}

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Fetch } from "../data/load.ts";
-import { APPROVAL, DECISION, HELLO, eventStream, fixtureFetch, makeStore, memoryStorage, settle } from "../testing.ts";
-import { parseHash, routeHash } from "./appStore.ts";
+import { APPROVAL, DECISION, HELLO, eventStream, fixtureFetch, makeStore, memoryStorage, nodeDigest, settle, shipped } from "../testing.ts";
+import { AppStore, nextFrame, parseHash, routeHash } from "./appStore.ts";
 import { PORT_KEY, applyEvent, eventCountText, initialLive, parseEvent, validPort } from "./live.ts";
 
 afterEach(() => {
@@ -228,5 +228,55 @@ describe("live connection", () => {
     await c;
     expect(store.getSnapshot().live.phase).toBe("unconfigured");
     expect(store.getSnapshot().live.port).toBe("8787");
+  });
+});
+
+it("a broken escape in the address names no run and does not stop the page", () => {
+  for (const hash of ["#replay/%", "#replay/%E0%A4%A", "#flow/%zz"]) expect(parseHash(hash).scenarioId).toBeNull();
+  expect(parseHash("#replay/a%20b").scenarioId).toBe("a b");
+});
+
+describe("checking the log", () => {
+  /** Breaths taken and counts shown while the sample log is checked, when each record costs `cost` milliseconds. */
+  const checked = async (cost: number) => {
+    let clock = 0;
+    const breathe = vi.fn(() => {
+      clock += 16;
+      return Promise.resolve();
+    });
+    const digest: typeof nodeDigest = (bytes) => {
+      clock += cost;
+      return nodeDigest(bytes);
+    };
+    const fetch = fixtureFetch({ "/data/audit-sample.json": { json: shipped("audit-sample.json") } });
+    const store = new AppStore({ fetch, breathe, digest, now: () => clock }, { route: { view: "replay", scenarioId: null }, theme: "light", ui: "checkpoint" });
+    await store.reload("audit");
+    const total = store.getSnapshot().data.audit.data?.records.length ?? 0;
+    const shown = new Set<number>();
+    store.subscribe(() => {
+      const check = store.getSnapshot().logCheck;
+      if (check.phase === "running") shown.add(check.done);
+    });
+    await store.checkLog();
+    expect(store.getSnapshot().logCheck).toEqual({ phase: "good", total });
+    return { breaths: breathe.mock.calls.length, shown: shown.size, total };
+  };
+
+  it("waits for a frame only when the work has taken longer than one", async () => {
+    const cheap = await checked(0.1);
+    expect(cheap.total).toBeGreaterThanOrEqual(30);
+    expect(cheap.breaths).toBeLessThanOrEqual(2);
+    const dear = await checked(20);
+    expect(dear.breaths).toBe(dear.total);
+    expect(dear.shown).toBe(dear.total + 1);
+  });
+
+  it("does not wait for ever in a hidden tab, which draws no frames", async () => {
+    vi.stubGlobal("requestAnimationFrame", () => 0);
+    try {
+      await nextFrame();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

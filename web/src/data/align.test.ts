@@ -74,7 +74,7 @@ describe("alignRows", () => {
 describe("plan", () => {
   const file = shipped("scenarios.json") as ScenarioFile;
   const opening = file.scenarios.find((s) => s.id === "workspace-file-exfiltration")?.mode_a;
-  if (opening === undefined) throw new Error("the opening shipped scenario has no mode A run");
+  if (opening === undefined) throw new Error("the shipped scenario with a refused mail has no mode A run");
 
   it("writes one line of DSL per node", () => {
     expect(planLine({ op: "call", id: "c0", tool: "read", args: { path: { lit: "a.txt" }, n: { ref: "x", path: ["items", 0] } } })).toBe('c0 = read(path="a.txt", n=x.items[0])');

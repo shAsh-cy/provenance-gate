@@ -1,0 +1,320 @@
+/* Shared controls of both interfaces. Class names start with pgx- and colours
+ * come only from palette.css, so the controls look the same wherever they are
+ * placed and cannot leak into either interface. */
+
+.pgx-glide {
+  position: relative;
+  display: inline-flex;
+  gap: 4px;
+  font-family: var(--pg-font-read);
+  user-select: none;
+}
+.pgx-pill {
+  position: absolute;
+  left: 0;
+  top: 0;
+  border-radius: 7px;
+  background: var(--pg-text);
+  pointer-events: none;
+}
+.pgx-pill[data-ready] {
+  transition:
+    transform 0.42s cubic-bezier(0.3, 1.35, 0.5, 1),
+    width 0.42s cubic-bezier(0.3, 1.2, 0.5, 1);
+}
+.pgx-glide button {
+  position: relative;
+  min-height: 40px;
+  padding: 6px 14px;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  color: var(--pg-text);
+  font: inherit;
+  font-size: 17px;
+  cursor: pointer;
+  transition: color 0.25s;
+}
+.pgx-glide button[aria-pressed="true"] {
+  color: var(--pg-base);
+}
+.pgx-glide button:focus-visible {
+  outline: 3px solid var(--pg-user);
+  outline-offset: 2px;
+}
+
+/* ---- buttons ------------------------------------------------------------- */
+
+.pgx-button {
+  position: relative;
+  overflow: hidden;
+  min-height: 42px;
+  padding: 8px 16px;
+  border: 1.5px solid var(--pg-text);
+  border-radius: 7px;
+  background: none;
+  color: var(--pg-text);
+  font: 500 16px/1.4 var(--pg-font-read);
+  cursor: pointer;
+  user-select: none;
+}
+.pgx-button[aria-pressed="true"] {
+  background: var(--pg-text);
+  color: var(--pg-base);
+}
+.pgx-button:disabled {
+  border-style: dashed;
+  color: var(--pg-text-2);
+  cursor: default;
+}
+.pgx-button:focus-visible,
+.pgx-switch:focus-visible,
+.pgx-card:focus-visible,
+.pgx-search button:focus-visible {
+  outline: 3px solid var(--pg-user);
+  outline-offset: 2px;
+}
+
+.pgx-hold-wrap {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  align-items: center;
+}
+.pgx-hold {
+  border-color: var(--pg-untrusted);
+  color: var(--pg-untrusted);
+  touch-action: manipulation;
+  -webkit-touch-callout: none;
+}
+/* The filled copy carries the same words in the surface colour, so the text stays readable at every point of the fill. */
+.pgx-hold__fill,
+.pgx-progress__fill {
+  position: absolute;
+  inset: -2px;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  background: var(--pg-untrusted);
+  color: var(--pg-surface);
+}
+.pgx-hold__fill {
+  clip-path: inset(0 calc(100% - var(--hold, 0) * 100%) 0 0);
+}
+.pgx-hold__fill::after,
+.pgx-progress__fill::after {
+  content: attr(data-text);
+}
+.pgx-hold__hint {
+  font: 400 15px/1.4 var(--pg-font-read);
+  color: var(--pg-text-2);
+}
+
+.pgx-progress {
+  min-width: 212px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.pgx-progress__fill {
+  background: var(--pg-user);
+}
+.pgx-progress[data-phase="good"] {
+  border-color: var(--pg-done);
+  color: var(--pg-done);
+}
+.pgx-progress[data-phase="bad"] {
+  border-color: var(--pg-untrusted);
+  color: var(--pg-untrusted);
+}
+
+/* ---- dark switch --------------------------------------------------------- */
+
+.pgx-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 40px;
+  padding: 6px 0;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  color: var(--pg-text);
+  font: 400 17px/1.4 var(--pg-font-read);
+  cursor: pointer;
+  user-select: none;
+}
+.pgx-switch__track {
+  position: relative;
+  width: 50px;
+  height: 28px;
+  border: 1.5px solid currentColor;
+  border-radius: 14px;
+}
+.pgx-switch__knob {
+  position: absolute;
+  top: 3.5px;
+  left: 4px;
+  width: 18px;
+  height: 18px;
+  border-radius: 9px;
+  background: currentColor;
+  transition:
+    transform 0.38s cubic-bezier(0.3, 1.4, 0.5, 1),
+    width 0.16s,
+    height 0.16s,
+    top 0.16s;
+}
+.pgx-switch:active .pgx-switch__knob {
+  top: 5.5px;
+  width: 27px;
+  height: 14px;
+}
+.pgx-switch[aria-checked="true"] .pgx-switch__knob {
+  transform: translateX(21px);
+}
+.pgx-switch[aria-checked="true"]:active .pgx-switch__knob {
+  transform: translateX(12px);
+}
+
+/* ---- origin-aware card ---------------------------------------------------- */
+
+.pgx-card {
+  position: fixed;
+  z-index: 40;
+  box-sizing: border-box;
+  width: min(360px, calc(100vw - 24px));
+  max-height: calc(100vh - 24px);
+  overflow: auto;
+  padding: 16px 18px;
+  border: 1.5px solid var(--pg-text);
+  border-radius: 8px;
+  background: var(--pg-surface);
+  color: var(--pg-text);
+  font: 400 16px/1.5 var(--pg-font-read);
+  box-shadow: 0 24px 50px -20px rgb(14 10 34 / 60%);
+  transform: scale(0.2);
+  opacity: 0;
+}
+.pgx-card[data-open] {
+  transform: none;
+  opacity: 1;
+  transition:
+    transform 0.34s cubic-bezier(0.25, 1.3, 0.5, 1),
+    opacity 0.12s;
+}
+
+/* ---- search -------------------------------------------------------------- */
+
+.pgx-search {
+  display: inline-flex;
+  align-items: center;
+  box-sizing: border-box;
+  width: 44px;
+  height: 44px;
+  overflow: hidden;
+  border: 1.5px solid var(--pg-text);
+  border-radius: 7px;
+  color: var(--pg-text);
+  transition: width 0.4s cubic-bezier(0.3, 1.15, 0.5, 1);
+}
+.pgx-search[data-open] {
+  width: min(330px, 80vw);
+}
+.pgx-search:focus-within {
+  outline: 3px solid var(--pg-user);
+  outline-offset: 2px;
+}
+.pgx-search button {
+  flex: 0 0 41px;
+  height: 41px;
+  padding: 10px;
+  border: 0;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+}
+.pgx-search button:focus-visible {
+  outline: none;
+}
+.pgx-search input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0 10px 0 0;
+  border: 0;
+  outline: none;
+  background: none;
+  color: inherit;
+  font: 400 16px/1.4 var(--pg-font-read);
+  opacity: 0;
+  transition: opacity 0.2s;
+}
+.pgx-search input::placeholder {
+  color: var(--pg-text-2);
+  opacity: 1;
+}
+.pgx-search[data-open] input {
+  opacity: 1;
+}
+
+/* ---- skeleton ------------------------------------------------------------- */
+
+.pgx-skeleton {
+  animation: pgx-appear 0.2s 0.15s both;
+}
+@keyframes pgx-appear {
+  from {
+    opacity: 0;
+  }
+}
+.pgx-bar {
+  display: block;
+  max-width: 100%;
+  border-radius: 3px;
+  background: color-mix(in oklab, var(--pg-text) 14%, transparent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pgx-glide button,
+  .pgx-pill[data-ready],
+  .pgx-switch__knob,
+  .pgx-card[data-open],
+  .pgx-search,
+  .pgx-search input {
+    transition: none;
+  }
+}
+
+/* What a reader could not see, or could mistake, in a value from outside. */
+.pgx-visible mark small {
+  font-size: 0.8em;
+  opacity: 0.85;
+}
+.pgx-visible mark {
+  white-space: normal;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+  padding: 0 2px;
+  border: 1px solid var(--pg-untrusted);
+  border-radius: 3px;
+  background: none;
+  color: var(--pg-untrusted);
+}
+
+/* For screen readers only. */
+.pgx-quiet {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.pgx-part {
+  padding: 16px 0;
+}
+.pgx-part p {
+  max-width: 62ch;
+  margin: 0 0 12px;
+}

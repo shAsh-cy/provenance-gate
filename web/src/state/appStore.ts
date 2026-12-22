@@ -8,13 +8,19 @@ import { webCryptoDigest, type Digest } from "../data/canonical.ts";
 import { IDLE, loadJson, type Fetch, type Resource } from "../data/load.ts";
 import { alignedReplay, type ReplayMode } from "../data/align.ts";
 import { SseParser } from "../data/sse.ts";
-import type { AuditSampleFile, BenchFile, EvidenceFile, PerfFile, ScenarioFile } from "../data/types.ts";
+import type { AuditSampleFile, BenchFile, EvidenceFile, OracleFile, PerfFile, ScenarioFile } from "../data/types.ts";
 import { Store } from "../store.ts";
+import type { Keys } from "./pageKey.ts";
+import { ConsoleClient, INITIAL_CONSOLE, type ConsoleState } from "./console.ts";
 import { PORT_KEY, applyEvent, initialLive, parseEvent, refusalOf, setApprovalStatus, validPort, type LiveState } from "./live.ts";
 
 export const VIEWS = ["replay", "flow", "bench", "live", "audit"] as const;
 export type ViewId = (typeof VIEWS)[number];
 export type Theme = "light" | "dark";
+/** The two interfaces over this one store. */
+export const UIS = ["checkpoint", "minimal"] as const;
+export type Ui = (typeof UIS)[number];
+export const UI_KEY = "provgate.view";
 export type Side = "left" | "right";
 
 export interface DataFiles {
@@ -23,6 +29,7 @@ export interface DataFiles {
   perf: Resource<PerfFile>;
   evidence: Resource<EvidenceFile>;
   audit: Resource<AuditSampleFile>;
+  oracle: Resource<OracleFile>;
 }
 export type DataKey = keyof DataFiles;
 
@@ -32,6 +39,7 @@ const FILES: Record<DataKey, { url: string; schema: string }> = {
   perf: { url: "/data/perf.json", schema: "provgate.perf/1" },
   evidence: { url: "/data/evidence.json", schema: "provgate.evidence/1" },
   audit: { url: "/data/audit-sample.json", schema: "provgate.audit-sample/1" },
+  oracle: { url: "/data/oracle.json", schema: "provgate.oracle/1" },
 };
 
 const VIEW_DATA: Record<ViewId, DataKey[]> = {
@@ -47,7 +55,15 @@ export interface AuditState {
   checks: RecordCheck[] | null;
 }
 
+/** A check of the log the reader started: the count of records hashed so far, then where it broke. */
+export type LogCheck =
+  | { phase: "idle" }
+  | { phase: "running"; done: number; total: number }
+  | { phase: "good"; total: number }
+  | { phase: "bad"; brokenSeq: number; total: number };
+
 export interface AppState {
+  ui: Ui;
   view: ViewId;
   theme: Theme;
   data: DataFiles;
@@ -59,16 +75,40 @@ export interface AppState {
   replayMode: ReplayMode;
   flowSide: Side;
   audit: AuditState;
+  logCheck: LogCheck;
   live: LiveState;
+  console: ConsoleState;
 }
 
 export interface AppDeps {
   fetch: Fetch;
   digest?: Digest;
   storage?: Pick<Storage, "getItem" | "setItem" | "removeItem"> | null;
+  /** The page keys of the console (state/pageKey.ts). */
+  pageKey?: Keys;
   /** Called with the new hash when the store changes the route. */
   writeHash?: (hash: string) => void;
+  /** Called when the reader switches interface, to update `?view=`. */
+  writeUi?: (ui: Ui) => void;
   stepMs?: number;
+  /** Let the browser draw while many records are hashed. */
+  breathe?: () => Promise<void>;
+  /** Milliseconds that only go forward. */
+  now?: () => number;
+}
+
+/** Work that takes longer than one frame has to let the browser draw. */
+const FRAME_MS = 16;
+
+/** Ends after the next frame. A hidden tab draws none, so a timer ends it there. */
+export function nextFrame(): Promise<void> {
+  return new Promise((resolve) => {
+    const done = () => {
+      resolve();
+    };
+    requestAnimationFrame(done);
+    setTimeout(done, 100);
+  });
 }
 
 export interface Route {
@@ -76,10 +116,28 @@ export interface Route {
   scenarioId: string | null;
 }
 
+function asUi(value: string | null): Ui | null {
+  return UIS.find((ui) => ui === value) ?? null;
+}
+
+/** The interface to open: `?view=`, else the remembered choice, else Checkpoint. */
+export function initialUi(search: string, storage: Pick<Storage, "getItem"> | null): Ui {
+  return asUi(new URLSearchParams(search).get("view")) ?? asUi(storage?.getItem(UI_KEY) ?? null) ?? "checkpoint";
+}
+
+/** A name from the address. A broken escape such as a lone "%" names no run, and must not stop the page. */
+function decoded(name: string): string | null {
+  try {
+    return decodeURIComponent(name);
+  } catch {
+    return null;
+  }
+}
+
 export function parseHash(hash: string): Route {
   const [view = "", scenario] = hash.replace(/^#/, "").split("/");
   const known = (VIEWS as readonly string[]).includes(view) ? (view as ViewId) : "replay";
-  return { view: known, scenarioId: scenario === undefined || scenario === "" ? null : decodeURIComponent(scenario) };
+  return { view: known, scenarioId: scenario === undefined || scenario === "" ? null : decoded(scenario) };
 }
 
 export function routeHash(view: ViewId, scenarioId: string | null): string {
@@ -92,22 +150,34 @@ export class AppStore extends Store<AppState> {
   private liveAbort: AbortController | null = null;
   private token = "";
   private auditRun = 0;
+  private logRun = 0;
+  readonly consoleClient: ConsoleClient;
 
-  constructor(deps: AppDeps, initial: { route: Route; theme: Theme }) {
+  constructor(deps: AppDeps, initial: { route: Route; theme: Theme; ui: Ui }) {
     const port = deps.storage?.getItem(PORT_KEY) ?? null;
     super({
+      ui: initial.ui,
       view: initial.route.view,
       theme: initial.theme,
-      data: { scenarios: IDLE, bench: IDLE, perf: IDLE, evidence: IDLE, audit: IDLE },
+      data: { scenarios: IDLE, bench: IDLE, perf: IDLE, evidence: IDLE, audit: IDLE, oracle: IDLE },
       scenarioId: initial.route.scenarioId,
       step: null,
       playing: false,
       replayMode: "A",
       flowSide: "right",
       audit: { tampered: false, checks: null },
+      logCheck: { phase: "idle" },
       live: initialLive(port),
+      console: INITIAL_CONSOLE,
     });
     this.deps = deps;
+    this.consoleClient = new ConsoleClient(
+      deps.fetch,
+      (console) => {
+        this.update({ console });
+      },
+      deps.pageKey,
+    );
   }
 
   /** Load the evidence strip (evidence.json, with bench.json for its run counts and perf.json for its latency) and the data the current view needs. */
@@ -116,9 +186,24 @@ export class AppStore extends Store<AppState> {
     void this.ensure("bench");
     void this.ensure("perf");
     for (const key of VIEW_DATA[this.getSnapshot().view]) void this.ensure(key);
+    if (this.getSnapshot().ui === "checkpoint") this.ensureAll();
+  }
+
+  /** Checkpoint is one page, so it needs every file. The opening screen's file is asked for before the others. */
+  ensureAll(): void {
+    for (const key of ["scenarios", "perf", "evidence", "audit", "oracle", "bench"] as const) void this.ensure(key);
   }
 
   // ---- routing and theme ----------------------------------------------------
+
+  /** Change interface and remember it. Scenario, step and theme stay as they are. */
+  setUi(ui: Ui): void {
+    this.pause();
+    this.update({ ui });
+    if (ui === "checkpoint") this.ensureAll();
+    this.deps.storage?.setItem(UI_KEY, ui);
+    this.deps.writeUi?.(ui);
+  }
 
   /** Apply a route from the address bar. */
   applyRoute(route: Route): void {
@@ -163,6 +248,12 @@ export class AppStore extends Store<AppState> {
     this.update({ scenarioId: id, step: null });
     const { view } = this.getSnapshot();
     this.deps.writeHash?.(routeHash(view, id));
+  }
+
+  /** Select the call at timeline position `step` of the run in `mode`. */
+  selectCall(mode: ReplayMode, step: number): void {
+    this.pause();
+    this.update({ replayMode: mode, step });
   }
 
   /** Number of timeline positions for the selected scenario. */
@@ -226,7 +317,8 @@ export class AppStore extends Store<AppState> {
   // ---- audit ----------------------------------------------------------------
 
   setTampered(tampered: boolean): void {
-    this.update({ audit: { tampered, checks: null } });
+    this.logRun++;
+    this.update({ audit: { tampered, checks: null }, logCheck: { phase: "idle" } });
     void this.verifyAudit();
   }
 
@@ -238,6 +330,38 @@ export class AppStore extends Store<AppState> {
     const records = audit.tampered ? tamper(file.records, TAMPER_INDEX) : file.records;
     const checks = await verifyChain(file.anchor, records, this.deps.digest ?? webCryptoDigest);
     if (run === this.auditRun) this.update({ audit: { tampered: audit.tampered, checks } });
+  }
+
+  /** Hash the whole log again and count along; stops at the earliest record that does not match. */
+  async checkLog(): Promise<void> {
+    const { data, audit } = this.getSnapshot();
+    const file = data.audit.data;
+    if (file === null) return;
+    const run = ++this.logRun;
+    const records = audit.tampered ? tamper(file.records, TAMPER_INDEX) : file.records;
+    const total = records.length;
+    const batch = Math.max(1, Math.ceil(total / 60));
+    const digest = this.deps.digest ?? webCryptoDigest;
+    const now = this.deps.now ?? (() => performance.now());
+    let breathed = now();
+    let anchor = file.anchor;
+    this.update({ logCheck: { phase: "running", done: 0, total } });
+    for (let start = 0; start < total; start += batch) {
+      const checks = await verifyChain(anchor, records.slice(start, start + batch), digest);
+      if (run !== this.logRun) return;
+      const broken = checks.find((c) => c.status !== "verified");
+      if (broken !== undefined) {
+        this.update({ logCheck: { phase: "bad", brokenSeq: broken.seq, total } });
+        return;
+      }
+      anchor = checks.at(-1)?.computed ?? anchor;
+      this.update({ logCheck: { phase: "running", done: start + checks.length, total } });
+      if (now() - breathed <= FRAME_MS) continue;
+      await this.deps.breathe?.();
+      breathed = now();
+      if (run !== this.logRun) return;
+    }
+    this.update({ logCheck: { phase: "good", total } });
   }
 
   // ---- live -----------------------------------------------------------------
