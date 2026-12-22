@@ -5,7 +5,8 @@ import json
 
 import pytest
 from provgate_console import __version__
-from provgate_console.guard import SECURITY_HEADERS
+from provgate_console.guard import SECURITY_HEADERS, WRONG_ADDRESS
+from provgate_console.login import MAX_SESSIONS
 
 LIVE_ROUTES = [
     ("GET", "/api/session"),
@@ -18,8 +19,8 @@ LIVE_ROUTES = [
 
 async def raw(base: str, request: bytes) -> bytes:
     """Send exact bytes, as an HTTP library would not, and read to the end."""
-    host, port = base.removeprefix("http://").split(":")
-    reader, writer = await asyncio.open_connection(host, int(port))
+    port = int(base.rsplit(":", 1)[1])
+    reader, writer = await asyncio.open_connection("127.0.0.1", port)
     writer.write(request)
     answer = await asyncio.wait_for(reader.read(), 5)
     writer.close()
@@ -36,7 +37,7 @@ async def test_login_link_sets_a_strict_cookie_once(start_console) -> None:
         assert (await client.head(console.login_path)).status_code == 405
         opened = await client.get(console.login_path)
         assert opened.status_code == 303
-        assert opened.headers["location"] == "/"
+        console.page_key(opened)
         assert opened.headers["cache-control"] == "no-store"
         name, _, rest = opened.headers["set-cookie"].partition("=")
         value, *attributes = rest.split("; ")
@@ -45,6 +46,7 @@ async def test_login_link_sets_a_strict_cookie_once(start_console) -> None:
         assert attributes == ["Path=/", "HttpOnly", "SameSite=Strict"]
         again = await client.get(console.login_path)  # the same browser: no harm done
         assert again.status_code == 303
+        assert again.headers["location"] == "/"  # a cookie alone does not get the key
         assert "set-cookie" not in again.headers
     async with console.client() as other:
         assert (await other.get(console.login_path)).status_code == 403
@@ -66,6 +68,85 @@ async def test_api_needs_a_session(start_console, gateway, schemas) -> None:
     assert gateway.count("/approvals/a1/approve") == 0
 
 
+async def test_every_route_needs_the_page_key_as_well(start_console, gateway, schemas) -> None:
+    """Cookies ignore ports, so another program may hold the cookie. It gets nothing."""
+    console = await start_console()
+    async with console.signed_in() as client:
+        key = client.headers.pop("x-provgate-key")
+        cookie = f"{console.cookie_name}={client.cookies[console.cookie_name]}"
+        for wrong in ({}, {"x-provgate-key": ""}, {"x-provgate-key": key[:-1] + "!"}):
+            for method, path in LIVE_ROUTES:
+                for target in (path, f"{path}?key={key}"):
+                    response = await client.request(method, target, headers=wrong)
+                    assert (response.status_code, response.json()) == (401, {"error": "no_session"})
+        assert gateway.approvals[0]["status"] == "pending"
+        # The holder of the cookie cannot have the key handed to it either.
+        async with console.client(headers={"cookie": cookie}) as thief:
+            for path in (console.login_path, "/login", "/login?code=x"):
+                sent = await thief.get(path)
+                assert key not in repr(sent.headers.raw)
+        # A key without a cookie is refused in the same way.
+        async with console.client(headers={"x-provgate-key": key}) as keyed:
+            response = await keyed.get("/api/session")
+            assert (response.status_code, response.json()) == (401, {"error": "no_session"})
+
+
+async def test_a_page_key_opens_only_its_own_session(start_console, gateway) -> None:
+    console = await start_console()
+    async with console.signed_in() as one:
+        console.login_path = console.gate.new_path()
+        async with console.signed_in() as two:
+            keys = [client.headers["x-provgate-key"] for client in (one, two)]
+            assert keys[0] != keys[1]
+            for client, key in ((one, keys[1]), (two, keys[0])):
+                for method, path in LIVE_ROUTES:
+                    response = await client.request(method, path, headers={"x-provgate-key": key})
+                    assert (response.status_code, response.json()) == (401, {"error": "no_session"})
+            assert not [path for path, _ in gateway.requests if path != "/events"]
+            for client in (one, two):
+                assert (await client.get("/api/approvals")).status_code == 200
+
+
+async def test_an_ended_session_loses_its_streams(start_console, gateway) -> None:
+    console = await start_console()
+    async with console.signed_in() as oldest:
+        console.login_path = console.gate.new_path()
+        async with (
+            console.signed_in() as kept,
+            console.tab(oldest) as ending,
+            console.tab(kept) as staying,
+        ):
+            await ending.until("connected")
+            await staying.until("connected")
+            await staying.next()
+            async with console.client() as others:
+                for _ in range(MAX_SESSIONS - 1):
+                    assert (await others.get(console.gate.new_path())).status_code == 303
+            with pytest.raises(EOFError):
+                await ending.until("unreachable")
+            assert (await oldest.get("/api/session")).status_code == 401
+            gateway.send({"type": "context_reset", "ts": 1.0, "seq": 1, "context_id": "c"})
+            assert (await staying.next())["seq"] == 1
+            assert console.hub.tab_count() == 1
+
+
+async def test_an_overwritten_cookie_is_repaired_by_a_new_link(start_console) -> None:
+    console = await start_console()
+    name = console.cookie_name
+    async with console.signed_in() as client:
+        good = client.cookies[name]
+        client.cookies.clear()
+        for cookie in (f"{name}=junk; {name}={good}", f"{name}={good}; {name}=junk"):
+            response = await client.get("/api/session", headers={"cookie": cookie})
+            assert response.status_code == 200  # a second cookie beside it does not hurt
+        client.cookies.set(name, "junk")
+        assert (await client.get("/api/session")).status_code == 401
+        client.cookies.clear()
+        opened = await client.get(console.gate.new_path())
+        client.headers["x-provgate-key"] = console.page_key(opened)
+        assert (await client.get("/api/session")).status_code == 200
+
+
 async def test_session_payload(start_console, gateway, token) -> None:
     console = await start_console()
     async with console.signed_in() as client:
@@ -73,9 +154,13 @@ async def test_session_payload(start_console, gateway, token) -> None:
             await tab.until("connected")
         session = (await client.get("/api/session")).json()
     assert session["schema"] == "provgate.console/1"
+    url = f"http://127.0.0.1:{gateway.port}"
     assert session["gateway"] == {
         "state": "connected",
-        "url": f"http://127.0.0.1:{gateway.port}",
+        "url": url,
+        "message": f"Connected to the gateway at {url}.",
+        "next_step": None,
+        "dropped": 0,
         "gateway_version": "0.1.0",
         "mode": "B",
         "retry_in_s": None,
@@ -89,7 +174,7 @@ async def test_approvals_are_listed_and_resolved(start_console, gateway, schemas
     gateway.approvals.append({**gateway.approvals[0], "approval_id": "a2"})
     async with console.signed_in() as client:
         listed = await client.get("/api/approvals")
-        assert listed.json() == {"approvals": gateway.approvals}
+        assert listed.json() == {"approvals": gateway.approvals, "dropped": 0}
         schemas.check("approvals", listed.json())
         for approval_id, action, status in (
             ("a1", "approve", "approved"),
@@ -111,6 +196,13 @@ async def test_approvals_are_listed_and_resolved(start_console, gateway, schemas
             response = await client.post(path)
             assert (response.status_code, response.json()) == (status, {"error": code})
             schemas.check("error", response.json())
+    resolved = [path for path, _ in gateway.requests if path.startswith("/approvals/")]
+    assert resolved == [
+        "/approvals/a1/approve",
+        "/approvals/a2/deny",
+        "/approvals/a1/deny",
+        "/approvals/zz/approve",
+    ]
 
 
 async def test_a_decision_needs_csrf_token_and_own_origin(start_console, gateway) -> None:
@@ -131,8 +223,11 @@ async def test_a_decision_needs_csrf_token_and_own_origin(start_console, gateway
             "null",
             "http://127.0.0.1:1",
             f"http://localhost:{port}",
-            f"https://127.0.0.1:{port}",
-            f"http://127.0.0.1:{port}/",
+            f"http://127.0.0.1:{port}",
+            f"http://other.localhost:{port}",
+            origin.replace("http:", "https:"),
+            origin.upper(),
+            f"{origin}/",
             "https://evil.example",
         ):
             cases.append(({"origin": bad, "x-provgate-csrf": csrf}, "bad_origin"))
@@ -162,26 +257,70 @@ async def test_another_origin_cannot_use_the_api_with_the_cookie(start_console) 
                 assert "access-control-allow-origin" not in response.headers
 
 
-async def test_host_is_checked_on_every_route(start_console, schemas) -> None:
+async def test_only_the_printed_name_is_served(start_console, gateway) -> None:
     console = await start_console()
-    port = console.base.rsplit(":", 1)[1]
+    name, port = console.listen.name, console.listen.port
+    label = name.removesuffix(".localhost")
+    others = [
+        *("evil.example", f"evil.example:{port}", "", name, f"{name}:1", f"{name}.:{port}"),
+        *("127.0.0.1", "localhost", f"127.0.0.1:{port}", f"localhost:{port}", f"[::1]:{port}"),
+        *(f"other.localhost:{port}", f"x.{name}:{port}", f"{label}:{port}"),
+        console.listen.authority.upper(),
+    ]
     paths = [
-        "/",
-        "/login",
-        "/data/bench.json",
-        "/api/health",
-        "/nowhere",
+        *("/", "/login", console.login_path, "/data/bench.json", "/api/health", "/nowhere"),
         *[p for _, p in LIVE_ROUTES],
     ]
     async with console.signed_in() as client:
-        for host in ("evil.example", f"evil.example:{port}", "127.0.0.1", "127.0.0.1:1", ""):
-            for path in paths:
-                response = await client.get(path, headers={"host": host})
-                assert (response.status_code, response.json()) == (403, {"error": "bad_host"})
-                schemas.check("error", response.json())
-                assert "content-security-policy" in response.headers
-        for host in (f"localhost:{port}", f"LOCALHOST:{port}", f"[::1]:{port}"):
-            assert (await client.get("/", headers={"host": host})).status_code == 200
+        login = console.gate.new_path()
+        for host in others:
+            for path in (*paths, login):
+                answer = await client.get(path, headers={"host": host})
+                assert (answer.status_code, answer.text) == (403, WRONG_ADDRESS)
+                assert "content-security-policy" in answer.headers
+                sent = repr(answer.headers.raw) + answer.text
+                assert "set-cookie" not in sent
+                assert label not in sent
+        for host in others:
+            answer = await client.post("/api/approvals/a1/approve", headers={"host": host})
+            assert (answer.status_code, answer.text) == (403, WRONG_ADDRESS)
+        assert not [path for path, _ in gateway.requests if path != "/events"]
+        assert (await client.get(login)).status_code == 303  # the code was not used up
+    both = f"GET / HTTP/1.1\r\nHost: {console.listen.authority}\r\nHost: x\r\n\r\n"
+    assert (await raw(console.base, both.encode())).startswith(b"HTTP/1.1 400")
+
+
+async def test_the_plain_address_is_served_only_when_asked_for(start_console) -> None:
+    console = await start_console(plain=True)
+    port = console.listen.port
+    assert console.base == f"http://127.0.0.1:{port}"
+    async with console.signed_in() as client:
+        assert (await client.get("/api/approvals")).status_code == 200
+        assert (await client.post("/api/approvals/a1/approve")).status_code == 200
+        for host in (f"localhost:{port}", "127.0.0.1", f"a.localhost:{port}"):
+            assert (await client.get("/", headers={"host": host})).status_code == 403
+
+
+async def test_the_console_answers_on_both_loopback_addresses(start_console) -> None:
+    console = await start_console()
+    request = f"GET /api/health HTTP/1.1\r\nHost: {console.listen.authority}\r\n"
+    for address in ("127.0.0.1", "::1"):
+        reader, writer = await asyncio.open_connection(address, console.listen.port)
+        writer.write(f"{request}Connection: close\r\n\r\n".encode())
+        assert (await asyncio.wait_for(reader.read(), 5)).startswith(b"HTTP/1.1 200")
+        writer.close()
+
+
+async def test_a_very_large_integer_is_passed_on(start_console, gateway) -> None:
+    console = await start_console()
+    gateway.approvals[0]["batched"] = 10**400
+    async with console.signed_in() as client, console.tab(client) as tab:
+        listed = await client.get("/api/approvals")
+        assert (listed.status_code, listed.json()["dropped"]) == (200, 0)
+        await tab.until("connected")
+        await tab.next()
+        gateway.send({"type": "heartbeat", "ts": 1.0, "seq": 10**400})
+        assert (await tab.next())["seq"] == 10**400
 
 
 async def test_security_headers_on_every_kind_of_response(start_console) -> None:
@@ -236,7 +375,13 @@ async def test_static_files_and_data(start_console) -> None:
         data = await client.get("/data/bench.json")
         assert data.headers["content-type"] == "application/json"
         assert data.json()["schema"] == "provgate.bench/1"
-        for path in ("/data/none.json", "/data/", "/escape.txt", "/.vite/manifest.json"):
+        for path in (
+            "/data/none.json",
+            "/data/",
+            "/escape.json",
+            "/notes.txt",
+            "/.vite/manifest.json",
+        ):
             missing = await client.get(path)
             assert (missing.status_code, missing.json()) == (404, {"error": "not_found"})
 

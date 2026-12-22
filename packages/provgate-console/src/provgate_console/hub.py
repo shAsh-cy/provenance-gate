@@ -30,9 +30,19 @@ class TooManyTabsError(Exception):
 
 
 class Tab:
-    __slots__ = ("_bytes", "_closed", "_frames", "_max_bytes", "_max_events", "_wake", "dropped")
+    __slots__ = (
+        "_bytes",
+        "_closed",
+        "_frames",
+        "_max_bytes",
+        "_max_events",
+        "_wake",
+        "dropped",
+        "owner",
+    )
 
-    def __init__(self, max_events: int, max_bytes: int) -> None:
+    def __init__(self, max_events: int, max_bytes: int, owner: object) -> None:
+        self.owner = owner
         self._frames: deque[bytes] = deque()
         self._bytes = 0
         self._max_events = max_events
@@ -85,10 +95,11 @@ class Hub:
         self._tabs: set[Tab] = set()
         self._closed = False
 
-    def open(self, greeting: Iterable[bytes]) -> Tab:
+    def open(self, greeting: Iterable[bytes], owner: object = None) -> Tab:
+        """A tab of ``owner``, the session it was opened with."""
         if len(self._tabs) >= self._max_tabs:
             raise TooManyTabsError
-        tab = Tab(self._max_events, self._max_bytes)
+        tab = Tab(self._max_events, self._max_bytes, owner)
         for frame in greeting:
             tab.push(frame)
         if self._closed:
@@ -98,6 +109,12 @@ class Hub:
 
     def leave(self, tab: Tab) -> None:
         self._tabs.discard(tab)
+
+    def end(self, owner: object) -> None:
+        """End the streams of one session's tabs."""
+        for tab in [tab for tab in self._tabs if tab.owner is owner]:
+            tab.close()
+            self.leave(tab)
 
     def publish(self, frame: bytes) -> None:
         for tab in self._tabs:

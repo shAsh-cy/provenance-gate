@@ -19,7 +19,7 @@ from typing import Literal
 import httpx
 
 from provgate_console.contract import (
-    JsonObject,
+    Approvals,
     check_approval,
     check_approvals,
     dump,
@@ -34,6 +34,7 @@ from provgate_console.errors import (
     UnknownApprovalError,
 )
 from provgate_console.link import GatewayAddress
+from provgate_console.shapes import JsonObject
 from provgate_console.token import OperatorToken
 
 type Resolution = Literal["approve", "deny"]
@@ -95,7 +96,7 @@ class GatewayClient:
                 raise GatewayAnswerError("the gateway sent no event stream")
             yield response.aiter_raw()
 
-    async def approvals(self) -> JsonObject:
+    async def approvals(self) -> Approvals:
         return check_approvals(await self._call("GET", "/approvals"))
 
     async def resolve(self, approval_id: str, resolution: Resolution) -> JsonObject:
@@ -106,9 +107,15 @@ class GatewayClient:
     @asynccontextmanager
     async def _send(self, method: str, path: str) -> AsyncGenerator[httpx.Response]:
         headers = {"authorization": self._token.authorization()}
+        answered = False
         try:
             async with self._http.stream(method, path, headers=headers) as response:
+                answered = True
                 yield response
+        except httpx.ProtocolError:
+            if answered:  # the connection was cut inside an answer
+                raise GatewayUnreachableError("the gateway stopped answering") from None
+            raise GatewayAnswerError("the answer is not HTTP") from None
         except httpx.RequestError:
             raise GatewayUnreachableError("the gateway did not answer") from None
 

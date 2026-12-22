@@ -17,7 +17,7 @@ PERF_RUNS ?= 5
 SOAK_SECS ?= 60
 
 .PHONY: help sync check-fast check full lint-py text-lint fmt typecheck imports hook-test test-fast \
-        test-cov dup web-lint web-typecheck web-test web-build web-size web-smoke doctor \
+        test-cov dup web-lint web-typecheck web-test web-build web-size web-smoke console doctor \
         test-full e2e mutants perf lighthouse bench-replay pip-audit npm-audit audit-crash soak \
         bench-smoke bench-dev bench-project bench-regen keys-check keys-set screenshots spike \
         scripts-test secret-scan mutants-check gate-status soak-short audits
@@ -137,6 +137,9 @@ web-size: ## bundle budgets (JS 120 KB gzip, CSS 25 KB gzip)
 
 web-smoke: ## Playwright smoke tests on the static build
 	cd web && $(PW_ENV) npx playwright test --grep-invert @full
+
+console: web-build ## the live web console (needs PROVGATE_TOKEN; ARGS="--gateway URL --port N")
+	$(RUN) provgate-console serve $(ARGS)
 
 lighthouse: web-build ## Lighthouse budgets on vite preview in Playwright Chromium
 	$(PW_ENV) ./scripts/lighthouse.sh

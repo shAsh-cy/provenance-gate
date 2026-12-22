@@ -27,7 +27,7 @@ class GatewayUnreachableError(GatewayError):
 
 
 class GatewayAnswerError(GatewayError):
-    """The gateway answered something outside the contract."""
+    """Something answered, but not as the contract says a gateway does."""
 
 
 class TokenRejectedError(GatewayError):

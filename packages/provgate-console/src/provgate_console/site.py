@@ -1,6 +1,8 @@
 """The built web app on disk.
 
-Responsibility: read one file of the build by its request path. Every path
+Responsibility: read one file of the build by its request path. A directory
+without ``index.html`` is not a build, and only the file types a build has are
+served. Every path
 segment must be a plain name (no leading dot, separator, control or percent
 character) and the resolved file must lie inside the build, so neither ``..``
 nor a symbolic link leads out of it. It must not list directories or write.
@@ -10,7 +12,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 BUILD_COMMAND = "cd web && npm ci && npm run build"
 _NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._-]{0,254}")
@@ -24,7 +26,6 @@ _TYPES = {
     ".ico": "image/x-icon",
     ".woff": "font/woff",
     ".woff2": "font/woff2",
-    ".txt": "text/plain; charset=utf-8",
 }
 
 
@@ -43,10 +44,17 @@ class Site:
     def is_built(self) -> bool:
         return (self._root / "index.html").is_file()
 
+    def holds(self, path: Path) -> bool:
+        """True when ``path`` lies inside the directory, symbolic links followed."""
+        return path.resolve().is_relative_to(self._root.resolve())
+
     def read(self, path: str) -> SiteFile | None:
         """The file at ``path`` (``index.html`` for an empty one), or None."""
         names = path.split("/") if path else ["index.html"]
-        if not all(_NAME.fullmatch(name) for name in names):
+        media_type = _TYPES.get(PurePosixPath(names[-1]).suffix)
+        if media_type is None or not all(_NAME.fullmatch(name) for name in names):
+            return None
+        if not self.is_built():
             return None
         try:
             root = self._root.resolve(strict=True)
@@ -56,4 +64,4 @@ class Site:
             content = file.read_bytes()
         except OSError:
             return None
-        return SiteFile(content, _TYPES.get(file.suffix, "application/octet-stream"))
+        return SiteFile(content, media_type)

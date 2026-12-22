@@ -7,8 +7,9 @@ data.
 
 from __future__ import annotations
 
-from provgate_console.contract import JsonObject, dump
+from provgate_console.contract import dump
 from provgate_console.errors import GatewayAnswerError
+from provgate_console.shapes import JsonObject
 
 # The gateway bounds a request body at 1 MiB by default; an approval event
 # carries those arguments, escaped, and little else.

@@ -2,8 +2,8 @@
 
 Responsibility: the login link, the API of ADR 0078 and the built web app, on
 top of the login gate, the hub and the gateway client. A decision on an
-approval needs the session, the console's own origin and the CSRF token, and
-is made by the gateway. Errors are ``{"error": code}`` with a code from
+approval needs the session (cookie and page key), the console's own origin and
+the CSRF token, and is made by the gateway. Errors are ``{"error": code}`` with a code from
 ``schemas/console.schema.json``. It must not put the operator token, or an
 error text from elsewhere, in a response.
 """
@@ -12,7 +12,9 @@ from __future__ import annotations
 
 import logging
 import re
-from collections.abc import AsyncIterator
+import secrets
+import string
+from collections.abc import AsyncIterator, Callable, Iterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 
@@ -25,44 +27,66 @@ from starlette.routing import Route
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from provgate_console import __version__
-from provgate_console.contract import JsonObject, dump
+from provgate_console.contract import dump
 from provgate_console.errors import (
     ApiError,
     ApprovalNotPendingError,
+    GatewayAnswerError,
     GatewayError,
     TokenRejectedError,
     UnknownApprovalError,
 )
 from provgate_console.follower import Follower
 from provgate_console.gateway import GatewayClient, Resolution
-from provgate_console.guard import Guard, names_own_origin, own_hosts, refusal
+from provgate_console.guard import Guard, names_own_origin, refusal
 from provgate_console.hub import CLOSED, Hub, Tab, TooManyTabsError
 from provgate_console.login import LoginGate, Session
+from provgate_console.shapes import JsonObject
 from provgate_console.site import BUILD_COMMAND, Site
 from provgate_console.sse import KEEPALIVE
 
 API_SCHEMA = "provgate.console/1"
 CSRF_HEADER = "x-provgate-csrf"
+KEY_HEADER = "x-provgate-key"
 KEEPALIVE_SECONDS = 15.0
-LOGIN_REFUSED = (
-    "This login link is wrong, was already used or has expired. "
-    "Restart provgate-console and open the new link it prints.\n"
-)
+LOGIN_REFUSED = "This login link is wrong, was already used or has expired."
+RESTART = "Restart provgate-console and open the new link it prints."
 NOT_BUILT = f"The web app is not built. Build it with: {BUILD_COMMAND}\n"
 _APPROVAL_ID = re.compile(r"[A-Za-z0-9_-]{1,128}")
+PLAIN_NAME = "127.0.0.1"
+_HTTP_PORT = 80
+_NAME_ALPHABET = string.ascii_lowercase + string.digits
+_NAME_LENGTH = 20  # 103 random bits
 logger = logging.getLogger("provgate_console")
 
 
 @dataclass(frozen=True, slots=True)
 class Listen:
-    """The address the console is bound to."""
+    """The one address the console answers to, always on loopback."""
 
-    host: str
+    name: str
     port: int
+
+    @classmethod
+    def fresh(cls, port: int) -> Listen:
+        """An origin no page can have had before this start: a program that held the
+        port earlier may have left a service worker, a cached page or an open tab.
+        Browsers resolve every name under ``localhost`` to loopback themselves."""
+        label = "".join(secrets.choice(_NAME_ALPHABET) for _ in range(_NAME_LENGTH))
+        return cls(f"{label}.localhost", port)
+
+    @property
+    def authority(self) -> str:
+        """The ``Host`` a browser sends for it, which leaves out the default port."""
+        return self.name if self.port == _HTTP_PORT else f"{self.name}:{self.port}"
+
+    @property
+    def origin(self) -> str:
+        return f"http://{self.authority}"
 
     @property
     def cookie_name(self) -> str:
-        """Cookies are shared between ports, so two consoles need two names."""
+        """Cookies are shared between ports, so two consoles on one address need two names."""
         return f"provgate_console_{self.port}"
 
 
@@ -76,8 +100,10 @@ class Console:
         follower: Follower,
         client: GatewayClient | None,
         site: Site,
+        new_link: str = RESTART,
         keepalive_seconds: float = KEEPALIVE_SECONDS,
     ) -> None:
+        self._new_link = new_link
         self._listen = listen
         self._login = login
         self._hub = hub
@@ -86,7 +112,7 @@ class Console:
         self._site = site
         self._keepalive = keepalive_seconds
 
-    def asgi(self) -> ASGIApp:
+    def asgi(self, busy: Callable[[], bool]) -> ASGIApp:
         """The routes inside the guard, so that error pages pass through it too."""
         app = Starlette(
             routes=[
@@ -106,7 +132,7 @@ class Console:
             },
             lifespan=self._lifespan,
         )
-        return Guard(app, own_hosts(self._listen.host, self._listen.port))
+        return Guard(app, self._listen.authority, busy)
 
     def end_streams(self) -> None:
         """Let every tab's response finish, so that shutdown does not wait for tabs."""
@@ -125,24 +151,36 @@ class Console:
     # ---- session ----------------------------------------------------------------
 
     async def login(self, request: Request) -> Response:
-        if self._find_session(request) is None:
-            session = self._login.redeem(request.query_params.get("code", ""))
-            if session is None:
-                logger.warning("A login link was refused: wrong, already used or expired.")
-                return PlainTextResponse(LOGIN_REFUSED, status_code=403)
-            cookie = f"{self._listen.cookie_name}={session.cookie}"
+        """Give the browser its cookie, and the page its key in the fragment. A cookie
+        alone never gets the key: another port may have been sent that cookie."""
+        login = self._login.redeem(request.query_params.get("code", ""))
+        if login is not None:
+            if login.ended is not None:
+                self._hub.end(login.ended)
+            cookie = f"{self._listen.cookie_name}={login.session.cookie}"
             headers = {
-                "location": "/",
+                "location": login.session.landing(),
                 "set-cookie": f"{cookie}; Path=/; HttpOnly; SameSite=Strict",
             }
             return Response(status_code=303, headers=headers)
-        return Response(status_code=303, headers={"location": "/"})
+        if self._login.knows(self._cookies(request)):
+            return Response(status_code=303, headers={"location": "/"})
+        logger.warning("A login link was refused: wrong, already used or expired.")
+        return PlainTextResponse(f"{LOGIN_REFUSED} {self._new_link}\n", status_code=403)
 
-    def _find_session(self, request: Request) -> Session | None:
-        return self._login.find(request.cookies.get(self._listen.cookie_name, ""))
+    def _cookies(self, request: Request) -> Iterator[str]:
+        """Every value sent for the console's cookie: another port can add a second one."""
+        for header in request.headers.getlist("cookie"):
+            for pair in header.split(";"):
+                name, _, value = pair.strip().partition("=")
+                if name == self._listen.cookie_name:
+                    yield value
 
     def _need_session(self, request: Request) -> Session:
-        session = self._find_session(request)
+        """The same refusal whether the cookie or the page key is wrong, or both are
+        right but of two sessions."""
+        page_key = request.headers.get(KEY_HEADER, "")
+        session = self._login.find(self._cookies(request), page_key)
         if session is None:
             raise ApiError(401, "no_session")
         return session
@@ -157,16 +195,16 @@ class Console:
                 "schema": API_SCHEMA,
                 "console_version": __version__,
                 "csrf": session.csrf,
-                "gateway": self._follower.status.to_json(),
+                "gateway": self._follower.status_json(),
             }
         )
 
     # ---- live -------------------------------------------------------------------
 
     async def events(self, request: Request) -> Response:
-        self._need_session(request)
+        session = self._need_session(request)
         try:
-            tab = self._hub.open(self._follower.greeting())
+            tab = self._hub.open(self._follower.greeting(), session)
         except TooManyTabsError:
             raise ApiError(503, "too_many_tabs") from None
         return TabResponse(self._hub, tab, self._keepalive)
@@ -174,9 +212,12 @@ class Console:
     async def approvals(self, request: Request) -> Response:
         self._need_session(request)
         try:
-            return _forwarded(await self._gateway().approvals())
+            approvals = await self._gateway().approvals()
         except GatewayError as error:
             raise self._as_api_error(error) from None
+        if approvals.dropped:
+            logger.warning("Left out %d approvals outside the contract.", approvals.dropped)
+        return _forwarded(approvals.to_json())
 
     async def approve(self, request: Request) -> Response:
         return _forwarded(await self._resolve(request, "approve"))
@@ -210,6 +251,8 @@ class Console:
             return ApiError(409, "approval_not_pending")
         if isinstance(error, TokenRejectedError):
             self._follower.token_rejected()
+        if isinstance(error, GatewayAnswerError):
+            return ApiError(502, "gateway_bad_answer")
         return ApiError(503, "gateway_unavailable")
 
     # ---- the web app ------------------------------------------------------------

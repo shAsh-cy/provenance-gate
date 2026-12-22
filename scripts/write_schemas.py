@@ -749,12 +749,24 @@ console = {
                     ]
                 },
                 "url": {"type": "string"},
+                "message": {
+                    "type": "string",
+                    "description": "One sentence on what happened, written by the console.",
+                },
+                "next_step": {
+                    "type": ["string", "null"],
+                    "description": "What a person does next, including what to fill in by hand in fix. Null when nothing is needed.",
+                },
                 "gateway_version": {"type": ["string", "null"]},
                 "mode": {"enum": ["A", "B", None]},
                 "retry_in_s": {"type": ["number", "null"]},
                 "fix": {
                     "type": ["string", "null"],
-                    "description": "The exact command that fixes this state, or null.",
+                    "description": "The command that goes with next_step, or null. It has the placeholder GATEWAY_CONFIG when the console cannot know the gateway's config file.",
+                },
+                "dropped": {
+                    "type": "integer",
+                    "description": "Gateway events left out since the console started, because they did not fit events.schema.json.",
                 },
             },
         },
@@ -807,7 +819,13 @@ console = {
             "type": "object",
             "additionalProperties": False,
             "required": ["approvals"],
-            "properties": {"approvals": {"type": "array", "items": {"$ref": "#/$defs/approval"}}},
+            "properties": {
+                "approvals": {"type": "array", "items": {"$ref": "#/$defs/approval"}},
+                "dropped": {
+                    "type": "integer",
+                    "description": "Approvals the console left out because they did not fit this schema.",
+                },
+            },
         },
         "health": {
             "type": "object",
@@ -834,7 +852,8 @@ console = {
                         "unknown_approval",
                         "approval_not_pending",
                         "too_many_tabs",
-                        "bad_host",
+                        "gateway_bad_answer",
+                        "busy",
                         "method_not_allowed",
                         "internal_error",
                     ]
@@ -1318,3 +1337,15 @@ for name, schema in {
 }.items():
     (OUT / f"{name}.schema.json").write_text(json.dumps(schema, indent=2, sort_keys=False) + "\n")
     print(f"wrote schemas/{name}.schema.json")
+
+# The console checks what the gateway sends against these at run time. It is a
+# package of its own, so it carries a copy of the parts it needs.
+shapes = OUT.parent / "packages/provgate-console/src/provgate_console/shapes.json"
+shapes.parent.mkdir(parents=True, exist_ok=True)
+approval_defs = {name: console["$defs"][name] for name in ("label", "flow_step", "approval")}
+copies = {
+    "events": events,
+    "console": {"$defs": approval_defs, "oneOf": [{"$ref": "#/$defs/approval"}]},
+}
+shapes.write_text(json.dumps(copies, indent=1) + "\n")
+print("wrote shapes.json of the console")

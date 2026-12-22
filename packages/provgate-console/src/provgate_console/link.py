@@ -12,7 +12,7 @@ import shlex
 from dataclasses import dataclass
 from typing import Literal
 
-from provgate_console.contract import JsonObject
+from provgate_console.shapes import JsonObject
 
 type LinkState = Literal[
     "connecting",
@@ -41,22 +41,39 @@ class GatewayAddress:
 
 @dataclass(frozen=True, slots=True)
 class LinkStatus:
+    """What the page and the terminal show. ``message`` says what happened,
+    ``next_step`` what a person does about it, ``fix`` the command for it."""
+
     state: LinkState
     url: str
+    message: str
+    next_step: str | None = None
+    fix: str | None = None
     gateway_version: str | None = None
     mode: str | None = None
     retry_in_s: float | None = None
-    fix: str | None = None
 
-    def to_json(self) -> JsonObject:
+    def to_json(self, dropped: int) -> JsonObject:
         return {
             "state": self.state,
             "url": self.url,
+            "message": self.message,
+            "next_step": self.next_step,
+            "fix": self.fix,
             "gateway_version": self.gateway_version,
             "mode": self.mode,
             "retry_in_s": self.retry_in_s,
-            "fix": self.fix,
+            "dropped": dropped,
         }
+
+
+@dataclass(frozen=True, slots=True)
+class Launch:
+    """How this console was started, as far as a restart has to repeat it."""
+
+    arguments: tuple[str, ...]
+    token_file: str | None = None
+    config_in_environment: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -66,19 +83,41 @@ class Fixes:
     start_gateway: str
     new_token: str
     same_version: str
+    # What to fill in by hand before running any of them.
+    fill_in: str | None
 
 
-def fixes_for(gateway: GatewayAddress, console_port: int) -> Fixes:
-    start = f"uv run provgate serve --http {shlex.quote(gateway.netloc)}"
-    issue = "uv run provgate client add console --operator | sed -n 's/^token: //p'"
+CONFIG_PLACEHOLDER = "GATEWAY_CONFIG"
+_FILL_IN = f"Put the path of the gateway's config file in place of {CONFIG_PLACEHOLDER}."
+
+
+def fixes_for(gateway: GatewayAddress, launch: Launch) -> Fixes:
+    """The console does not know the gateway's config file. ``provgate`` finds it by
+    itself only when PROVGATE_CONFIG is set; otherwise the commands have a placeholder."""
+    known = launch.config_in_environment
+    provgate = (
+        "uv run provgate" if known else f"PROVGATE_CONFIG={CONFIG_PLACEHOLDER} uv run provgate"
+    )
+    start = f"{provgate} serve --http {shlex.quote(gateway.netloc)}"
     return Fixes(
         start_gateway=start,
-        # The token goes from one process to the other through the environment:
-        # it is not printed and is in no argument list.
-        new_token=(
-            "uv run provgate client remove console >/dev/null 2>&1; "
-            f'PROVGATE_TOKEN="$({issue})" uv run provgate-console serve '
-            f"--gateway {shlex.quote(gateway.url)} --port {console_port}"
-        ),
+        new_token=_new_token(provgate, launch),
         same_version=f"uv sync --frozen && {start}",
+        fill_in=None if known else _FILL_IN,
+    )
+
+
+def _new_token(provgate: str, launch: Launch) -> str:
+    """Issue a token and start the console again as it was started. The token goes
+    through a shell variable to the environment or the token file: it is not printed
+    and is in no argument list. Without a token the console is not started."""
+    issue = f"{provgate} client add console --operator | sed -n 's/^token: //p'"
+    serve = "uv run provgate-console serve " + shlex.join(launch.arguments)
+    if launch.token_file is None:
+        use = f'PROVGATE_TOKEN="$T" {serve}'
+    else:
+        file = shlex.quote(launch.token_file)
+        use = f'(umask 077; printf "%s\\n" "$T" >{file}) && {serve} --token-file {file}'
+    return (
+        f'{provgate} client remove console >/dev/null 2>&1; (T="$({issue})"; [ -n "$T" ] && {use})'
     )

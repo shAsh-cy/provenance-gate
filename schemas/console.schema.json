@@ -109,6 +109,17 @@
         "url": {
           "type": "string"
         },
+        "message": {
+          "type": "string",
+          "description": "One sentence on what happened, written by the console."
+        },
+        "next_step": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "What a person does next, including what to fill in by hand in fix. Null when nothing is needed."
+        },
         "gateway_version": {
           "type": [
             "string",
@@ -133,7 +144,11 @@
             "string",
             "null"
           ],
-          "description": "The exact command that fixes this state, or null."
+          "description": "The command that goes with next_step, or null. It has the placeholder GATEWAY_CONFIG when the console cannot know the gateway's config file."
+        },
+        "dropped": {
+          "type": "integer",
+          "description": "Gateway events left out since the console started, because they did not fit events.schema.json."
         }
       }
     },
@@ -243,6 +258,10 @@
           "items": {
             "$ref": "#/$defs/approval"
           }
+        },
+        "dropped": {
+          "type": "integer",
+          "description": "Approvals the console left out because they did not fit this schema."
         }
       }
     },
@@ -280,7 +299,8 @@
             "unknown_approval",
             "approval_not_pending",
             "too_many_tabs",
-            "bad_host",
+            "gateway_bad_answer",
+            "busy",
             "method_not_allowed",
             "internal_error"
           ]

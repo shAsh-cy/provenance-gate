@@ -1,7 +1,8 @@
 """A scripted gateway and a running console, both on real loopback sockets.
 
-Every test here also checks one thing on its way out: the operator token is in
-no response the console sent and in no log record at any level.
+Every test here also checks two things on its way out: the operator token is in
+no response the console sent and in no log record at any level, and the page
+key is in no response body and no log record.
 """
 
 import asyncio
@@ -16,11 +17,11 @@ from typing import Any
 import httpx
 import pytest
 from jsonschema import Draft202012Validator
-from provgate_console.app import Console, Listen
+from provgate_console.app import PLAIN_NAME, Console, Listen
 from provgate_console.follower import Backoff, Follower
 from provgate_console.gateway import GatewayClient
 from provgate_console.hub import Hub
-from provgate_console.link import GatewayAddress, fixes_for
+from provgate_console.link import GatewayAddress, Launch, fixes_for
 from provgate_console.login import LoginGate
 from provgate_console.server import ConsoleServer, bind
 from provgate_console.site import Site
@@ -47,6 +48,17 @@ APPROVAL: dict[str, Any] = {
 
 def _load(name: str) -> dict[str, Any]:
     return json.loads((SCHEMAS / name).read_text(encoding="utf-8"))
+
+
+# What the real page does with its key: take it out of the address, keep it per origin.
+PAGE_SCRIPT = """
+const given = new URLSearchParams(location.hash.slice(1)).get("key");
+if (given) history.replaceState(null, "", location.pathname + location.search);
+const accepted = (key) => fetch("/api/session", { headers: { "X-Provgate-Key": key } });
+if (given && (await accepted(given)).ok) localStorage.setItem("provgate.key", given);
+const answer = await accepted(localStorage.getItem("provgate.key") ?? "");
+document.title = "session " + answer.status;
+"""
 
 
 class Schemas:
@@ -170,8 +182,17 @@ class QuietServer(ConsoleServer):
         yield
 
 
+@dataclass
+class Sent:
+    """What the console under test sent, for the check at the end of each test."""
+
+    heads: list[str] = field(default_factory=list)
+    bodies: list[str] = field(default_factory=list)
+    page_keys: set[str] = field(default_factory=set)
+
+
 class TabReader:
-    def __init__(self, lines: AsyncIterator[str], schemas: Schemas, seen: list[str]) -> None:
+    def __init__(self, lines: AsyncIterator[str], schemas: Schemas, seen: Sent) -> None:
         self._lines = lines
         self._schemas = schemas
         self._seen = seen
@@ -179,7 +200,7 @@ class TabReader:
     async def next(self, seconds: float = 5) -> dict[str, Any]:
         async with asyncio.timeout(seconds):
             async for line in self._lines:
-                self._seen.append(line)
+                self._seen.bodies.append(line)
                 if line.startswith("data: "):
                     event = json.loads(line[6:])
                     self._schemas.check_event(event)
@@ -187,44 +208,70 @@ class TabReader:
         raise EOFError
 
     async def until(self, state: str) -> dict[str, Any]:
-        while True:
-            event = await self.next()
-            if event["type"] == "link" and event["gateway"]["state"] == state:
-                return event
+        """The next ``link`` event with this state. The limit covers all events before it,
+        since a link that never gets there still sends one for each attempt."""
+        async with asyncio.timeout(10):
+            while True:
+                event = await self.next()
+                if event["type"] == "link" and event["gateway"]["state"] == state:
+                    return event
 
 
 @dataclass
 class RunningConsole:
-    base: str
+    listen: Listen
     login_path: str
-    cookie_name: str
+    gate: LoginGate
     server: QuietServer
     hub: Hub
     follower: Follower
     schemas: Schemas
-    seen: list[str]
+    seen: Sent
     task: asyncio.Task[None] = field(init=False)
 
-    def client(self, **options: Any) -> httpx.AsyncClient:
+    @property
+    def base(self) -> str:
+        return self.listen.origin
+
+    @property
+    def cookie_name(self) -> str:
+        return self.listen.cookie_name
+
+    def client(self, *, headers: Any = None, **options: Any) -> httpx.AsyncClient:
+        """A client of the console's own name. Unlike a browser, Python asks the system
+        to resolve it, so the client connects to the address and sends the name."""
+
         async def record(response: httpx.Response) -> None:
-            self.seen.append(repr(response.headers.raw))
+            self.seen.heads.append(repr(response.headers.raw))
             if "event-stream" not in response.headers.get("content-type", ""):
-                self.seen.append((await response.aread()).decode("utf-8", "replace"))
+                self.seen.bodies.append((await response.aread()).decode("utf-8", "replace"))
 
         return httpx.AsyncClient(
-            base_url=self.base, trust_env=False, event_hooks={"response": [record]}, **options
+            base_url=f"http://127.0.0.1:{self.listen.port}",
+            headers={"host": self.listen.authority, **(headers or {})},
+            trust_env=False,
+            event_hooks={"response": [record]},
+            **options,
         )
 
     @contextlib.asynccontextmanager
     async def signed_in(self) -> AsyncIterator[httpx.AsyncClient]:
-        """A client with the session cookie, the origin and the CSRF header of the page."""
+        """A client with what the page has: cookie, page key, origin and CSRF token."""
         async with self.client() as client:
-            assert (await client.get(self.login_path)).status_code == 303
+            opened = await client.get(self.login_path)
+            assert opened.status_code == 303
+            client.headers["x-provgate-key"] = self.page_key(opened)
             session = (await client.get("/api/session")).json()
             self.schemas.check("session", session)
             client.headers["origin"] = self.base
             client.headers["x-provgate-csrf"] = session["csrf"]
             yield client
+
+    def page_key(self, opened: httpx.Response) -> str:
+        key = opened.headers["location"].removeprefix("/#key=")
+        assert len(key) == 43
+        self.seen.page_keys.add(key)
+        return key
 
     @contextlib.asynccontextmanager
     async def tab(self, client: httpx.AsyncClient) -> AsyncIterator[TabReader]:
@@ -255,30 +302,38 @@ def schemas() -> Schemas:
 
 @pytest.fixture(autouse=True)
 def seen(caplog: pytest.LogCaptureFixture):
-    """Collects what the console sent; the token must be in none of it, nor in a log."""
+    """Collects what the console sent, for the two checks above."""
     caplog.set_level(logging.DEBUG)
-    sent: list[str] = []
+    sent = Sent()
     yield sent
-    assert TOKEN not in "\n".join(sent)
-    for record in caplog.get_records("call"):
-        assert TOKEN not in record.getMessage()
-        assert TOKEN not in (record.exc_text or "")
+    assert TOKEN not in "\n".join(sent.heads + sent.bodies)
+    logged = "\n".join(
+        record.getMessage() + (record.exc_text or "") for record in caplog.get_records("call")
+    )
+    assert TOKEN not in logged
+    for key in sent.page_keys:
+        assert key not in "\n".join(sent.bodies)
+        # httpx logs the URLs this test asked for; everything else is the console's.
+        assert not [
+            r for r in caplog.get_records("call") if key in r.getMessage() and r.name != "httpx"
+        ]
 
 
 @pytest.fixture
 def site_dir(tmp_path: Path) -> Path:
     root = tmp_path / "dist"
     for name, text in {
-        "index.html": "<!doctype html><title>console</title>",
-        "assets/main-abc.js": "export {};",
+        "index.html": "<!doctype html><title>console</title>"
+        '<script type="module" src="/assets/main-abc.js"></script>',
+        "assets/main-abc.js": PAGE_SCRIPT,
         "data/bench.json": '{"schema":"provgate.bench/1"}',
         ".vite/manifest.json": "{}",
-        "notes.bin": "x",
+        "notes.txt": "x",
     }.items():
         (root / name).parent.mkdir(parents=True, exist_ok=True)
         (root / name).write_text(text, encoding="utf-8")
     (tmp_path / "secret.txt").write_text("outside", encoding="utf-8")
-    (root / "escape.txt").symlink_to(tmp_path / "secret.txt")
+    (root / "escape.json").symlink_to(tmp_path / "secret.txt")
     return root
 
 
@@ -294,14 +349,21 @@ type ConsoleFactory = Callable[..., Any]
 
 
 @pytest.fixture
-async def start_console(gateway: FakeGateway, site_dir: Path, schemas: Schemas, seen: list[str]):
+async def start_console(gateway: FakeGateway, site_dir: Path, schemas: Schemas, seen: Sent):
     running: list[RunningConsole] = []
 
     async def start(
-        *, token: str | None = TOKEN, hub: Hub | None = None, web: Path | None = None, **client: Any
+        *,
+        token: str | None = TOKEN,
+        hub: Hub | None = None,
+        web: Path | None = None,
+        port: int = 0,
+        plain: bool = False,
+        **client: Any,
     ) -> RunningConsole:
-        sock = bind("127.0.0.1", 0)
-        listen = Listen("127.0.0.1", sock.getsockname()[1])
+        sockets = bind(port, both=not plain)
+        port = sockets[0].getsockname()[1]
+        listen = Listen(PLAIN_NAME, port) if plain else Listen.fresh(port)
         address = GatewayAddress("127.0.0.1", gateway.port)
         held = None if token is None else OperatorToken(token)
         gateway_client = None if held is None else GatewayClient(address, held, **client)
@@ -311,7 +373,7 @@ async def start_console(gateway: FakeGateway, site_dir: Path, schemas: Schemas, 
             client=gateway_client,
             hub=tabs,
             url=address.url,
-            fixes=fixes_for(address, listen.port),
+            fixes=fixes_for(address, Launch(("--port", str(listen.port)))),
             backoff=Backoff(base=0.05, ceiling=0.2),
             hello_seconds=1.0,
         )
@@ -326,11 +388,8 @@ async def start_console(gateway: FakeGateway, site_dir: Path, schemas: Schemas, 
         )
         ready = asyncio.Event()
         server = QuietServer(console, ready.set)
-        base = f"http://127.0.0.1:{listen.port}"
-        up = RunningConsole(
-            base, login.path(), listen.cookie_name, server, tabs, follower, schemas, seen
-        )
-        up.task = asyncio.create_task(server.serve(sockets=[sock]))
+        up = RunningConsole(listen, login.new_path(), login, server, tabs, follower, schemas, seen)
+        up.task = asyncio.create_task(server.serve(sockets=sockets))
         await asyncio.wait_for(ready.wait(), 5)
         running.append(up)
         return up

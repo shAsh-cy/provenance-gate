@@ -14,6 +14,7 @@ import contextlib
 import ipaddress
 import logging
 import os
+import socket
 import sys
 from collections.abc import Mapping, Sequence
 from pathlib import Path
@@ -21,20 +22,29 @@ from typing import NoReturn
 from urllib.parse import urlsplit
 
 from provgate_console import __version__
-from provgate_console.app import Console, Listen
+from provgate_console.app import PLAIN_NAME, RESTART, Console, Listen
 from provgate_console.errors import ConsoleError
 from provgate_console.follower import Follower
 from provgate_console.gateway import GatewayClient
 from provgate_console.hub import Hub
-from provgate_console.link import GatewayAddress, fixes_for
+from provgate_console.link import GatewayAddress, Launch, fixes_for
 from provgate_console.login import CODE_SECONDS, LoginGate
 from provgate_console.server import ConsoleServer, bind
 from provgate_console.site import BUILD_COMMAND, Site
-from provgate_console.token import TOKEN_ENV, OperatorToken, load_token
+from provgate_console.terminal import EnterKey, terminal_of
+from provgate_console.token import TOKEN_ENV, load_token
 
 DEFAULT_GATEWAY = "http://127.0.0.1:8787"
 DEFAULT_PORT = 4317
+CONFIG_ENV = "PROVGATE_CONFIG"
+PRESS_ENTER = "Press Enter in the terminal of provgate-console for a new link."
 DEFAULT_WEB_DIR = Path(__file__).resolve().parents[4] / "web" / "dist"
+PLAIN_FLAG = "--plain-address"
+WEAKER = (
+    "This address is weaker: other programs on this machine share its cookies and can sign you "
+    "out, and one that used the port before may still control pages at it and approve refused "
+    "calls."
+)
 EXIT_OK, EXIT_USAGE = 0, 2
 _MAX_PORT = 65535
 _HELP = "Run `uv run provgate-console serve --help` to see the options."
@@ -60,8 +70,13 @@ def build_parser() -> argparse.ArgumentParser:
         allow_abbrev=False,
     )
     serve.add_argument("--gateway", default=DEFAULT_GATEWAY, help="default %(default)s")
-    serve.add_argument("--host", default="127.0.0.1", help="loopback address, default %(default)s")
-    serve.add_argument("--port", default=str(DEFAULT_PORT), help="default %(default)s, 0 for any")
+    serve.add_argument("--port", help=f"default {DEFAULT_PORT}, 0 for any")
+    serve.add_argument(
+        PLAIN_FLAG,
+        action="store_true",
+        help="for a browser that cannot open the usual address: serve on http://127.0.0.1 "
+        f"with a random port. {WEAKER}",
+    )
     serve.add_argument("--token-file", type=Path, help="file of mode 600 with the operator token")
     serve.add_argument(
         "--web-dir", type=Path, default=DEFAULT_WEB_DIR, help="the built web app, default web/dist"
@@ -90,20 +105,15 @@ def parse_gateway(value: str) -> GatewayAddress:
     return GatewayAddress(host, port)
 
 
-def parse_host(value: str) -> str:
-    if not _is_loopback(value):
-        raise ConsoleError(
-            "The console binds loopback addresses only.",
-            "Leave --host out, or pass 127.0.0.1 or ::1.",
-        )
-    return "127.0.0.1" if value == "localhost" else value
-
-
-def parse_port(value: str) -> int:
+def parse_port(value: str | None, plain: bool) -> int:
+    if value is None:
+        return 0 if plain else DEFAULT_PORT
     if not (value.isascii() and value.isdigit() and len(value) <= 5 and int(value) <= _MAX_PORT):
         raise ConsoleError(
             "The --port value is not a port number.", f"Pass a number from 0 to {_MAX_PORT}."
         )
+    if plain and int(value) != 0:
+        raise ConsoleError(f"With {PLAIN_FLAG} the port is always random.", "Leave --port out.")
     return int(value)
 
 
@@ -116,47 +126,97 @@ def _is_loopback(host: str) -> bool:
         return False
 
 
-def build_console(
-    *, listen: Listen, gateway: GatewayAddress, token: OperatorToken | None, web_dir: Path
-) -> tuple[Console, LoginGate]:
-    hub = Hub()
-    client = None if token is None else GatewayClient(gateway, token)
-    fixes = fixes_for(gateway, listen.port)
-    login = LoginGate()
-    follower = Follower(client=client, hub=hub, url=gateway.url, fixes=fixes)
-    console = Console(
-        listen=listen,
-        login=login,
-        hub=hub,
-        follower=follower,
-        client=client,
-        site=Site(web_dir),
-    )
-    return console, login
+def launch_of(
+    args: argparse.Namespace, gateway: GatewayAddress, port: int, environ: Mapping[str, str]
+) -> Launch:
+    """The options a restart needs. The port is the bound one."""
+    arguments = ["--gateway", gateway.url]
+    arguments += [PLAIN_FLAG] if args.plain_address else ["--port", str(port)]
+    if args.web_dir != DEFAULT_WEB_DIR:
+        arguments += ["--web-dir", str(args.web_dir)]
+    token_file = None if args.token_file is None else str(args.token_file)
+    return Launch(tuple(arguments), token_file, bool(environ.get(CONFIG_ENV)))
+
+
+def check_web_dir(site: Site, token_file: Path | None) -> None:
+    if token_file is not None and site.holds(token_file):
+        raise ConsoleError(
+            "The token file is inside the --web-dir directory, which the console serves.",
+            "Move the token file, or pass the directory of the built web app.",
+        )
+
+
+class TerminalSide:
+    """The terminal's side of a running console: the banner and the login links."""
+
+    def __init__(self, listen: Listen, site: Site, login: LoginGate, terminal: int | None) -> None:
+        self._listen = listen
+        self._site = site
+        self._login = login
+        self._terminal = terminal
+        self._enter: EnterKey | None = None
+
+    def announce(self) -> None:
+        print(f"Provenance Gate console {__version__} on {self._listen.origin}")
+        if self._listen.name == PLAIN_NAME:
+            print(WEAKER)
+        else:
+            print(f"If your browser cannot open this address, start again with {PLAIN_FLAG}.")
+        if not self._site.is_built():
+            print(f"The web app is not built. Build it with: {BUILD_COMMAND}")
+        self._print_link()
+        if self._terminal is None:
+            print("There is no terminal to ask for a new link: that needs a restart.", flush=True)
+            return
+        print("Press Enter here for a new link.", flush=True)
+        self._enter = EnterKey(self._terminal, self._print_link)
+        self._enter.start()
+
+    def close(self) -> None:
+        if self._enter is not None:
+            self._enter.stop()
+
+    def _print_link(self) -> None:
+        minutes = round(CODE_SECONDS / 60)
+        print(f"Open this link within {minutes} minutes; it works once:")
+        print(f"  {self._listen.origin}{self._login.new_path()}", flush=True)
 
 
 def _serve(args: argparse.Namespace, environ: Mapping[str, str]) -> int:
     gateway = parse_gateway(args.gateway)
-    host, port = parse_host(args.host), parse_port(args.port)
+    plain = bool(args.plain_address)
+    port = parse_port(args.port, plain)
     token = load_token(environ, args.token_file)
-    sock = bind(host, port)
-    listen = Listen(host, sock.getsockname()[1])
-    console, login = build_console(
-        listen=listen, gateway=gateway, token=token, web_dir=args.web_dir
+    site = Site(args.web_dir)
+    check_web_dir(site, args.token_file)
+    sockets = bind(port, both=not plain)
+    port = sockets[0].getsockname()[1]
+    listen = Listen(PLAIN_NAME, port) if plain else Listen.fresh(port)
+    login, hub, terminal = LoginGate(), Hub(), terminal_of(sys.stdin)
+    client = None if token is None else GatewayClient(gateway, token)
+    launch = launch_of(args, gateway, listen.port, environ)
+    console = Console(
+        listen=listen,
+        login=login,
+        hub=hub,
+        follower=Follower(
+            client=client, hub=hub, url=gateway.url, fixes=fixes_for(gateway, launch)
+        ),
+        client=client,
+        site=site,
+        new_link=RESTART if terminal is None else PRESS_ENTER,
     )
-    base = GatewayAddress(listen.host, listen.port).url
-
-    def announce() -> None:
-        print(f"Provenance Gate console {__version__} on {base}")
-        if not Site(args.web_dir).is_built():
-            print(f"The web app is not built. Build it with: {BUILD_COMMAND}")
-        minutes = round(CODE_SECONDS / 60)
-        print(f"Open this link within {minutes} minutes; it works once:")
-        print(f"  {base}{login.path()}", flush=True)
-
+    side = TerminalSide(listen, site, login, terminal)
     with contextlib.suppress(KeyboardInterrupt):
-        asyncio.run(ConsoleServer(console, announce).serve(sockets=[sock]))
+        asyncio.run(_run(console, side, sockets))
     return EXIT_OK
+
+
+async def _run(console: Console, side: TerminalSide, sockets: list[socket.socket]) -> None:
+    try:
+        await ConsoleServer(console, side.announce).serve(sockets=sockets)
+    finally:
+        side.close()
 
 
 def _log_to_stderr() -> None:

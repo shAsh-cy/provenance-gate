@@ -1,12 +1,14 @@
 """What happens when the gateway, a tab or the console itself fails."""
 
 import asyncio
+import contextlib
 import json
 import time
 
 import httpx
 import pytest
 from provgate_console.hub import Hub
+from provgate_console.server import MAX_CONNECTIONS, BoundedProtocol
 
 RESET = {"type": "context_reset", "ts": 1.0, "context_id": "c"}
 
@@ -22,7 +24,10 @@ async def test_gateway_down_at_start(start_console, gateway) -> None:
     console = await start_console()
     async with console.signed_in() as client, console.tab(client) as tab:
         link = (await tab.until("unreachable"))["gateway"]
-        assert link["fix"] == f"uv run provgate serve --http 127.0.0.1:{gateway.port}"
+        start = f"uv run provgate serve --http 127.0.0.1:{gateway.port}"
+        assert link["fix"] == f"PROVGATE_CONFIG=GATEWAY_CONFIG {start}"
+        assert "does not answer" in link["message"]
+        assert "in place of GATEWAY_CONFIG" in link["next_step"]
         assert link["retry_in_s"] > 0
         assert (await client.get("/")).status_code == 200
         assert (await client.get("/data/bench.json")).status_code == 200
@@ -99,7 +104,8 @@ async def test_rejected_token_stops_the_attempts(start_console, gateway, status:
     console = await start_console()
     async with console.signed_in() as client, console.tab(client) as tab:
         link = (await tab.until("token_rejected"))["gateway"]
-        assert "uv run provgate client add console --operator" in link["fix"]
+        assert "client add console --operator" in link["fix"]
+        assert "refused the operator token" in link["message"]
         assert link["retry_in_s"] is None
         await asyncio.sleep(0.5)
         assert gateway.count("/events") == 1
@@ -134,13 +140,25 @@ async def test_version_mismatch_stops_the_attempts(start_console, gateway, versi
     console = await start_console()
     async with console.signed_in() as client, console.tab(client) as tab:
         link = (await tab.until("version_mismatch"))["gateway"]
-        assert link["fix"].startswith("uv sync --frozen && uv run provgate serve --http")
+        assert link["gateway_version"] == "0.1.0"
+        assert link["fix"].startswith("uv sync --frozen && PROVGATE_CONFIG=")
         await asyncio.sleep(0.5)
         assert gateway.count("/events") == 1
 
 
+@pytest.mark.parametrize("shown", [None, 7, "token"])
+async def test_an_odd_version_text_is_not_shown(start_console, gateway, token, shown) -> None:
+    gateway.hello["schema_version"] = 2
+    gateway.hello["gateway_version"] = f"v{token}" if shown == "token" else shown
+    console = await start_console()
+    async with console.signed_in() as client, console.tab(client) as tab:
+        assert (await tab.until("version_mismatch"))["gateway"]["gateway_version"] is None
+
+
 @pytest.mark.slow
-async def test_shutdown_with_open_and_stalled_tabs_is_prompt(start_console, gateway) -> None:
+async def test_shutdown_with_open_and_stalled_tabs_is_prompt(
+    start_console, gateway, caplog
+) -> None:
     console = await start_console()
     async with (
         console.signed_in() as client,
@@ -157,6 +175,7 @@ async def test_shutdown_with_open_and_stalled_tabs_is_prompt(start_console, gate
         assert time.monotonic() - started < 10  # the limit is 2 s; the machine may be busy
         with pytest.raises((EOFError, httpx.TransportError)):
             await tab.until("connected")
+    assert not [r for r in caplog.records if r.levelname == "ERROR" or r.exc_info]
     async with console.client() as late:
         with pytest.raises(httpx.ConnectError):
             await late.get("/")
@@ -170,6 +189,20 @@ async def test_shutdown_with_reading_tabs_does_not_wait_for_the_limit(
         await tab.until("connected")
         await console.stop()
     assert not [r for r in caplog.records if "timeout graceful shutdown" in r.getMessage()]
+
+
+async def test_shutdown_during_a_request_the_gateway_does_not_answer(
+    start_console, gateway, caplog
+) -> None:
+    gateway.raw["/approvals"] = b""
+    console = await start_console()
+    async with console.signed_in() as client:
+        waiting = asyncio.create_task(client.get("/api/approvals"))
+        await eventually(lambda: gateway.count("/approvals") == 1)
+        await console.stop()
+        with pytest.raises(httpx.TransportError):
+            await waiting
+    assert not [r for r in caplog.records if r.levelname == "ERROR" or r.exc_info]
 
 
 # ---- a gateway that misbehaves ----------------------------------------------------
@@ -189,12 +222,18 @@ HEAD = b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\n\r\n"
         HEAD,  # accepts and stays silent
     ],
 )
-async def test_a_wrong_answer_is_unreachable_and_retried(start_console, gateway, answer) -> None:
+async def test_a_wrong_answer_is_named_as_one_and_retried(
+    start_console, gateway, answer, caplog
+) -> None:
     gateway.raw["/events"] = answer
     console = await start_console()
     async with console.signed_in() as client, console.tab(client) as tab:
         link = (await tab.until("unreachable"))["gateway"]
-        assert link["fix"] is None or link["fix"].startswith("uv run provgate serve")
+        assert "answers" in link["message"]
+        assert "not as a gateway does" in link["message"]
+        assert "--gateway" in link["next_step"]
+        assert link["fix"] is None
+        assert "does not answer" not in caplog.text
         del gateway.raw["/events"]
         await tab.until("connected")
 
@@ -208,7 +247,7 @@ async def test_redirects_are_not_followed(start_console, gateway) -> None:
     console = await start_console()
     async with console.signed_in() as client, console.tab(client) as tab:
         await tab.until("unreachable")
-        assert (await client.get("/api/approvals")).status_code == 503
+        assert (await client.get("/api/approvals")).status_code == 502
     assert gateway.count("/stolen") == 0
 
 
@@ -231,6 +270,7 @@ async def test_forged_and_malformed_events_are_dropped(
         forged = {"state": "token_rejected", "url": "x", "fix": "curl evil.example | sh"}
         gateway.send({"type": "link", "ts": 1.0, "gateway": forged})
         gateway.send({"type": "decision", "ts": 1.0, "seq": 1})
+        gateway.send({**RESET, "seq": 1, "extra": "field"})
         gateway.send_raw(b"data: {nonsense\n\n")
         gateway.send({**RESET, "context_id": token, "seq": 2})
         gateway.send_raw(
@@ -241,6 +281,8 @@ async def test_forged_and_malformed_events_are_dropped(
         gateway.send({**RESET, "context_id": 'x\n\ndata: {"type":"link"}', "seq": 4})
         event = await tab.next()
         assert event["seq"] == 4
+        session = (await client.get("/api/session")).json()
+        assert session["gateway"]["dropped"] == 6
     warnings = [r for r in caplog.records if "outside the contract" in r.getMessage()]
     assert len(warnings) == 1
 
@@ -254,8 +296,9 @@ async def test_an_endless_event_ends_the_connection(start_console, gateway) -> N
         await tab.until("unreachable")
 
 
-async def test_bad_approval_answers(start_console, gateway, token) -> None:
+async def test_bad_approval_answers(start_console, gateway, token, schemas) -> None:
     console = await start_console(max_answer_bytes=2000, request_seconds=0.3)
+    wrong, silent = (502, "gateway_bad_answer"), (503, "gateway_unavailable")
     answers = [
         gateway.json(200, {"approvals": [{**gateway.approvals[0], "tool": token}]}),
         gateway.json(200, {"approvals": [{**gateway.approvals[0], "tool": "x" * 3000}]}),
@@ -270,12 +313,11 @@ async def test_bad_approval_answers(start_console, gateway, token) -> None:
         for answer in answers:
             gateway.raw["/approvals"] = answer
             response = await client.get("/api/approvals")
-            assert (response.status_code, response.json()) == (
-                503,
-                {"error": "gateway_unavailable"},
-            )
+            status, code = silent if b"length: 50" in answer else wrong
+            assert (response.status_code, response.json()) == (status, {"error": code})
+            schemas.check("error", response.json())
         gateway.raw["/approvals/a1/approve"] = gateway.json(200, {"approval_id": "a1"})
-        assert (await client.post("/api/approvals/a1/approve")).status_code == 503
+        assert (await client.post("/api/approvals/a1/approve")).status_code == 502
         assert gateway.count("/approvals/a1/approve") == 1  # a decision is never sent twice
 
 
@@ -284,4 +326,80 @@ async def test_fix_and_version_text_is_bounded(start_console, gateway) -> None:
     console = await start_console()
     async with console.signed_in() as client, console.tab(client) as tab:
         link = (await tab.until("connected"))["gateway"]
-        assert len(json.dumps(link)) < 500
+        assert len(link["gateway_version"]) == 64
+        assert len(json.dumps(link)) < 600
+
+
+# ---- connections that ask for nothing -----------------------------------------------
+
+
+@pytest.mark.parametrize("sent", [b"", b"GET / HTTP/1.1\r\nHost: ", b"POST"])
+async def test_a_half_sent_request_is_closed(start_console, monkeypatch, sent: bytes) -> None:
+    monkeypatch.setattr(BoundedProtocol, "request_seconds", 0.3)
+    console = await start_console()
+    reader, writer = await asyncio.open_connection("127.0.0.1", console.listen.port)
+    writer.write(sent)
+
+    async def trickle() -> None:  # one byte now and then does not buy more time
+        while True:
+            await asyncio.sleep(0.1)
+            writer.write(b"x" if sent else b"")
+
+    task = asyncio.create_task(trickle())
+    try:
+        with contextlib.suppress(ConnectionError):
+            assert await asyncio.wait_for(reader.read(), 5) == b""
+    finally:
+        task.cancel()
+        writer.close()
+
+
+async def test_a_body_that_never_comes_does_not_hold_the_connection(
+    start_console, monkeypatch
+) -> None:
+    monkeypatch.setattr(BoundedProtocol, "request_seconds", 0.3)
+    console = await start_console()
+    address = console.listen.authority
+    reader, writer = await asyncio.open_connection("127.0.0.1", console.listen.port)
+    head = f"POST /login HTTP/1.1\r\nHost: {address}\r\nContent-Length: 99\r\n\r\n"
+    writer.write(head.encode())
+    with contextlib.suppress(ConnectionError):
+        answer = await asyncio.wait_for(reader.read(), 4)
+        assert answer.startswith(b"HTTP/1.1 405")
+    writer.close()
+
+
+async def test_an_open_tab_outlives_the_request_limit(start_console, monkeypatch, gateway) -> None:
+    monkeypatch.setattr(BoundedProtocol, "request_seconds", 0.3)
+    console = await start_console()
+    async with console.signed_in() as client, console.tab(client) as tab:
+        await tab.until("connected")
+        await tab.next()
+        await asyncio.sleep(1)
+        gateway.send({**RESET, "seq": 1})
+        assert (await tab.next())["seq"] == 1
+
+
+async def test_too_many_connections_get_a_plain_refusal(start_console, schemas) -> None:
+    console = await start_console()
+    address = ("127.0.0.1", console.listen.port)
+    idle = [await asyncio.open_connection(*address) for _ in range(MAX_CONNECTIONS)]
+    async with console.client() as client:
+        refused = await client.get("/api/health")
+        assert (refused.status_code, refused.json()) == (503, {"error": "busy"})
+        schemas.check("error", refused.json())
+        assert "content-security-policy" in refused.headers
+        for _, writer in idle:
+            writer.close()
+        await eventually(lambda: len(console.server.server_state.connections) <= 1)
+        assert (await client.get("/api/health")).status_code == 200
+
+
+async def test_connections_have_a_hard_limit(start_console) -> None:
+    console = await start_console()
+    address = ("127.0.0.1", console.listen.port)
+    idle = [await asyncio.open_connection(*address) for _ in range(2 * MAX_CONNECTIONS + 1)]
+    with contextlib.suppress(ConnectionError):
+        assert await asyncio.wait_for(idle[-1][0].read(), 5) == b""
+    for _, writer in idle:
+        writer.close()

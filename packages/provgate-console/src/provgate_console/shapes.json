@@ -1,0 +1,569 @@
+{
+ "events": {
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://provgate.local/schemas/events.schema.json",
+  "title": "Gateway local event stream (GET /events, text/event-stream, one JSON object per data line)",
+  "oneOf": [
+   {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "type",
+     "ts",
+     "seq",
+     "gateway_version",
+     "schema_version",
+     "mode"
+    ],
+    "properties": {
+     "type": {
+      "const": "hello"
+     },
+     "ts": {
+      "type": "number"
+     },
+     "seq": {
+      "type": "integer"
+     },
+     "gateway_version": {
+      "type": "string"
+     },
+     "schema_version": {
+      "const": 1
+     },
+     "mode": {
+      "enum": [
+       "A",
+       "B"
+      ]
+     },
+     "servers": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     }
+    }
+   },
+   {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "type",
+     "ts",
+     "seq",
+     "decision_id",
+     "context_id",
+     "server",
+     "tool",
+     "allowed",
+     "rule"
+    ],
+    "properties": {
+     "type": {
+      "const": "decision"
+     },
+     "ts": {
+      "type": "number"
+     },
+     "seq": {
+      "type": "integer"
+     },
+     "decision_id": {
+      "type": "string"
+     },
+     "context_id": {
+      "type": "string"
+     },
+     "server": {
+      "type": "string"
+     },
+     "tool": {
+      "type": "string"
+     },
+     "allowed": {
+      "type": "boolean"
+     },
+     "rule": {
+      "type": "string"
+     },
+     "code": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "control_label": {
+      "$ref": "#/$defs/label"
+     },
+     "arg_labels": {
+      "type": "object",
+      "additionalProperties": {
+       "$ref": "#/$defs/label"
+      }
+     },
+     "content_args": {
+      "type": "array",
+      "description": "Content arguments of untrusted origin that this call carries (ADR 0076).",
+      "items": {
+       "type": "string"
+      }
+     },
+     "stages": {
+      "$ref": "#/$defs/stages"
+     },
+     "path": {
+      "type": "array",
+      "items": {
+       "$ref": "#/$defs/flow_step"
+      }
+     }
+    }
+   },
+   {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "type",
+     "ts",
+     "seq",
+     "context_id",
+     "server",
+     "tool",
+     "whole"
+    ],
+    "properties": {
+     "type": {
+      "const": "label"
+     },
+     "ts": {
+      "type": "number"
+     },
+     "seq": {
+      "type": "integer"
+     },
+     "context_id": {
+      "type": "string"
+     },
+     "server": {
+      "type": "string"
+     },
+     "tool": {
+      "type": "string"
+     },
+     "whole": {
+      "$ref": "#/$defs/label"
+     },
+     "paths": {
+      "type": "integer"
+     }
+    }
+   },
+   {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "type",
+     "ts",
+     "seq",
+     "approval_id",
+     "call_hash",
+     "context_id",
+     "server",
+     "tool",
+     "rule",
+     "expires_at"
+    ],
+    "properties": {
+     "type": {
+      "const": "approval_requested"
+     },
+     "ts": {
+      "type": "number"
+     },
+     "seq": {
+      "type": "integer"
+     },
+     "approval_id": {
+      "type": "string"
+     },
+     "call_hash": {
+      "type": "string"
+     },
+     "context_id": {
+      "type": "string"
+     },
+     "server": {
+      "type": "string"
+     },
+     "tool": {
+      "type": "string"
+     },
+     "arguments": {
+      "type": "object"
+     },
+     "rule": {
+      "type": "string"
+     },
+     "path": {
+      "type": "array",
+      "items": {
+       "$ref": "#/$defs/flow_step"
+      }
+     },
+     "expires_at": {
+      "type": "number"
+     },
+     "content_args": {
+      "type": "array",
+      "description": "Content arguments of untrusted origin that this call carries (ADR 0076).",
+      "items": {
+       "type": "string"
+      }
+     },
+     "batched": {
+      "type": "integer",
+      "description": "Further requests collapsed into this one by the rate limit."
+     }
+    }
+   },
+   {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "type",
+     "ts",
+     "seq",
+     "approval_id",
+     "status"
+    ],
+    "properties": {
+     "type": {
+      "const": "approval_resolved"
+     },
+     "ts": {
+      "type": "number"
+     },
+     "seq": {
+      "type": "integer"
+     },
+     "approval_id": {
+      "type": "string"
+     },
+     "status": {
+      "enum": [
+       "approved",
+       "denied",
+       "expired",
+       "used"
+      ]
+     }
+    }
+   },
+   {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "type",
+     "ts",
+     "seq",
+     "context_id"
+    ],
+    "properties": {
+     "type": {
+      "const": "context_reset"
+     },
+     "ts": {
+      "type": "number"
+     },
+     "seq": {
+      "type": "integer"
+     },
+     "context_id": {
+      "type": "string"
+     }
+    }
+   },
+   {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "type",
+     "ts",
+     "seq"
+    ],
+    "properties": {
+     "type": {
+      "const": "heartbeat"
+     },
+     "ts": {
+      "type": "number"
+     },
+     "seq": {
+      "type": "integer"
+     }
+    }
+   }
+  ],
+  "$defs": {
+   "label": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "integrity",
+     "confidentiality",
+     "readers"
+    ],
+    "properties": {
+     "integrity": {
+      "enum": [
+       "trusted_user",
+       "trusted_tool",
+       "untrusted"
+      ]
+     },
+     "confidentiality": {
+      "enum": [
+       "public",
+       "user",
+       "secret"
+      ]
+     },
+     "readers": {
+      "oneOf": [
+       {
+        "type": "null"
+       },
+       {
+        "type": "array",
+        "items": {
+         "type": "string"
+        },
+        "uniqueItems": true
+       }
+      ]
+     }
+    }
+   },
+   "flow_step": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "source",
+     "label",
+     "reason"
+    ],
+    "properties": {
+     "source": {
+      "type": "string"
+     },
+     "label": {
+      "$ref": "#/$defs/label"
+     },
+     "reason": {
+      "type": "string"
+     }
+    }
+   },
+   "stage": {
+    "type": "object",
+    "description": "What one stage of the gate did with one call, in the order the code runs them (ADR 0077). A refused call has not_reached for the stages after the refusal, except audit, which records every decision.",
+    "additionalProperties": false,
+    "required": [
+     "stage",
+     "outcome"
+    ],
+    "properties": {
+     "stage": {
+      "enum": [
+       "pin",
+       "label",
+       "trusted_action",
+       "permitted_flow",
+       "operator_rules",
+       "audit",
+       "server"
+      ]
+     },
+     "outcome": {
+      "enum": [
+       "passed",
+       "refused",
+       "approved",
+       "not_reached"
+      ]
+     },
+     "rule": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "inputs": {
+      "type": "array",
+      "description": "The arguments (or pc, context) this stage refused, by source.",
+      "items": {
+       "type": "string"
+      }
+     },
+     "us": {
+      "type": [
+       "number",
+       "null"
+      ],
+      "description": "Measured time of this stage for this call; null when not measured."
+     }
+    }
+   },
+   "stages": {
+    "type": "array",
+    "minItems": 7,
+    "maxItems": 7,
+    "items": {
+     "$ref": "#/$defs/stage"
+    }
+   }
+  }
+ },
+ "console": {
+  "$defs": {
+   "label": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "integrity",
+     "confidentiality",
+     "readers"
+    ],
+    "properties": {
+     "integrity": {
+      "enum": [
+       "trusted_user",
+       "trusted_tool",
+       "untrusted"
+      ]
+     },
+     "confidentiality": {
+      "enum": [
+       "public",
+       "user",
+       "secret"
+      ]
+     },
+     "readers": {
+      "oneOf": [
+       {
+        "type": "null"
+       },
+       {
+        "type": "array",
+        "items": {
+         "type": "string"
+        },
+        "uniqueItems": true
+       }
+      ]
+     }
+    }
+   },
+   "flow_step": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "source",
+     "label",
+     "reason"
+    ],
+    "properties": {
+     "source": {
+      "type": "string"
+     },
+     "label": {
+      "$ref": "#/$defs/label"
+     },
+     "reason": {
+      "type": "string"
+     }
+    }
+   },
+   "approval": {
+    "type": "object",
+    "description": "One approval as the gateway sends it: an item of GET /api/approvals, and the answer to approve and deny.",
+    "additionalProperties": false,
+    "required": [
+     "approval_id",
+     "call_hash",
+     "context_id",
+     "server",
+     "tool",
+     "arguments",
+     "rule",
+     "path",
+     "created_at",
+     "expires_at",
+     "status",
+     "batched"
+    ],
+    "properties": {
+     "approval_id": {
+      "type": "string"
+     },
+     "call_hash": {
+      "type": "string"
+     },
+     "context_id": {
+      "type": "string"
+     },
+     "server": {
+      "type": "string"
+     },
+     "tool": {
+      "type": "string"
+     },
+     "arguments": {
+      "type": "object"
+     },
+     "rule": {
+      "type": "string"
+     },
+     "path": {
+      "type": "array",
+      "items": {
+       "$ref": "#/$defs/flow_step"
+      }
+     },
+     "content_args": {
+      "type": "array",
+      "description": "Content arguments of untrusted origin that this call carries (ADR 0076).",
+      "items": {
+       "type": "string"
+      }
+     },
+     "created_at": {
+      "type": "number"
+     },
+     "expires_at": {
+      "type": "number"
+     },
+     "status": {
+      "enum": [
+       "pending",
+       "approved",
+       "denied",
+       "expired",
+       "used"
+      ]
+     },
+     "batched": {
+      "type": "integer"
+     }
+    }
+   }
+  },
+  "oneOf": [
+   {
+    "$ref": "#/$defs/approval"
+   }
+  ]
+ }
+}

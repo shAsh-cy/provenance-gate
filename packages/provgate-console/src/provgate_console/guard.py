@@ -1,9 +1,11 @@
 """Checks and headers that apply to every request.
 
-Responsibility: ASGI middleware that refuses a ``Host`` that is not the
-console's own (DNS rebinding), refuses API requests that a page of another
-origin caused, and puts the security headers on every response, refusals
-included. It must not know about sessions.
+Responsibility: ASGI middleware that answers a ``Host`` other than the
+console's own (an old or guessed address, DNS rebinding) with one fixed page,
+refuses API requests that a page of another
+origin caused, refuses requests while too many connections are open, and puts
+the security headers on every response, refusals included. It must not know
+about sessions.
 """
 
 from __future__ import annotations
@@ -12,7 +14,7 @@ from collections.abc import Callable, Coroutine
 
 from starlette.datastructures import Headers, MutableHeaders
 from starlette.requests import Request
-from starlette.responses import JSONResponse
+from starlette.responses import JSONResponse, PlainTextResponse, Response
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 # deploy/cloudflare/_headers without its connect-src entries for a gateway on
@@ -39,18 +41,15 @@ SECURITY_HEADERS = {
     "Cross-Origin-Resource-Policy": "same-origin",
 }
 PRIVATE_PREFIXES = ("/api/", "/login")
-_HTTP_PORT = 80
-
-
-def own_hosts(host: str, port: int) -> frozenset[str]:
-    """The ``Host`` values of a console bound to ``host:port``."""
-    names = {f"[{host}]" if ":" in host else host, "127.0.0.1", "localhost", "[::1]"}
-    hosts = {f"{name}:{port}" for name in names}
-    return frozenset(hosts | names if port == _HTTP_PORT else hosts)
+# For whoever does not use the printed address. It must not say what that address is.
+WRONG_ADDRESS = (
+    "This is not the address of a running provgate-console. "
+    "Use the link in the console's terminal; it changes at every start.\n"
+)
 
 
 def own_origin(headers: Headers) -> str:
-    return f"http://{headers.get('host', '').lower()}"
+    return f"http://{headers.get('host', '')}"
 
 
 def refusal(status: int, code: str) -> JSONResponse:
@@ -58,11 +57,12 @@ def refusal(status: int, code: str) -> JSONResponse:
 
 
 class Guard:
-    __slots__ = ("_app", "_hosts")
+    __slots__ = ("_app", "_busy", "_host")
 
-    def __init__(self, app: ASGIApp, hosts: frozenset[str]) -> None:
+    def __init__(self, app: ASGIApp, host: str, busy: Callable[[], bool]) -> None:
+        self._busy = busy
         self._app = app
-        self._hosts = hosts
+        self._host = host
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
@@ -72,10 +72,12 @@ class Guard:
         app = self._app if refused is None else refused
         await app(scope, receive, _with_headers(send, scope["path"]))
 
-    def _refuse(self, scope: Scope) -> JSONResponse | None:
+    def _refuse(self, scope: Scope) -> Response | None:
         headers = Headers(scope=scope)
-        if headers.get("host", "").lower() not in self._hosts:
-            return refusal(403, "bad_host")
+        if headers.getlist("host") != [self._host]:
+            return PlainTextResponse(WRONG_ADDRESS, 403, {"Cache-Control": "no-store"})
+        if self._busy():
+            return refusal(503, "busy")
         private = scope["path"].startswith(PRIVATE_PREFIXES)
         # Starlette answers HEAD on every GET route: it would use up a login
         # code or open a stream without a reader.
