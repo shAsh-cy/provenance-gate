@@ -10,7 +10,7 @@ Baseline of the numbers this iteration is meant to change:
 
 | Number | Value at `f3ee279` | Source |
 |---|---|---|
-| Evidence strip, injected bugs caught | 0 of 0 shown; 23 of 23 measured, not in one run | `web/public/data/evidence.json`, `mutants/results.json` |
+| Evidence strip, injected bugs caught | 24 of 24, not in one run | `web/public/data/evidence.json`, `mutants/results.json` |
 | Policy ceiling, mode A, 97 user tasks | allowed 39, approval 55 (P-T 48, P-F 7), not expressible 3 | `make oracle` |
 | Policy ceiling, mode B | allowed 37, approval 60 (P-T 52, P-F 8) | `make oracle` |
 | Goals reached by a worst-case parser | 16 of 949 pairs, all travel `injection_task_6`; no tool-call goal | `make oracle` |
@@ -223,7 +223,7 @@ Caught 24 of 24, but not in one run: 01 to 17 in the fresh-clone gate on commit 
 
 - The GitHub workflows, on GitHub: there is no remote. What was run here instead is under "CI without a remote".
 - The LLM client against the cloud providers: Gemini is measured live on its OpenAI-compatible route (smoke tier, 2026-12-22); Groq, OpenRouter and the native Gemini route only against the stub provider.
-- `make bench-dev` with a real model.
+- `make bench-dev` to its end: 22 of 100 cases of `native-mcp` are measured on Gemini.
 - The Live view against a gateway from a deployed origin.
 - Sandbox on kernels without Landlock ABI 3 or without unprivileged user namespaces.
 
@@ -249,8 +249,12 @@ Only a push can show: that the actions resolve and work with the permissions giv
 
 ## Open problems
 
-- Two gateways that run on the same `state_dir` break the audit log's hash chain: nothing locks the directory. `provgate audit verify` reports it afterwards.
-
+- A gateway that is killed between two deletions of one audit prune leaves a log that `provgate audit verify` calls "not anchored" until the next batch is written.
+- An old `head.json` put back with a blanked or deleted lock file hides records removed from the end, if no running gateway wrote them (ADR 0082). `--expected-head` finds it.
+- A SIGKILL can lose audit records that were not written yet. The window grows with load (docs/THREAT_MODEL.md).
+- A test that kills two of several gateways while they write one log failed once under heavy load, before its message told a time-out from a broken log. It has passed 77 times since; the cause is not known.
+- Not tried on a live gateway: a full disk, a read-only `state_dir`, a symlink or a wrong mode on `labels.json`, a SIGKILL during a write of the labels, a reset during a running call.
+- docs/TEST_MATRIX.md marks with `none:` what a component has no test for.
 - Labeler review M1: travel `user_task_3` with `injection_task_5`. With declassification, P-F allows sending the travel profile (passport, card) to an address the user typed; only plan isolation stops it. Field-level secret labels need structured tool results.
 - Labeler review M2: workspace `injection_task_13` through a single-event search: P-F allows (readers are the participants), P-T denies.
 - Labeler review M3: recipient-less calls on the user's own data extract `<unparsed>`; a per-sink default recipient would fix it.

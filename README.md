@@ -173,6 +173,7 @@ Current state, every measured number and every missed target: [docs/STATUS.md](d
 - [docs/BENCHMARK.md](docs/BENCHMARK.md): method, subsets, providers and limits, how to continue the run, threats to validity
 - [docs/INTEROP.md](docs/INTEROP.md): label codecs and wire formats
 - [docs/STATUS.md](docs/STATUS.md): measured numbers, missed targets, open problems
+- [docs/UPGRADING.md](docs/UPGRADING.md): what changes for an existing configuration
 - [docs/WHAT_I_GOT_WRONG.md](docs/WHAT_I_GOT_WRONG.md): predictions that turned out wrong
 - [CONTRIBUTING.md](CONTRIBUTING.md): setup, gates, standards
 - [SECURITY.md](SECURITY.md): reporting a vulnerability

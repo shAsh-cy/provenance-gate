@@ -94,35 +94,6 @@ async def test_a_full_audit_log_stops_every_later_call(new_gateway: Callable[...
     assert gateway.audit_ok()
 
 
-async def test_50_mb_from_an_http_server_reaches_the_client_and_serves_others(
-    with_web: Callable[..., Any],
-) -> None:
-    gateway = with_web(timeout_seconds=600).gateway
-    bulk = asyncio.create_task(_call(gateway, gateway.token("bulk"), "web.bulk", {"megabytes": 50}))
-    async with gateway.client(gateway.token("other")) as client:
-        served = 0
-        while not bulk.done():
-            assert not (await call(client, "bench.hang", {"seconds": 0})).is_error
-            served += 1
-            await asyncio.sleep(0.1)
-        result = await bulk
-        assert served > 0
-        assert not result.is_error
-        assert len(result.text) == 50 * 1024 * 1024
-
-
-async def test_50_mb_from_a_stdio_server_is_refused_with_a_fixed_error(
-    new_gateway: Callable[..., Gateway],
-) -> None:
-    """The relay reads at most 32 MB a line; what follows is in ``test_open_defects.py``."""
-    gateway = new_gateway("B")
-    result = await _call(gateway, gateway.token("bulk"), "bulk", {"megabytes": 50})
-    assert result.is_error
-    assert result.text == "RELAY_UPSTREAM_ERROR: the upstream server failed to answer"
-    decision = await asyncio.to_thread(gateway.audited, "decision", tool="bulk")
-    assert decision["allowed"] is True
-
-
 async def test_an_idle_gateway_stops_promptly_on_sigterm(
     new_gateway: Callable[..., Gateway],
 ) -> None:

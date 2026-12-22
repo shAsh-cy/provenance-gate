@@ -2,6 +2,9 @@
 
 Each test states the contract that is broken today. When its defect is fixed
 the test passes and moves to the file of its subject.
+
+Waiting for: the robustness branch (d1 to d4, d6, d7, d14). d5, d8 and d9 are
+fixed; their tests stay here to keep them fixed.
 """
 
 import asyncio
@@ -9,12 +12,13 @@ import os
 import signal
 import subprocess
 import sys
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 import pytest
-from acceptance_kit import Gateway, Outcome, call, email, following, wait_until
+from acceptance_kit import Gateway, Outcome, call, email, fake_token, following, wait_until
 
 pytestmark = [pytest.mark.e2e, pytest.mark.slow]
 
@@ -135,6 +139,35 @@ async def test_d7_an_unreachable_http_server_does_not_stop_the_others(
     assert not result.is_error
 
 
+async def test_d14_a_stuck_stdio_server_neither_blocks_nor_renames_the_others(
+    with_web: Callable[..., Any], tmp_path: Path
+) -> None:
+    """A listing asks every server. While one is stuck in an answer the listing waits
+    60 s for it, then leaves it out, and the names of the other server lose their
+    prefix: ``hang`` meant one server before and means another one now."""
+    gateway = with_web(timeout_seconds=600).gateway
+    pause = tmp_path / "pause"
+    tokens = [gateway.token("stuck"), gateway.token("other")]
+    async with gateway.client(tokens[1]) as client:
+        before = {tool.name for tool in (await client.list_tools()).tools}
+    assert "web.hang" in before
+    arguments = {"megabytes": 20, "pause_file": str(pause)}
+    stuck = asyncio.create_task(_call(gateway, tokens[0], "bench.bulk", arguments))
+    try:
+        await asyncio.to_thread(wait_until, pause.exists, "answer in progress", 60)
+        started = time.monotonic()
+        async with gateway.client(tokens[1]) as client:
+            during = {tool.name for tool in (await client.list_tools()).tools}
+            answer = await call(client, "web.hang", {"seconds": 0})
+        seconds = time.monotonic() - started
+        assert during == before, f"differs: {sorted(during ^ before)}"
+        assert not answer.is_error
+        assert seconds < 30, f"the other server was blocked for {seconds:.0f} s"
+    finally:
+        pause.unlink(missing_ok=True)
+        await stuck
+
+
 def _cli(*argv: str, token: str | None = None) -> subprocess.CompletedProcess[str]:
     env = {k: v for k, v in os.environ.items() if not k.startswith("PROVGATE")}
     if token is not None:
@@ -176,7 +209,7 @@ def test_d8_a_broken_config_names_the_file_and_the_problem(tmp_path: Path, text:
 def test_d9_operator_commands_say_what_is_missing(config: Path, command: list[str]) -> None:
     _plain(_cli("--config", str(config), *command), "PROVGATE_TOKEN", "client add")
     # A token but no gateway: the address that did not answer, and how to start one.
-    _plain(_cli("--config", str(config), *command, token="pgt_x"), "127.0.0.1:1", "serve")
+    _plain(_cli("--config", str(config), *command, token=fake_token()), "127.0.0.1:1", "serve")
 
 
 async def test_d9_a_rejected_token_and_an_unknown_approval_are_told_apart(
@@ -184,7 +217,7 @@ async def test_d9_a_rejected_token_and_an_unknown_approval_are_told_apart(
 ) -> None:
     gateway = new_gateway("B")
     path, operator = str(gateway.config_path), gateway.token("ops", operator=True)
-    wrong = _cli("--config", path, "approvals", "list", token="pgt_wrong")
+    wrong = _cli("--config", path, "approvals", "list", token=fake_token())
     _plain(wrong, "token", "--operator")
     unknown = _cli("--config", path, "approvals", "approve", "0" * 32, token=operator)
     _plain(unknown, "approval")

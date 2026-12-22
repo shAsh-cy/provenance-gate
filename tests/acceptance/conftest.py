@@ -14,7 +14,18 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from acceptance_kit import Gateway, Service, free_port, http_server, make_gateway, start_http_server
+from acceptance_kit import (
+    Gateway,
+    Service,
+    fake_token,
+    free_port,
+    http_server,
+    make_gateway,
+    start_http_server,
+)
+from console_kit import Console
+
+UNKNOWN_TOKEN = fake_token()
 
 
 def _started(gateway: Gateway) -> Gateway:
@@ -87,8 +98,9 @@ class WebPair:
 def with_web(new_gateway: Callable[..., Gateway]) -> Iterator[Callable[..., WebPair]]:
     made: list[WebPair] = []
 
-    def build(mode: str = "B", timeout_seconds: float = 30.0) -> WebPair:
+    def build(mode: str = "B", timeout_seconds: float = 30.0, **config: object) -> WebPair:
         gateway, port = new_gateway(mode, start=False), free_port()
+        gateway.config.update(config)
         gateway.config["servers"].append(http_server(port, timeout_seconds))
         pair = WebPair(gateway, port)
         made.append(pair)
@@ -101,3 +113,22 @@ def with_web(new_gateway: Callable[..., Gateway]) -> Iterator[Callable[..., WebP
     finally:
         for pair in made:
             pair.kill_server()
+
+
+@pytest.fixture
+def new_console(tmp_path: Path) -> Iterator[Callable[..., Console]]:
+    """Start consoles; by default on a port where no gateway listens."""
+    made: list[Console] = []
+
+    def build(
+        gateway: str | None = None, token: str | None = UNKNOWN_TOKEN, *options: str
+    ) -> Console:
+        address = gateway or f"http://127.0.0.1:{free_port()}"
+        made.append(Console(tmp_path / f"console-{len(made)}", address, token, *options))
+        return made[-1].await_ready()
+
+    try:
+        yield build
+    finally:
+        for console in made:
+            console.stop()

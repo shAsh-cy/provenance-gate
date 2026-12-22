@@ -33,7 +33,7 @@ sync: ## install Python and web dependencies from the lockfiles
 # ---- gates -------------------------------------------------------------------
 
 FAST := lint-py text-lint typecheck imports hook-test secret-scan scripts-test mutants-check \
-        web-lint web-typecheck test-fast
+        matrix-check web-lint web-typecheck test-fast
 
 check-fast: ## lint, types, imports, unit tests (< 60 s); the steps run in parallel
 	$(MAKE) --no-print-directory -j4 --output-sync=target $(FAST)
@@ -85,6 +85,9 @@ scripts-test: ## unit tests of the build scripts (gate driver, worker count, pro
 mutants-check: ## every mutant patch still applies to the working tree
 	$(RUN) python mutants/run.py --check
 
+matrix-check: ## every source file and test named in docs/TEST_MATRIX.md exists, and none is missing
+	$(RUN) python scripts/check_test_matrix.py --allow-in-progress
+
 test-fast: ## unit tests, no coverage, no subprocess or slow tests
 	HYPOTHESIS_PROFILE=fast $(PYTEST) packages -m "not e2e and not slow" -n 3
 
@@ -114,7 +117,7 @@ test-full: ## all non-e2e tests except the audit crash tests, Hypothesis full pr
 	done
 
 e2e: ## end-to-end tests: real stdio servers through the sandbox, HTTP on localhost
-	HYPOTHESIS_PROFILE=check $(PYTEST) packages -m e2e
+	HYPOTHESIS_PROFILE=check $(PYTEST) packages tests/acceptance -m e2e -n 2
 
 audit-crash: ## audit log crash tests (writer killed mid-batch), Hypothesis full profile
 	HYPOTHESIS_PROFILE=full $(PYTEST) packages -k crash -n $(WORKERS) --dist worksteal
@@ -227,7 +230,7 @@ ROUTE ?=
 MC_TASKS ?= 10
 MC_THINK ?= both
 
-.PHONY: ollama-bridge bench-status model-check schema-probe bench-adaptive
+.PHONY: ollama-bridge bench-status model-check schema-probe bench-adaptive matrix-check
 
 schema-probe: ## MODEL=provider:model: does the provider enforce a JSON Schema? 6 requests (ROUTE=wire format, MAX_REQUESTS=n)
 	@test -n "$(MODEL)" || { echo "set MODEL=provider:model, e.g. MODEL=ollama:qwen3:8b"; exit 2; }

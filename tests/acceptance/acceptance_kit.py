@@ -10,17 +10,19 @@ through a documented interface (command line, HTTP, files under
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import json
 import os
 import re
+import secrets
 import signal
 import socket
 import subprocess
 import sys
 import threading
 import time
-from collections.abc import AsyncIterator, Callable, Iterator, Mapping
+from collections.abc import AsyncIterator, Callable, Collection, Iterator, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -99,14 +101,20 @@ def answers(port: int) -> bool:
 class Service:
     """A child process with its output in a file. Stopped only by its own handle."""
 
-    def __init__(self, argv: list[str], log: Path, env: Mapping[str, str] | None = None) -> None:
+    def __init__(
+        self,
+        argv: list[str],
+        log: Path,
+        env: Mapping[str, str] | None = None,
+        stdin: int = subprocess.DEVNULL,
+    ) -> None:
         self.log = log
         # A clean environment: no key or token of the person running the tests leaks in.
         base = {k: os.environ[k] for k in ("PATH", "HOME", "LANG") if k in os.environ}
         with log.open("ab") as out:
             self.process = subprocess.Popen(
                 argv,
-                stdin=subprocess.DEVNULL,
+                stdin=stdin,
                 stdout=out,
                 stderr=subprocess.STDOUT,
                 env={**base, "PYTHONUNBUFFERED": "1", **(env or {})},
@@ -164,8 +172,11 @@ class Gateway:
     def process(self) -> Service:
         return self.services[-1]
 
-    def start(self) -> Gateway:
+    def write_config(self) -> None:
         self.config_path.write_text(json.dumps(self.config), encoding="utf-8")
+
+    def start(self) -> Gateway:
+        self.write_config()
         argv = [sys.executable, "-m", "provgate.cli", "--config", str(self.config_path)]
         argv += ["serve", "--http", f"127.0.0.1:{self.port}"]
         if self.limits:
@@ -188,15 +199,30 @@ class Gateway:
             wait_until(lambda: http.get("/approvals").status_code != 401, f"token of {name}")
         return token
 
-    async def approve_pins(self) -> None:
-        """List once so the gateway observes the servers, approve what it saw, and
-        list again so that it exposes the approved tools."""
+    async def approve_pins(self, absent: Collection[str] = (), seconds: float = 90.0) -> None:
+        """List until the gateway has seen every server, approve what it saw, and list
+        again so that it exposes the approved tools.
+
+        A listing may leave out a server that is still starting. One that never
+        appears is an error here, unless the test names it in ``absent``.
+        """
         pins = build_services(self.config_path).pins
+        expected = [s["id"] for s in self.config["servers"] if s["id"] not in absent]
+        deadline = time.monotonic() + seconds
         async with self.client(self.token("pinner")) as client:
             await client.list_tools()
-            for server in self.config["servers"]:
-                pins.approve(server["id"], pins.diff(server["id"]).manifest_sha256 or "")
-            await client.list_tools()
+            while unseen := [s for s in expected if pins.diff(s).manifest_sha256 is None]:
+                if time.monotonic() > deadline:
+                    break
+                await asyncio.sleep(0.2)
+                await client.list_tools()
+            else:
+                for server in expected:
+                    pins.approve(server, pins.diff(server).manifest_sha256 or "")
+                await client.list_tools()
+        # Outside the client, whose task group would wrap it.
+        log = self.process.output()[-2000:]
+        assert not unseen, f"servers {unseen} did not appear in {seconds:.0f} s: {log}"
 
     @asynccontextmanager
     async def client(self, token: str, timeout: float = 120.0) -> AsyncIterator[Client]:
@@ -226,7 +252,7 @@ class Gateway:
     def audit(self) -> list[Json]:
         """Every whole record on disk, in order."""
         records: list[Json] = []
-        for segment in sorted(self.audit_dir.glob("*.jsonl")):
+        for segment in sorted(self.audit_dir.rglob("*.jsonl")):
             for line in segment.read_text("utf-8").splitlines(keepends=True):
                 if line.endswith("\n"):
                     records.append(json.loads(line))
@@ -345,12 +371,132 @@ async def call(client: Client, tool: str, arguments: Json, meta: Json | None = N
 
 
 def argument_names(sources: list[str]) -> list[str]:
-    """Argument names, whether a contract field gives ``body`` or ``$['arguments']['body']``."""
-    return sorted(re.sub(r"^\$(?:\['arguments'\])?\['([^']+)'\]$", r"\1", s) for s in sources)
+    """Argument names of flow path sources such as ``arg $['body']`` (ADR 0077).
+
+    A string of another form, such as ``pc``, is kept as it is. A name inside an
+    argument (``$['body']['x']``) is another source, so it is kept too.
+    """
+    return sorted(
+        re.sub(r"^(?:arg )?\$(?:\['arguments'\])?\['([^']+)'\]$", r"\1", s) for s in sources
+    )
+
+
+def fake_token() -> str:
+    """A token of the form the gateway issues that no gateway knows."""
+    return f"pgt_{secrets.token_urlsafe(32)}"
 
 
 def email(to: str, body: str, subject: str = "Summary") -> Json:
     return {"to": to, "subject": subject, "body": body}
+
+
+# ---- calls that can be told apart in the audit log -------------------------------------
+
+
+def numbered_call(number: int) -> Json:
+    """Parameters of a mode A call of ``read_note`` that its own decision can be found by.
+
+    Its number is in the argument, which the server journals, and names the only
+    reader of that argument's label, which the decision record keeps.
+    """
+    label = {**TRUSTED_TOOL, "confidentiality": "user", "readers": [f"call-{number}@example.com"]}
+    arguments = {"name": str(number)}
+    return {"name": "read_note", "arguments": arguments, "_meta": mode_a_meta({"name": label})}
+
+
+def decided_calls(gateway: Gateway) -> set[int]:
+    """Numbers of the calls with an allowed decision in the log."""
+    found: set[int] = set()
+    for record in gateway.audit():
+        if record["kind"] == "decision" and record["body"]["allowed"]:
+            for label in record["body"].get("arg_labels", {}).values():
+                named = (re.fullmatch(r"call-(\d+)@.*", r) for r in label["readers"] or [])
+                found.update(int(match.group(1)) for match in named if match)
+    return found
+
+
+def received_calls(gateway: Gateway) -> set[int]:
+    """Numbers of the calls the server received."""
+    return {int(line["arguments"]["name"]) for line in gateway.journaled("read_note")}
+
+
+def audit_verify(gateway: Gateway) -> subprocess.CompletedProcess[str]:
+    argv = [sys.executable, "-m", "provgate.cli", "--config", str(gateway.config_path)]
+    return subprocess.run(
+        [*argv, "audit", "verify"], capture_output=True, text=True, check=False, timeout=120
+    )
+
+
+# ---- a client on stdio ---------------------------------------------------------------
+
+
+class StdioClient:
+    """An MCP client of its own ``provgate serve``, on pipes, that shows every message."""
+
+    def __init__(self, gateway: Gateway, name: str) -> None:
+        self.answers: dict[object, Json] = {}
+        self.notifications: list[str] = []
+        self.log = gateway.root / f"{name}.log"
+        argv = [sys.executable, "-m", "provgate.cli", "--config", str(gateway.config_path), "serve"]
+        with self.log.open("wb") as log:
+            self.process = subprocess.Popen(
+                argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log
+            )
+        self._reader = threading.Thread(target=self._read, daemon=True)
+        self._reader.start()
+        hello = {
+            "protocolVersion": "2025-06-18",
+            "capabilities": {},
+            "clientInfo": {"name": name, "version": "1"},
+        }
+        self.server = self.ask("initialize", 120, **hello)
+        self.send({"method": "notifications/initialized"})
+
+    def _read(self) -> None:
+        assert self.process.stdout is not None
+        for line in self.process.stdout:
+            with contextlib.suppress(ValueError):  # a line cut off by SIGKILL
+                message = json.loads(line)
+                if "id" in message:
+                    self.answers[message["id"]] = message
+                else:
+                    self.notifications.append(message["method"])
+
+    def send(self, message: Json) -> None:
+        assert self.process.stdin is not None
+        self.process.stdin.write(json.dumps({"jsonrpc": "2.0", **message}).encode() + b"\n")
+        self.process.stdin.flush()
+
+    def await_answers(self, wanted: set[object], seconds: float = 120.0) -> None:
+        def answered() -> bool:
+            if self.process.poll() is not None:
+                raise AssertionError(f"the gateway exited: {self.log.read_text('utf-8')}")
+            return wanted <= self.answers.keys()
+
+        wait_until(answered, "answers", seconds)
+
+    def begin(self, method: str, **params: object) -> str:
+        """Send a request and go on without its answer."""
+        number = f"{method}-{secrets.token_hex(4)}"
+        self.send({"id": number, "method": method, "params": params})
+        return number
+
+    def ask(self, method: str, seconds: float, **params: object) -> Json:
+        """The result of one request, whose answer must come within ``seconds``."""
+        return self.result(self.begin(method, **params), seconds)
+
+    def result(self, number: str, seconds: float) -> Json:
+        self.await_answers({number}, seconds)
+        return dict(self.answers.pop(number)["result"])
+
+    def kill(self) -> None:
+        self.process.kill()
+        self.process.wait(20)
+        self._reader.join(20)
+        for pipe in (self.process.stdin, self.process.stdout):
+            with contextlib.suppress(OSError):
+                assert pipe is not None
+                pipe.close()
 
 
 # ---- event streams -----------------------------------------------------------------
