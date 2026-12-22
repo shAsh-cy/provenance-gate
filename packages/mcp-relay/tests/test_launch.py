@@ -3,6 +3,8 @@
 import json
 import os
 import resource
+import subprocess
+import sys
 
 import pytest
 from mcp_relay.sandbox import launch
@@ -262,8 +264,15 @@ def test_settle_without_failures_is_identity():
 
 
 def test_set_rlimits_rejects_impossible_values_as_oserror():
-    with pytest.raises(OSError, match="negative"):
-        launch.set_rlimits(RLimitSpec(open_files=-5))
+    # In a process of its own: the limits set before the bad one cannot be lifted again.
+    code = (
+        "from mcp_relay.sandbox import launch; from mcp_relay.sandbox.spec import RLimitSpec\n"
+        "try: launch.set_rlimits(RLimitSpec(open_files=-5))\n"
+        "except OSError as exc: print('OSError', exc)"
+    )
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
+    assert done.stdout.startswith("OSError")
+    assert "negative" in done.stdout
 
 
 @pytest.mark.slow
