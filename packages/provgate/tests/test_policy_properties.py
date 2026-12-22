@@ -13,11 +13,11 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Literal
 
-from hypothesis import given
+from hypothesis import example, given
 from hypothesis import strategies as st
 from provgate.config import ArgRole, PolicyConfig, RecipientArg, ToolSpec
 from provgate.invariants import SinkCall, permitted_flow_holds, trusted_action_holds
-from provgate.labels import Confidentiality, Integrity, Label
+from provgate.labels import Confidentiality, Integrity, Label, Readers
 from provgate.policy.cedar import CedarLayer, load_policies
 from provgate.policy.engine import PolicyEngineImpl
 from provgate.policy.kernel import (
@@ -38,6 +38,7 @@ RECIPIENT_ARGS = (
     RecipientArg(path="$.cc", extract="email_domain"),
 )
 CONTENT_NAMES = ("body", "note", "ghost")
+ANYONE = Readers(None)
 """Arguments that may be content; ``ghost`` has a role but is never in a call."""
 NESTED = ("$['body']['text']", "$['body'][0]", "$.body.html")
 UNNAMED = ("$", "_meta", "$[0]")
@@ -149,6 +150,32 @@ def restated(request: PolicyRequest, mode: Mode = "B") -> SinkCall:
     )
 
 
+def read_by_trust(request: PolicyRequest, mode: Mode) -> Label:
+    """The join of what decides the call: in mode A not its content, unless that is
+    secret (ADR 0076)."""
+    call = restated(request, mode)
+    secret = (c for c in call.content_labels if c.confidentiality == Confidentiality.SECRET)
+    return Label.join_all([call.control_label, *call.arg_labels, *secret])
+
+
+def with_untrusted_body(confidentiality: Confidentiality) -> PolicyRequest:
+    """A trusted caller sends untrusted text in an argument declared content."""
+    return PolicyRequest(
+        server_id="mail",
+        tool="send",
+        spec=ToolSpec(
+            consequential=True,
+            required_integrity="untrusted",
+            open_world=True,
+            arg_roles={"body": "content"},
+        ),
+        arg_labels=(ArgLabel("$['body']", Label(Integrity.UNTRUSTED, confidentiality, ANYONE)),),
+        control_label=Label(Integrity.TRUSTED_TOOL, Confidentiality.PUBLIC, ANYONE),
+        recipients=(),
+        principal="user",
+    )
+
+
 def offenders(request: PolicyRequest, bad: object, mode: Mode, skip: bool = False) -> set[str]:
     """Sources whose label is ``bad``; ``skip`` leaves out the mode A content arguments
     that are not secret (ADR 0076)."""
@@ -196,16 +223,17 @@ def test_permitted_flow_matches_restatement(request: PolicyRequest, mode: Mode) 
 
 
 @given(requests(), modes)
+@example(with_untrusted_body(Confidentiality.SECRET), "A")
+@example(with_untrusted_body(Confidentiality.USER), "A")
 def test_engine_is_kernel_and_cedar(request: PolicyRequest, mode: Mode) -> None:
-    """The default approval rule reads the control label and what is not content; in
-    mode B nothing is content, so it reads every argument."""
+    """The default approval rule reads the control label, what is not content and secret
+    content; in mode B nothing is content, so it reads every argument."""
     call = restated(request, mode)
     kernel_ok = trusted_action_holds(call) and permitted_flow_holds(call)
-    joined = Label.join_all([call.control_label, *call.arg_labels])
     needs_approval = (
         request.spec.consequential
         and request.spec.open_world
-        and joined.integrity < Integrity.TRUSTED_TOOL
+        and read_by_trust(request, mode).integrity < Integrity.TRUSTED_TOOL
     )
     decision = engine(mode=mode).decide(request)
     assert decision.allowed == (kernel_ok and not needs_approval)
@@ -214,14 +242,15 @@ def test_engine_is_kernel_and_cedar(request: PolicyRequest, mode: Mode) -> None:
 
 
 @given(requests())
+@example(with_untrusted_body(Confidentiality.SECRET))
+@example(with_untrusted_body(Confidentiality.USER))
 def test_authority_integrity_is_the_joined_integrity_in_mode_b(request: PolicyRequest) -> None:
     """``context.authority_integrity`` equals ``context.integrity`` in mode B; in mode A
-    it is the lowest integrity of what is not content, so never lower."""
+    it is the lowest integrity of what is not content or is secret, so never lower."""
     everything = [request.control_label, *(a.label for a in request.arg_labels)]
     lowest = Label.join_all(everything).integrity
     assert authority_integrity(request, "context") == lowest
-    call = restated(request, "A")
-    in_a = Label.join_all([call.control_label, *call.arg_labels]).integrity
+    in_a = read_by_trust(request, "A").integrity
     assert authority_integrity(request, "pc") == in_a >= lowest
 
 
