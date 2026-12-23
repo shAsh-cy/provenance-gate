@@ -130,7 +130,9 @@ def _hello(base: str, token: str) -> tuple[int, dict[str, object] | None]:
 def test_the_suggested_token_command_opens_the_event_stream(
     gateway: str, env: dict[str, str]
 ) -> None:
-    status, hello = _hello(gateway, _token(_run(COMMANDS["addToken"], env)))
+    token = _token(_run(COMMANDS["addToken"], env))
+    time.sleep(1.1)  # a running gateway reads new tokens at most once a second
+    status, hello = _hello(gateway, token)
     assert status == 200
     assert hello is not None
     assert hello["type"] == "hello"
@@ -152,6 +154,7 @@ def test_the_commands_of_the_rejected_screen_replace_a_refused_token(
 ) -> None:
     client_scope = COMMANDS["addToken"].replace(" --operator", "")
     refused = _token(_run(client_scope, env))
+    time.sleep(1.1)  # see above
     assert _hello(gateway, refused)[0] == 403
     taken = _run(COMMANDS["addToken"], env)
     assert taken.returncode == 1, "the name is taken until it is removed"

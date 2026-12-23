@@ -116,7 +116,7 @@ test-full: ## all non-e2e tests except the audit crash tests, Hypothesis full pr
 	    -n $$workers --dist worksteal; \
 	done
 
-e2e: ## end-to-end tests: real stdio servers through the sandbox, HTTP on localhost
+e2e: web-build ## end-to-end tests: real stdio servers through the sandbox, HTTP on localhost
 	HYPOTHESIS_PROFILE=check $(PYTEST) packages tests/acceptance -m e2e -n 2
 
 audit-crash: ## audit log crash tests (writer killed mid-batch), Hypothesis full profile

@@ -110,6 +110,7 @@ async def _approve_pin(stack: Stack, server_id: str) -> None:
 async def _approve_over_http(stack: Stack, approval_id: str) -> None:
     services = build_services(stack.loaded.root / "gateway.yaml")
     token = services.clients.add("operator-e2e", "operator")
+    await asyncio.sleep(1.1)  # a running gateway reads new tokens at most once a second
     transport = httpx.ASGITransport(app=operator_app(stack.gateway))
     async with httpx.AsyncClient(transport=transport, base_url="http://127.0.0.1:8787") as http:
         listed = await http.get("/approvals", headers={"Authorization": f"Bearer {token}"})
