@@ -1,6 +1,6 @@
 # Publishing
 
-Written before the repository was pushed to GitHub: none of these steps had been run then. Each step lists what it exercises for the initial time.
+Written before the repository was pushed to GitHub on 2026-12-23. The table at the end says which steps have run since then.
 
 ## 1. Push to GitHub
 
@@ -53,10 +53,10 @@ The site stands in a folder there, and GitHub Pages sends no headers of ours. `w
 
 To move to Cloudflare: store a new token (step 1 and 2 above), set `DEPLOY_WEB` to `true` and `DEPLOY_PAGES` to `false`, and change the address in `web/index.html`, `web/e2e/site.spec.ts` and `README.md`.
 
-## What had not been exercised when this was written
+## What has run on GitHub
 
 | Item | Status |
 |---|---|
-| `.github/workflows/ci.yml` | see "CI" in docs/STATUS.md |
+| `.github/workflows/ci.yml` | see "CI on GitHub" in docs/STATUS.md |
 | `.github/workflows/release.yml` (Sigstore, SLSA) | written, not exercised on GitHub |
 | `.github/workflows/deploy.yml` (Cloudflare Pages) | run on 2026-12-23: it installs, builds and copies; Cloudflare refused the token, so nothing was deployed |

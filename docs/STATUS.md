@@ -89,7 +89,7 @@ The stages ran on 2026-12-22 and 23 in separate copies of the repository, at loa
 | soak-short | passed | 70 | `576fd58` |
 | lighthouse | passed: performance 100, accessibility 100, LCP 688 ms (medians of 3 runs) | 82 | `576fd58` |
 | guide | passed: 143 steps agree, 3 skipped (they install uv and Node) | 233 | `d85870c` |
-| perf | not run: other work kept the machine busy all night. The published latency is from 2026-12-05, see README | | |
+| perf | not run: the other stages and other projects kept the machine busy. The published latency is from 2026-12-05, see README | | |
 
 `make check` passed in a fresh clone of `90e5507`, the commit of the initial push, on 2026-12-23: 3,039 tests of the packages, 272 of the scripts, 507 unit tests and 123 browser tests of the site, 30 minutes. Later commits changed the publishing of the site and the tests named below, not `packages/*/src`.
 
@@ -97,12 +97,28 @@ What this gate found:
 
 - Two properties of the policy kernel still said that content is never read by the trusted-action rule, although it reads content labelled `secret` (ADR 0076). The full profile found the case. The code was right; the tests are corrected and the case is an example of its own.
 - One test lowered the memory limit of the process it ran in. The suite in one process then crashed, which made 14 of 24 injected bugs end in an error. The test now uses a process of its own.
-- `soak-short` failed once, on `638de7e`: memory went from 179 to 253 MB in 60 s. The likely cause is the queue of audit records that wait for the disk (at most 65,536): next to other heavy work it grew to 11,717 records in a watched run, and Python keeps the memory after the queue is empty again. A run of 330 s in the same conditions stood at about 410 MB for its last two minutes, with a peak of 470 MB. The run in the table ended at 195 MB.
+- `soak-short` fails when calls come faster than the disk takes audit records: on `638de7e` here (179 to 253 MB in 60 s) and on GitHub (208 to 423 MB, peak 478 MB, at 3,085 calls a second). The cause is the queue of records that wait for the disk, at most 65,536. In two runs side by side, memory reached 432 MB with that limit and stayed at 192 MB with a limit of 1,024, which let 26% fewer calls through. The queue is bounded, so this is not a leak without end; a smaller limit is the next change to the gateway. The passing run in the table ended at 195 MB.
 - In Minimal, the button "More below" hid itself at the end of its list although the keyboard was on it, so the focus was lost. A browser test found it in some runs only. The button now stays until the focus moves on, and a second test holds that in every run. Lighthouse ran before this change.
 - GitHub's machine found a wrong assumption in a test of the audit log (commit `90e5507`): a record written after a crash was not in the log. It was not lost. With `keep_segments` at 3 and a checkpoint that needs a segment of its own, pruning takes the segment with the newest record too, and a checkpoint names it as pruned. That happened at 9 of 48 log lengths tried, and at none with 4 segments; the default is 64. The test now states that rule, and one more test always meets the case.
 - A comparison of every public document with the code and the data found 55 statements to correct. The most important: README said that macOS works, and several security statements left out cases that are not covered.
 
 Left out for lack of time: the 216 browser tests marked `@full` on the last commit, a new latency measurement, and a run of all stages in one fresh clone. Two findings of the design review stay open: in Minimal on a phone the results stand below the quoted order, and small text in Minimal shows narrow word spaces on Linux.
+
+### CI on GitHub
+
+The initial complete run on GitHub's machines (2026-12-23, commit `9c10b50`, workflow `ci`), each stage on a machine of its own:
+
+| Stage | Result on GitHub |
+|---|---|
+| check (the merge gate) | passed, 17 min |
+| test-full, audit-crash, audits, lighthouse, oracle, replay | passed |
+| perf (a short pass, keeps no numbers) | passed |
+| guide | failed: the example demanded a line that only some computers print. Corrected; 143 steps agree here |
+| e2e | failed: 7 of 259. The stage did not build the page that four tests read, and three tests used an access token within the second in which a running gateway does not look for new ones. Corrected; 259 pass here in a fresh clone |
+| soak-short | failed, and fails until the queue of the audit log is smaller (see "What this gate found") |
+| mutants | still running when this was written |
+
+The workflow is therefore red as a whole while its merge gate is green. The runs after this one are on the Actions page of the repository.
 
 ### Fresh-clone gate on `5c49cb1` (2026-12-15)
 
@@ -278,7 +294,7 @@ Caught 24 of 24 on commit `462f2cf` on 2026-12-22 and 23, each in a clean worktr
 
 ## Unexercised
 
-- The GitHub workflows, on GitHub: they had not run there when this was written. What was run locally instead is under "CI commands run locally".
+- The release workflow, on GitHub. For the other two see "CI on GitHub".
 - The LLM client against the cloud providers: Gemini is measured live on its OpenAI-compatible route (smoke tier, 2026-12-22); Groq, OpenRouter and the native Gemini route only against the stub provider.
 - `make bench-dev` to its end: 22 of 100 cases of `native-mcp` are measured on Gemini.
 - Sandbox on kernels without Landlock ABI 3 or without unprivileged user namespaces.
@@ -308,7 +324,7 @@ Only a run on GitHub can show: that the actions resolve and work with the permis
 - A gateway that is killed between two deletions of one audit prune leaves a log that `provgate audit verify` calls "not anchored" until the next batch is written.
 - An old `head.json` put back with a blanked or deleted lock file hides records removed from the end, if no running gateway wrote them (ADR 0082). `--expected-head` finds it.
 - An audit log that keeps only 2 or 3 segments can prune the record it has just written (see "What this gate found").
-- When the disk cannot keep up, up to 65,536 audit records wait in memory. The process then uses up to about 470 MB (measured in process, `make soak-short` for 330 s) and does not give the memory back.
+- When the disk cannot keep up, up to 65,536 audit records wait in memory. The process then uses up to about 480 MB (the most seen in five runs) and does not give the memory back. `make soak-short` fails for this reason on a fast machine.
 - A SIGKILL can lose audit records that were not written yet. The window grows with load (docs/THREAT_MODEL.md).
 - A test that kills two of several gateways while they write one log failed once under heavy load, before its message told a time-out from a broken log. It has passed 77 times since; the cause is not known.
 - Not tried on a live gateway: a full disk, a read-only `state_dir`, a symlink or a wrong mode on `labels.json`, a SIGKILL during a write of the labels, a reset during a running call.
