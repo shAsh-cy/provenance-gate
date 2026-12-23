@@ -5,7 +5,7 @@ import { statSync } from "node:fs";
 import { join } from "node:path";
 
 const PUBLIC = join(import.meta.dirname, "..", "public");
-const SITE = "https://provenance-gate.pages.dev";
+const SITE = "https://shash-cy.github.io/provenance-gate";
 const GUIDE = "https://github.com/shAsh-cy/provenance-gate/blob/main/docs/BEGINNERS_GUIDE.md";
 
 for (const ui of ["checkpoint", "minimal"] as const) {

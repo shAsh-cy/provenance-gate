@@ -2,7 +2,7 @@
 
 An AI agent that can send mail will also follow an order that a stranger hid in a web page it read. Provenance Gate sits between the agent and its tools and checks where each value came from. When a stranger's text would choose who gets the mail, the call stops until a person approves exactly that call. It does not ask a model whether a text looks bad.
 
-**[See it stop a call](WEBSITE_URL)** (recorded runs of a scripted agent, not of a language model; nothing to install) or read the **[beginner guide](docs/BEGINNERS_GUIDE.md)**, which starts from nothing.
+**[See it stop a call](https://shash-cy.github.io/provenance-gate/)** (recorded runs of a scripted agent, not of a language model; nothing to install) or read the **[beginner guide](docs/BEGINNERS_GUIDE.md)**, which starts from nothing.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/checkpoint-hero-dark-1366.jpg">

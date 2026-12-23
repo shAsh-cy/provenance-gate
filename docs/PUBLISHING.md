@@ -45,10 +45,18 @@ The site is static: `web/dist` with the security headers of `deploy/cloudflare/_
 3. Push to `main` or run the `deploy` workflow by hand. It builds the site, copies `_headers` into `web/dist`, creates the Pages project if it is missing and deploys.
 4. Check the headers: `curl -sI https://<project>.pages.dev/ | grep -i content-security-policy`.
 
+## 5. GitHub Pages, where the site is now
+
+On 2026-12-23 Cloudflare refused the stored token twice ("Authentication failed", code 9106), so the site was published with the job `pages` of the same workflow: https://shash-cy.github.io/provenance-gate/. It runs when the repository variable `DEPLOY_PAGES` is `true` and needs no secret.
+
+The site stands in a folder there, and GitHub Pages sends no headers of ours. `web/scripts/pages-site.mjs` puts the content policy and the referrer rule into tags of each page. Three protections have no tag and are missing on that copy: `frame-ancestors` (another site can show the page in a frame), `X-Content-Type-Options: nosniff` and `Cross-Origin-Opener-Policy`. The copy has no login, no form and no gateway behind it. The console on your own machine sends all of them.
+
+To move to Cloudflare: store a new token (step 1 and 2 above), set `DEPLOY_WEB` to `true` and `DEPLOY_PAGES` to `false`, and change the address in `web/index.html`, `web/e2e/site.spec.ts` and `README.md`.
+
 ## What had not been exercised when this was written
 
 | Item | Status |
 |---|---|
-| `.github/workflows/ci.yml` | written, not exercised on GitHub |
+| `.github/workflows/ci.yml` | see "CI" in docs/STATUS.md |
 | `.github/workflows/release.yml` (Sigstore, SLSA) | written, not exercised on GitHub |
-| `.github/workflows/deploy.yml` (Cloudflare Pages) | written, not exercised on GitHub; its install, build and copy commands were run locally |
+| `.github/workflows/deploy.yml` (Cloudflare Pages) | run on 2026-12-23: it installs, builds and copies; Cloudflare refused the token, so nothing was deployed |

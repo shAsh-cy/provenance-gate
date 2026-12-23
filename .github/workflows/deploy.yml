@@ -1,7 +1,8 @@
 # Deploys web/dist to Cloudflare Pages on pushes to main, once the repository
 # variable DEPLOY_WEB is "true". Needs the repository secrets CLOUDFLARE_API_TOKEN
 # (it may only edit Pages) and CLOUDFLARE_ACCOUNT_ID, and the repository variable
-# CLOUDFLARE_PROJECT_NAME. See docs/PUBLISHING.md.
+# CLOUDFLARE_PROJECT_NAME. The job `pages` deploys to GitHub Pages instead, once
+# the variable DEPLOY_PAGES is "true". See docs/PUBLISHING.md.
 name: deploy
 
 on:
@@ -41,3 +42,26 @@ jobs:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           command: pages deploy web/dist --project-name=${{ vars.CLOUDFLARE_PROJECT_NAME }} --branch=main
+
+  pages:
+    if: vars.DEPLOY_PAGES == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - run: cd web && npm ci && npm run build -- --base=/provenance-gate/
+      - run: node web/scripts/pages-site.mjs /provenance-gate/
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: web/dist
+      - id: deployment
+        uses: actions/deploy-pages@v5

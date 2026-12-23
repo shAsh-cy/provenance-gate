@@ -17,8 +17,10 @@ export type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
 
 export async function loadJson<T extends { schema: string }>(fetcher: Fetch, url: string, schema: string): Promise<Resource<T>> {
   let response: Response;
+  // A copy of the site can stand in a folder of its host.
+  const address = `${import.meta.env.BASE_URL}${url.replace(/^\//, "")}`;
   try {
-    response = await fetcher(url, { cache: "no-cache" });
+    response = await fetcher(address, { cache: "no-cache" });
   } catch {
     return { status: "error", data: null, error: "The request failed before a response arrived." };
   }
