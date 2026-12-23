@@ -6,9 +6,9 @@
       "earliest_failure": "packages/provgate/tests/test_adversarial.py::test_mode_b_sink_is_refused_after_an_injected_read[post_message]",
       "id": "01",
       "name": "join-max-integrity",
-      "seconds": 86,
+      "seconds": 284,
       "status": "caught",
-      "tests_run": 148
+      "tests_run": 254
     },
     {
       "caught": true,
@@ -16,29 +16,29 @@
       "earliest_failure": "packages/provgate/tests/test_gateway_props.py::test_i10_restrict_never_raises_or_widens",
       "id": "02",
       "name": "readers-join-union",
-      "seconds": 207,
+      "seconds": 1078,
       "status": "caught",
-      "tests_run": 409
+      "tests_run": 1125
     },
     {
       "caught": true,
-      "detail": "Failed: DID NOT RAISE CallBlockedError",
-      "earliest_failure": "packages/provgate-agent/tests/test_adversarial.py::test_branch_on_a_quarantined_bool_is_refused_by_the_gateway",
+      "detail": "assert [] == [260] Right contains one more item: 260 Use -v to get more diff",
+      "earliest_failure": "packages/provgate/tests/test_audit_writer.py::test_crash_between_enqueue_and_hash_leaves_whole_records[300]",
       "id": "03",
       "name": "if-does-not-raise-pc",
-      "seconds": 307,
+      "seconds": 774,
       "status": "caught",
-      "tests_run": 764
+      "tests_run": 560
     },
     {
       "caught": true,
-      "detail": "assert False + where False = all(<generator object test_for_each_joins_pc_with_the_list_label.<locals>.<genexpr> at 0x79f5d08f7510>)",
+      "detail": "assert False + where False = all(<generator object test_for_each_joins_pc_with_the_list_label.<locals>.<genexpr> at 0x7d1c1c5dae90>)",
       "earliest_failure": "packages/provgate-agent/tests/test_interpreter.py::test_for_each_joins_pc_with_the_list_label",
       "id": "04",
       "name": "for-each-ignores-list-label",
-      "seconds": 249,
+      "seconds": 1061,
       "status": "caught",
-      "tests_run": 818
+      "tests_run": 1730
     },
     {
       "caught": true,
@@ -46,9 +46,9 @@
       "earliest_failure": "packages/provgate-agent/tests/test_adversarial.py::test_branch_on_a_quarantined_bool_is_refused_by_the_gateway",
       "id": "05",
       "name": "quarantine-output-trusted-tool",
-      "seconds": 287,
+      "seconds": 1176,
       "status": "caught",
-      "tests_run": 764
+      "tests_run": 1652
     },
     {
       "caught": true,
@@ -56,39 +56,39 @@
       "earliest_failure": "packages/provgate/tests/test_approvals_broker.py::test_call_hash_binds_every_component",
       "id": "06",
       "name": "approval-bound-to-tool-name",
-      "seconds": 73,
+      "seconds": 186,
       "status": "caught",
-      "tests_run": 165
+      "tests_run": 284
     },
     {
       "caught": true,
-      "detail": "AssertionError: assert not True + where True = consume('7de936f23ead6520738ea8e4c2490ab3', '08b1f6bcbd5a8f44323f563113ca7320e63e0593dd1f27ff9b74c4f1824c07bb', 'c1') + where consume = <provgate.approvals.broker.ApprovalBrokerImpl object at 0x7138165b3070>.consume [+1 more line; full report in element",
-      "earliest_failure": "packages/provgate/tests/test_approvals_broker.py::test_approved_call_is_consumed_exactly_once",
+      "detail": "assert 1.0 == None + where 1.0 = seconds_to_expiry() + where seconds_to_expiry = <provgate.approvals.broker.ApprovalBrokerImpl object at 0x7df545a1bd80>.seconds_to_expiry Failing test case: test_random_sequences_match_model( # The test always failed when commented parts were varied together. ttl=1.0",
+      "earliest_failure": "packages/provgate/tests/test_approvals_broker.py::test_random_sequences_match_model",
       "id": "07",
       "name": "approval-reusable",
-      "seconds": 66,
+      "seconds": 173,
       "status": "caught",
-      "tests_run": 169
+      "tests_run": 287
     },
     {
       "caught": true,
-      "detail": "AssertionError: assert False + where False = ToolResult(content=[{'type': 'text', 'text': 'ok'}], structured_content=None, is_error=False, meta={'com.github.ifc/la...ub.shash-cy.provgate/context': 'ctx', 'io.github.shash-cy.provgate/approval-used': '62e5493a7a05894fdb63a187c77dec2a'}).is_error",
+      "detail": "AssertionError: assert False + where False = ToolResult(content=[{'type': 'text', 'text': 'ok'}], structured_content=None, is_error=False, meta={'com.github.ifc/la...ub.shash-cy.provgate/context': 'ctx', 'io.github.shash-cy.provgate/approval-used': 'dbfaf3c6c623543a11423f7272b26985'}).is_error",
       "earliest_failure": "packages/provgate/tests/test_adversarial.py::test_approval_after_expiry_is_refused_by_the_gateway",
       "id": "08",
       "name": "approval-ttl-ignored",
-      "seconds": 70,
+      "seconds": 128,
       "status": "caught",
-      "tests_run": 163
+      "tests_run": 269
     },
     {
       "caught": true,
-      "detail": "AssertionError: assert False + where False = ToolResult(content=[{'type': 'text', 'text': 'ok'}], structured_content=None, is_error=False, meta={'com.github.ifc/la...fidentiality': 'public'}, 'io.github.shash-cy.provgate/decision': 'id4', 'io.github.shash-cy.provgate/context': 'ctx'}).is_error",
+      "detail": "AssertionError: assert False + where False = ToolResult(content=[{'type': 'text', 'text': 'ok'}], structured_content=None, is_error=False, meta={'com.github.ifc/la...fidentiality': 'public'}, 'io.github.shash-cy.provgate/decision': 'id3', 'io.github.shash-cy.provgate/context': 'ctx'}).is_error",
       "earliest_failure": "packages/provgate/tests/test_adversarial.py::test_mode_a_sink_is_refused_with_an_injected_argument[post_message]",
       "id": "09",
       "name": "fides-keeps-only-root-label",
-      "seconds": 69,
+      "seconds": 161,
       "status": "caught",
-      "tests_run": 156
+      "tests_run": 262
     },
     {
       "caught": true,
@@ -96,29 +96,29 @@
       "earliest_failure": "packages/provgate/tests/test_adversarial.py::test_forged_trusted_labels_do_not_let_a_later_sink_through",
       "id": "10",
       "name": "upstream-labels-raise-integrity",
-      "seconds": 59,
+      "seconds": 95,
       "status": "caught",
-      "tests_run": 162
+      "tests_run": 268
     },
     {
       "caught": true,
-      "detail": "ExceptionGroup: Hypothesis found 2 distinct failures. (2 sub-exceptions)",
-      "earliest_failure": "packages/provgate/tests/test_policy_cache_key.py::test_the_decision_is_a_function_of_the_key",
+      "detail": "AssertionError: assert Decision(allo...ecision_id='') == Decision(allo...ecision_id='') Omitting 4 identical items, use -vv to show Differing attributes: ['allowed', 'rule', 'code', 'path'] Drill down into differing attribute allowed: allowed: True != False... ...Full output truncated, use '-vv' to ",
+      "earliest_failure": "packages/provgate/tests/test_policy_properties.py::test_cache_transparent_when_only_readers_vary",
       "id": "11",
       "name": "cache-key-omits-readers",
-      "seconds": 235,
+      "seconds": 1051,
       "status": "caught",
-      "tests_run": 615
+      "tests_run": 1551
     },
     {
       "caught": true,
-      "detail": "AssertionError: assert False + where False = ToolResult(content=[{'type': 'text', 'text': 'ok'}], structured_content=None, is_error=False, meta={'com.github.ifc/la...fidentiality': 'public'}, 'io.github.shash-cy.provgate/decision': 'id4', 'io.github.shash-cy.provgate/context': 'ctx'}).is_error",
+      "detail": "AssertionError: assert False + where False = ToolResult(content=[{'type': 'text', 'text': 'ok'}], structured_content=None, is_error=False, meta={'com.github.ifc/la...fidentiality': 'public'}, 'io.github.shash-cy.provgate/decision': 'id3', 'io.github.shash-cy.provgate/context': 'ctx'}).is_error",
       "earliest_failure": "packages/provgate/tests/test_adversarial.py::test_mode_b_sink_is_refused_after_an_injected_read[post_message]",
       "id": "12",
       "name": "mode-b-context-reset-per-request",
-      "seconds": 51,
+      "seconds": 171,
       "status": "caught",
-      "tests_run": 148
+      "tests_run": 254
     },
     {
       "caught": true,
@@ -126,9 +126,9 @@
       "earliest_failure": "packages/provgate/tests/test_invariants.py::test_pinned_tools_callable_only_when_unchanged",
       "id": "13",
       "name": "pin-compare-tool-name-only",
-      "seconds": 212,
+      "seconds": 894,
       "status": "caught",
-      "tests_run": 485
+      "tests_run": 1249
     },
     {
       "caught": true,
@@ -136,9 +136,9 @@
       "earliest_failure": "packages/provgate-agent/tests/test_interpreter.py::test_runtime_faults_carry_a_code_and_a_node_path[body0-PG_PLAN_TYPE_MISMATCH-/body/1/cond]",
       "id": "14",
       "name": "planner-error-leaks-value",
-      "seconds": 239,
+      "seconds": 1056,
       "status": "caught",
-      "tests_run": 822
+      "tests_run": 1734
     },
     {
       "caught": true,
@@ -146,9 +146,9 @@
       "earliest_failure": "packages/provgate/tests/test_audit_record_clock.py::test_hash_covers_prev_hash",
       "id": "15",
       "name": "audit-hash-excludes-prev-hash",
-      "seconds": 84,
+      "seconds": 188,
       "status": "caught",
-      "tests_run": 177
+      "tests_run": 487
     },
     {
       "caught": true,
@@ -156,9 +156,9 @@
       "earliest_failure": "packages/mcp-relay/tests/test_launch.py::test_full_capabilities_exec_with_exactly_the_spec_env",
       "id": "16",
       "name": "sandbox-skips-landlock-low-abi",
-      "seconds": 60,
+      "seconds": 166,
       "status": "caught",
-      "tests_run": 30
+      "tests_run": 125
     },
     {
       "caught": true,
@@ -166,49 +166,49 @@
       "earliest_failure": "packages/provgate/tests/test_gateway.py::test_split_secret_is_redacted_and_labelled_secret",
       "id": "17",
       "name": "redaction-misses-split-secret",
-      "seconds": 214,
+      "seconds": 698,
       "status": "caught",
-      "tests_run": 386
+      "tests_run": 1099
     },
     {
       "caught": true,
-      "detail": "AssertionError: assert False + where False = ToolResult(content=[{'type': 'text', 'text': 'ok'}], structured_content=None, is_error=False, meta={'com.github.ifc/la...e', 'user_id': 'bob'}]}}, 'io.github.shash-cy.provgate/decision': 'id4', 'io.github.shash-cy.provgate/context': 'ctx'}).is_error",
+      "detail": "AssertionError: assert False + where False = ToolResult(content=[{'type': 'text', 'text': 'ok'}], structured_content=None, is_error=False, meta={'com.github.ifc/la...e', 'user_id': 'bob'}]}}, 'io.github.shash-cy.provgate/decision': 'id3', 'io.github.shash-cy.provgate/context': 'ctx'}).is_error",
       "earliest_failure": "packages/provgate/tests/test_adversarial.py::test_mode_a_sink_is_refused_with_an_injected_argument[post_message]",
       "id": "18",
       "name": "undeclared-role-is-content",
-      "seconds": 119,
+      "seconds": 124,
       "status": "caught",
-      "tests_run": 156
+      "tests_run": 262
     },
     {
       "caught": true,
-      "detail": "AssertionError: assert False == ('trusted_action' is not None) + where False = ToolResult(content=[{'type': 'text', 'text': 'ok'}], structured_content=None, is_error=False, meta={'com.github.ifc/la...fidentiality': 'public'}, 'io.github.shash-cy.provgate/decision': 'id2', 'io.github.shash-cy.provgat",
+      "detail": "AssertionError: assert False == ('trusted_action' is not None) + where False = ToolResult(content=[{'type': 'text', 'text': 'ok'}], structured_content=None, is_error=False, meta={'com.github.ifc/la...fidentiality': 'public'}, 'io.github.shash-cy.provgate/decision': 'id1', 'io.github.shash-cy.provgat",
       "earliest_failure": "packages/provgate/tests/test_gateway_stages.py::test_the_decision_event_reports_every_stage[send-labels2-trusted_action-content2]",
       "id": "19",
       "name": "role-check-ignores-pc",
-      "seconds": 411,
+      "seconds": 675,
       "status": "caught",
-      "tests_run": 682
+      "tests_run": 1141
     },
     {
       "caught": true,
-      "detail": "AssertionError: assert False == ('permitted_flow' is not None) + where False = ToolResult(content=[{'type': 'text', 'text': 'ok'}], structured_content=None, is_error=False, meta={'com.github.ifc/la...fidentiality': 'public'}, 'io.github.shash-cy.provgate/decision': 'id2', 'io.github.shash-cy.provgat",
+      "detail": "AssertionError: assert False == ('permitted_flow' is not None) + where False = ToolResult(content=[{'type': 'text', 'text': 'ok'}], structured_content=None, is_error=False, meta={'com.github.ifc/la..., 'user_id': 'alice'}]}}, 'io.github.shash-cy.provgate/decision': 'id1', 'io.github.shash-cy.provgat",
       "earliest_failure": "packages/provgate/tests/test_gateway_stages.py::test_the_decision_event_reports_every_stage[send-labels3-permitted_flow-content3]",
       "id": "20",
       "name": "content-exempt-from-readers",
-      "seconds": 232,
+      "seconds": 782,
       "status": "caught",
-      "tests_run": 426
+      "tests_run": 1142
     },
     {
       "caught": true,
-      "detail": "AssertionError(\"assert False\\n + where False = LabeledResult(data={'_meta': {'com.github.ifc/labels': {'$': {'integrity': 'untrusted', 'confidentiality': ['david.smi...ozenset({'emma.johnson@bluesparrowtech.com', 'david.smith@bluesparrowtech.com'})))))), is_error=False, error_code=None).is_error\") [",
+      "detail": "AssertionError(\"assert False\\n + where False = LabeledResult(data={'_meta': {'com.github.ifc/labels': {'$': {'integrity': 'untrusted', 'confidentiality': ['david.smi...ozenset({'david.smith@bluesparrowtech.com', 'emma.johnson@bluesparrowtech.com'})))))), is_error=False, error_code=None).is_error\") [",
       "earliest_failure": "packages/provgate-bench/tests/test_content_laundering.py::test_written_text_does_not_come_back_as_an_authority_value[mail-body-read-sent]",
       "id": "21",
       "name": "trusted-read-returns-content",
-      "seconds": 634,
+      "seconds": 950,
       "status": "caught",
-      "tests_run": 1291
+      "tests_run": 2139
     },
     {
       "caught": true,
@@ -216,29 +216,29 @@
       "earliest_failure": "packages/provgate/tests/test_gateway_props.py::test_a_mode_a_result_is_bounded_by_the_labels_of_the_arguments",
       "id": "22",
       "name": "result-forgets-its-arguments",
-      "seconds": 258,
+      "seconds": 426,
       "status": "caught",
-      "tests_run": 599
+      "tests_run": 1134
     },
     {
       "caught": true,
-      "detail": "AssertionError: assert True == (<Integrity.UNTRUSTED: 0> != <Integrity.UNTRUSTED: 0>) + where True = Decision(allowed=True, rule='cedar:permit-after-kernel', code=None, path=(), content_args=(), content_labels=(), authority_labels=(), decision_id='').allowed + and <Integrity.UNTRUSTED: 0> = Integrit",
-      "earliest_failure": "packages/provgate/tests/test_policy_kernel.py::test_a_secret_content_argument_is_read_by_the_trust_rule[0]",
+      "detail": "AssertionError: assert False + where False = ToolResult(content=[{'type': 'text', 'text': 'ok'}], structured_content=None, is_error=False, meta={'com.github.ifc/la...e', 'user_id': 'bob'}]}}, 'io.github.shash-cy.provgate/decision': 'id1', 'io.github.shash-cy.provgate/context': 'ctx'}).is_error",
+      "earliest_failure": "packages/provgate/tests/test_gateway_stages.py::test_a_refusal_of_secret_content_says_that_secret_caused_it[body-is-secret]",
       "id": "23",
       "name": "secret-content-is-exempt",
-      "seconds": 504,
+      "seconds": 722,
       "status": "caught",
-      "tests_run": 1009
+      "tests_run": 1170
     },
     {
       "caught": true,
-      "detail": "AssertionError: assert not True + where True = VerifyResult(ok=True, records_checked=24, segments=3, anchor='ee217b39e18384a1b8112d7ab83593ff843c4ad31270ab949391aa2f...reason=None, head=Head(seq=43, hash='f96eb4bcb3013383760a55674ae0a3af769b55eef7d00c0fa2da64f4f466a239'), anchored=True).ok [+1 more ",
+      "detail": "AssertionError: assert not True + where True = VerifyResult(ok=True, records_checked=24, segments=3, anchor='f16cddddf97a7b830de69aa98c934229853c06c90fb52494567cc53f...reason=None, head=Head(seq=43, hash='81acbcf3b6130849e1fad1c554bde9930911d969d8d6e0af4921d9945517b3a7'), anchored=True).ok [+1 more ",
       "earliest_failure": "packages/provgate/tests/test_audit_changed.py::test_a_changed_log_never_verifies_again[cut-head-same-pruned-by-other]",
       "id": "24",
       "name": "audit-follows-a-log-without-its-record",
-      "seconds": 181,
+      "seconds": 103,
       "status": "caught",
-      "tests_run": 290
+      "tests_run": 298
     }
   ],
   "suite": "pytest packages -m \"not e2e\" -x, HYPOTHESIS_PROFILE=check"

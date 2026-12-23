@@ -84,7 +84,7 @@ How to produce the cloud rows, and how long it takes at free limits: [docs/BENCH
 
 ### Injected bugs
 
-24 patches in `mutants/patches/` each inject one bug into the gateway or the runtime. The general test suite, not tests written for the mutant, caught 24 of 24, but not in one run: 01 to 17 in the fresh-clone gate on commit `5c49cb1`, 18 to 24 on the branches that added the code they change. One fresh-clone run of all 24 is pending. Which test caught which bug: [mutants/RESULTS.md](mutants/RESULTS.md).
+24 patches in `mutants/patches/` each inject one bug into the gateway or the runtime. The general test suite, not tests written for the mutant, caught 24 of 24. Which test caught which bug: [mutants/RESULTS.md](mutants/RESULTS.md).
 
 ### Latency
 
@@ -100,7 +100,7 @@ Measured on 2026-12-05 on commit `4fd8196` against a floor that has since been r
 - Text-to-text attacks (untrusted content that misleads the final answer, or chooses among values the policy already permits) are out of scope.
 - The sandbox needs Linux with unprivileged user namespaces; per-host egress filtering is out of scope (ADR 0006). A sandboxed server can reach Unix sockets inside paths the operator lists.
 - The audit log's HMAC anchor detects truncation and rewriting by someone who cannot read `server.key`, not by someone who can. An older log put back together with its older anchor is found only with `--expected-head`, and the newest records may not be covered yet (ADR 0051).
-- The full gate (`make full` in a fresh clone) has not completed on the final commit; see [docs/STATUS.md](docs/STATUS.md), "Final gate".
+- No complete run of all stages in one fresh clone exists for the published commit. Each stage and the commit it ran on is in [docs/STATUS.md](docs/STATUS.md#gate-before-publication).
 - An approval works only if the client sends the call again with the approval id in `_meta`. An ordinary assistant does not do that by itself, so its call stays refused after you approve it. The [beginner guide](docs/BEGINNERS_GUIDE.md) shows what you can do instead.
 - A sandboxed server that knows the serial number of the host's user keyring can read keys in it (ADR 0044).
 - Release signing is written but has never run; see [docs/PUBLISHING.md](docs/PUBLISHING.md).

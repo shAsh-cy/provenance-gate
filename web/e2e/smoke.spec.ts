@@ -227,7 +227,7 @@ test("Tab alone reaches every control of Replay, and each shows its focus", asyn
     if (!at.marked) unmarked.push(at.name);
   }
   expect(unmarked).toEqual([]);
-  for (const name of [/^Replay$/, /^Minimal$/, /Dark/, /^A file orders/, /^Scripted/, /^Plans ahead$/, /^Ordinary agent$/, /^Read all of it$/, /^You ask$/, /stopped$/, /^Decision$/, /^The plan$/, /names in the code$/, /^Step back$/, /^Play$/, /^Replay position$/, /^How the gate was tested/])
+  for (const name of [/^Replay$/, /^Minimal$/, /Dark/, /^A shared file asks/, /^Scripted/, /^Plans ahead$/, /^Ordinary agent$/, /^Read all of it$/, /^You ask$/, /stopped$/, /^Decision$/, /^The plan$/, /names in the code$/, /^Step back$/, /^Play$/, /^Replay position$/, /^How the gate was tested/])
     expect(reached.filter((r) => name.test(r)).length, `${String(name)} in ${reached.join(" | ")}`).toBeGreaterThan(0);
 });
 

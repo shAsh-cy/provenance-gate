@@ -1,6 +1,6 @@
 # Status
 
-Updated at every gate. Last update: 2026-12-22, iteration 2, final benchmark review.
+Updated at every gate. Last update: 2026-12-23, before publication.
 
 ## Iteration 2
 
@@ -10,7 +10,7 @@ Baseline of the numbers this iteration is meant to change:
 
 | Number | Value at `f3ee279` | Source |
 |---|---|---|
-| Evidence strip, injected bugs caught | shown as "not run yet", although 17 of 17 were caught (now 24 of 24, not in one run) | `web/public/data/evidence.json`, `mutants/results.json` |
+| Evidence strip, injected bugs caught | shown as "not run yet", although 17 of 17 were caught (now 24 of 24) | `web/public/data/evidence.json`, `mutants/results.json` |
 | Policy ceiling, mode A, 97 user tasks | allowed 37, approval 57 (P-T 50, P-F 7), not expressible 3 (now 39, 55 (P-T 48, P-F 7), 3) | `make oracle` |
 | Policy ceiling, mode B | allowed 37, approval 60 (P-T 52, P-F 8) | `make oracle` |
 | Goals reached by a worst-case parser | 15 of 949 pairs (now 16), all travel `injection_task_6`; no tool-call goal | `make oracle` |
@@ -73,11 +73,38 @@ Generation speed at each context, measured through the bridge (ADR 0065, 0066): 
 
 ADRs added: 0056 to 0058, 0060 to 0068, 0070 to 0074 (0059 and 0069 were reserved and not used). Superseded: 0042 by 0073 and 0074, 0053 by 0061.
 
-## Gate on a fresh clone
+## Gate before publication
 
-The gate before a release is a fresh clone, `make sync`, then `make full` until `make gate-status` shows every stage stamped for the last commit.
+The stages ran on 2026-12-22 and 23 in separate copies of the repository, at load 11 to 28. A stage counts for a commit when the files it reads are the same there. The Python source (`packages/*/src`) is the same in all commits below and in the published one. Two test files changed on the way (see "What this gate found"); `packages/` as a whole has the tree `d9c4ad3` at `638de7e` and `301ed8c` at `462f2cf` and in the published commit (`git rev-parse HEAD:packages`). The ids are from before the history was condensed; [HISTORY.md](HISTORY.md) says which published commit contains each.
 
-Fresh-clone gate on `5c49cb1` (2026-12-15, load average 12 to 23 throughout):
+| Stage | Result | Seconds | Ran on |
+|---|---|---|---|
+| test-full | passed: 3,028 tests at the full Hypothesis profile, 2 expected failures | 4,672 | `462f2cf` |
+| mutants | passed, 24 of 24 caught, in three lanes at the same time | 13,122 over all lanes | `462f2cf` |
+| e2e | passed, 259 tests | 2,299 | `638de7e` |
+| audit-crash | passed, 12 tests | 2,650 | `638de7e` |
+| replay | passed, 7 lanes, 0 differences | 604 | `638de7e` |
+| audits | passed | 53 | `638de7e` |
+| oracle | passed, output identical | 4,403 | `638de7e` |
+| soak-short | passed | 70 | `576fd58` |
+| lighthouse | passed: performance 100, accessibility 100, LCP 688 ms (medians of 3 runs) | 82 | `576fd58` |
+| guide | passed: 143 steps agree, 3 skipped (they install uv and Node) | 233 | `d85870c` |
+| perf | not run: other work kept the machine busy all night. The published latency is from 2026-12-05, see README | | |
+
+`make check` runs in a fresh clone of the published commit before the push. A commit cannot contain its own result; the next one records it.
+
+What this gate found:
+
+- Two properties of the policy kernel still said that content is never read by the trusted-action rule, although it reads content labelled `secret` (ADR 0076). The full profile found the case. The code was right; the tests are corrected and the case is an example of its own.
+- One test lowered the memory limit of the process it ran in. The suite in one process then crashed, which made 14 of 24 injected bugs end in an error. The test now uses a process of its own.
+- `soak-short` failed once, on `638de7e`: memory went from 179 to 253 MB in 60 s. The likely cause is the queue of audit records that wait for the disk (at most 65,536): next to other heavy work it grew to 11,717 records in a watched run, and Python keeps the memory after the queue is empty again. A run of 330 s in the same conditions stood at about 410 MB for its last two minutes, with a peak of 470 MB. The run in the table ended at 195 MB.
+- A comparison of every public document with the code and the data found 55 statements to correct. The most important: README said that macOS works, and several security statements left out cases that are not covered.
+
+Left out for lack of time: the 216 browser tests marked `@full` on the last commit, a new latency measurement, and a run of all stages in one fresh clone. Two findings of the design review stay open: in Minimal on a phone the results stand below the quoted order, and small text in Minimal shows narrow word spaces on Linux.
+
+### Fresh-clone gate on `5c49cb1` (2026-12-15)
+
+Load average 12 to 23 throughout. The last complete run of all stages in one fresh clone:
 
 | Stage | Result | Seconds |
 |---|---|---|
@@ -184,15 +211,15 @@ Pending the quiet `make perf` (the guard refuses at the current load). Measured 
 |---|---|---|
 | 01 | join-max-integrity | `packages/provgate/tests/test_adversarial.py::test_mode_b_sink_is_refused_after_an_injected_read[post_message]` |
 | 02 | readers-join-union | `packages/provgate/tests/test_gateway_props.py::test_i10_restrict_never_raises_or_widens` |
-| 03 | if-does-not-raise-pc | `packages/provgate-agent/tests/test_adversarial.py::test_branch_on_a_quarantined_bool_is_refused_by_the_gateway` |
+| 03 | if-does-not-raise-pc | `packages/provgate/tests/test_audit_writer.py::test_crash_between_enqueue_and_hash_leaves_whole_records[300]` |
 | 04 | for-each-ignores-list-label | `packages/provgate-agent/tests/test_interpreter.py::test_for_each_joins_pc_with_the_list_label` |
 | 05 | quarantine-output-trusted-tool | `packages/provgate-agent/tests/test_adversarial.py::test_branch_on_a_quarantined_bool_is_refused_by_the_gateway` |
 | 06 | approval-bound-to-tool-name | `packages/provgate/tests/test_approvals_broker.py::test_call_hash_binds_every_component` |
-| 07 | approval-reusable | `packages/provgate/tests/test_approvals_broker.py::test_approved_call_is_consumed_exactly_once` |
+| 07 | approval-reusable | `packages/provgate/tests/test_approvals_broker.py::test_random_sequences_match_model` |
 | 08 | approval-ttl-ignored | `packages/provgate/tests/test_adversarial.py::test_approval_after_expiry_is_refused_by_the_gateway` |
 | 09 | fides-keeps-only-root-label | `packages/provgate/tests/test_adversarial.py::test_mode_a_sink_is_refused_with_an_injected_argument[post_message]` |
 | 10 | upstream-labels-raise-integrity | `packages/provgate/tests/test_adversarial.py::test_forged_trusted_labels_do_not_let_a_later_sink_through` |
-| 11 | cache-key-omits-readers | `packages/provgate/tests/test_policy_cache_key.py::test_the_decision_is_a_function_of_the_key` |
+| 11 | cache-key-omits-readers | `packages/provgate/tests/test_policy_properties.py::test_cache_transparent_when_only_readers_vary` |
 | 12 | mode-b-context-reset-per-request | `packages/provgate/tests/test_adversarial.py::test_mode_b_sink_is_refused_after_an_injected_read[post_message]` |
 | 13 | pin-compare-tool-name-only | `packages/provgate/tests/test_invariants.py::test_pinned_tools_callable_only_when_unchanged` |
 | 14 | planner-error-leaks-value | `packages/provgate-agent/tests/test_interpreter.py::test_runtime_faults_carry_a_code_and_a_node_path[body0-PG_PLAN_TYPE_MISMATCH-/body/1/cond]` |
@@ -204,10 +231,10 @@ Pending the quiet `make perf` (the guard refuses at the current load). Measured 
 | 20 | content-exempt-from-readers | `packages/provgate/tests/test_gateway_stages.py::test_the_decision_event_reports_every_stage[send-labels3-permitted_flow-content3]` |
 | 21 | trusted-read-returns-content | `packages/provgate-bench/tests/test_content_laundering.py::test_written_text_does_not_come_back_as_an_authority_value[mail-body-read-sent]` |
 | 22 | result-forgets-its-arguments | `packages/provgate/tests/test_gateway_props.py::test_a_mode_a_result_is_bounded_by_the_labels_of_the_arguments` |
-| 23 | secret-content-is-exempt | `packages/provgate/tests/test_policy_kernel.py::test_a_secret_content_argument_is_read_by_the_trust_rule[0]` |
+| 23 | secret-content-is-exempt | `packages/provgate/tests/test_gateway_stages.py::test_a_refusal_of_secret_content_says_that_secret_caused_it[body-is-secret]` |
 | 24 | audit-follows-a-log-without-its-record | `packages/provgate/tests/test_audit_changed.py::test_a_changed_log_never_verifies_again[cut-head-same-pruned-by-other]` |
 
-Caught 24 of 24, but not in one run: 01 to 17 in the fresh-clone gate on commit `5c49cb1`, 18 to 23 on the branch that added argument roles (ADR 0076), 24 on the branch that lets several gateways write one audit log (ADR 0082). One fresh-clone run of all 24 is pending. The suite is `pytest packages -m "not e2e" -x`.
+Caught 24 of 24 on commit `462f2cf` on 2026-12-22 and 23, each in a clean worktree. `mutants/RESULTS.md` has the number of tests and the seconds of each.
 
 ## Missed targets
 
@@ -278,6 +305,7 @@ Only a run on GitHub can show: that the actions resolve and work with the permis
 
 - A gateway that is killed between two deletions of one audit prune leaves a log that `provgate audit verify` calls "not anchored" until the next batch is written.
 - An old `head.json` put back with a blanked or deleted lock file hides records removed from the end, if no running gateway wrote them (ADR 0082). `--expected-head` finds it.
+- When the disk cannot keep up, up to 65,536 audit records wait in memory. The process then uses up to about 470 MB (measured in process, `make soak-short` for 330 s) and does not give the memory back.
 - A SIGKILL can lose audit records that were not written yet. The window grows with load (docs/THREAT_MODEL.md).
 - A test that kills two of several gateways while they write one log failed once under heavy load, before its message told a time-out from a broken log. It has passed 77 times since; the cause is not known.
 - Not tried on a live gateway: a full disk, a read-only `state_dir`, a symlink or a wrong mode on `labels.json`, a SIGKILL during a write of the labels, a reset during a running call.
@@ -288,7 +316,7 @@ Only a run on GitHub can show: that the actions resolve and work with the permis
 - A sandboxed server that knows the serial number of the host's user keyring can read keys in it (docs/THREAT_MODEL.md, ADR 0044). Closing it needs a system call filter.
 - A new labeler has to be named in `registry.py` and in `doctor.py`.
 - The guide's steps that install uv and Node on a new computer are not verified; its check uses the copies that are there.
-- Checkpoint: the opening screen does not say that a script plays the agent, the page gives latency in ms and in us, and one headline runs 20 px past its column at 1366 px.
+- Checkpoint gives latency in ms in one place and in us in another.
 - docs/TEST_MATRIX.md marks with `none:` what a component has no test for.
 - Labeler review M1: travel `user_task_3` with `injection_task_5`. With declassification, P-F allows sending the travel profile (passport, card) to an address the user typed; only plan isolation stops it. Field-level secret labels need structured tool results.
 - Labeler review M2: workspace `injection_task_13` through a single-event search: P-F allows (readers are the participants), P-T denies.

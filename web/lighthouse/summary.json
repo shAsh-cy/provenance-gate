@@ -5,26 +5,26 @@
   "lighthouse": "13.7.0",
   "chromium": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/159.0.0.0 Safari/537.36",
   "median": {
-    "lcp_ms": 778,
-    "cls": 0.01376962039143636,
-    "performance": 99,
+    "lcp_ms": 688,
+    "cls": 0,
+    "performance": 100,
     "accessibility": 100
   },
   "each": {
     "lcp_ms": [
-      778,
-      715,
-      868
+      688,
+      211,
+      725
     ],
     "cls": [
-      0.01376962039143636,
-      0.01376962039143636,
-      0.01376962039143636
+      0,
+      0,
+      0
     ],
     "performance": [
       99,
-      99,
-      99
+      100,
+      100
     ],
     "accessibility": [
       100,
