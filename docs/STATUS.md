@@ -120,6 +120,8 @@ The initial complete run on GitHub's machines (2026-12-23, commit `9c10b50`, wor
 
 In the next run, on `d90a5c6`, guide, e2e and mutants passed. soak-short failed as before, and lighthouse ended with `NO_NAVSTART`: Lighthouse had recorded a trace without the start of the page's navigation. The page had scored 100 in the run before. A kept trace shows that the browser opens the site in a new process, which has to join the trace while the page already loads. The likely cause is that it joined too late. That is not proven: 36 attempts on two or three pairs of busy CPUs did not bring the error back. `scripts/lighthouse.sh` now repeats a run whose trace was not recorded, at most twice, and counts it in the summary. It never repeats a low score or an error that the page can cause.
 
+On `6573e9c` soak-short and lighthouse passed, lighthouse without a repeat. On `66506d4`, which changed no code, the merge gate failed at "the moving gate does little work in a frame": 0.404, and the limit is 0.4. The gate itself had needed less time than in any run before (1.84 ms a frame). The test compared it with a fixed sum of square roots, and the time of that sum went from 9.0 to 4.5 ms between GitHub's machines. The test now compares the gate with 1,200 plain boxes that move, which is work of the same kind. The limit is unchanged, both ways give 0.25 on the build machine, and a gate made slower on purpose fails (0.44).
+
 ### Fresh-clone gate on `5c49cb1` (2026-12-15)
 
 Load average 12 to 23 throughout. The last complete run of all stages in one fresh clone:

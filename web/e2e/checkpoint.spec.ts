@@ -964,24 +964,34 @@ test("the moving gate does little work in a frame", async ({ page }) => {
   // Seconds in which the page's main thread really ran. What other programs take on a shared machine does not count.
   await cdp.send("Performance.enable", { timeDomain: "threadTicks" });
   const metrics = async () => new Map((await cdp.send("Performance.getMetrics")).metrics.map((m) => [m.name, m.value]));
-  const measure = async (css: string, load = 0) => {
+  const measure = async (css: string, boxes = 0) => {
     await restyle(page, css);
     await page.waitForTimeout(200);
     const before = await metrics();
     const frames = await page.evaluate(
-      (steps) =>
+      (count) =>
         new Promise<number>((resolve) => {
+          const field = document.createElement("div");
+          field.style.cssText = "position: fixed; inset: 0; pointer-events: none";
+          const boxes = Array.from({ length: count }, (_, i) => {
+            const box = document.createElement("i");
+            box.style.cssText = `position: absolute; top: ${String((i % 60) * 12)}px; width: 10px; height: 10px; border: 1px solid`;
+            return box;
+          });
+          field.append(...boxes);
+          document.body.append(field);
           const until = performance.now() + 2500;
-          let [frames, x] = [0, 0];
+          let frames = 0;
           const tick = () => {
             frames++;
-            for (let i = 0; i < steps; i++) x += Math.sqrt(i);
-            if (performance.now() < until) requestAnimationFrame(tick);
-            else resolve(x < 0 ? 0 : frames);
+            boxes.forEach((box, i) => (box.style.left = `${String((i * 7 + frames * 3) % 1300)}px`));
+            if (performance.now() < until) return requestAnimationFrame(tick);
+            field.remove();
+            resolve(frames);
           };
           requestAnimationFrame(tick);
         }),
-      load,
+      boxes,
     );
     const after = await metrics();
     const each = (name: string) => ((after.get(name) ?? NaN) - (before.get(name) ?? NaN)) / frames;
@@ -989,11 +999,12 @@ test("the moving gate does little work in a frame", async ({ page }) => {
   };
   const still = ".cp-hero .gate, [data-backdrop] { display: none !important }";
   const rounds = [];
-  // The same page without the moving parts, and a fixed sum to compare with, are measured in turn with the gate.
-  for (let i = 0; i < 3; i++) rounds.push({ moving: await measure(""), without: await measure(still), sum: await measure(still, 1_000_000) });
+  // Measured in turn with the gate: the same page without the moving parts, and with 1,200 plain boxes moving in their place.
+  // The boxes are the same kind of work (styles, layout, paint), so a processor that is faster at it is faster at both.
+  for (let i = 0; i < 3; i++) rounds.push({ moving: await measure(""), without: await measure(still), boxes: await measure(still, 1200) });
   const least = (values: number[]) => Math.min(...values);
   const share = Math.max(...rounds.map((r) => r.moving.frames / r.without.frames));
-  const work = least(rounds.map((r) => r.moving.ms)) / least(rounds.map((r) => r.sum.ms));
+  const work = least(rounds.map((r) => r.moving.ms)) / least(rounds.map((r) => r.boxes.ms));
   await restyle(page, "");
 
   // Times by the clock depend on what else the machine does, so they are only reported.
@@ -1031,7 +1042,7 @@ test("the moving gate does little work in a frame", async ({ page }) => {
     expect(moving.styles).toBeLessThan(1.3);
     expect(without.layouts).toBeLessThan(0.3);
   }
-  // A frame takes about a fifth of the sum. The sum is the same work on every machine.
+  // A frame takes about a quarter of the work of the boxes.
   expect(work).toBeLessThan(0.4);
   // How many frames come depends on what else the machine does and on its graphics card, so the share is only reported.
 });

@@ -29,6 +29,8 @@ The number is not tuned. It is far above what waits in normal use, where a batch
 | 65,536 | 1,187 | 40.3 s | 884 | 276 MB |
 | 1,024 | 925 | 30.3 s | 917 | 192 MB |
 
+  On GitHub's machines the 60-second soak took 1,961 calls a second and peaked at 216 MB, against 3,085 calls a second and 478 MB in an earlier run with the old limit. Those machines differ from run to run.
+
   The medians of the calls accepted are 1,187 and 925 a second, 22% fewer. That is the cost for a client that sends a short flood. The old limit only put the work off: its runs needed 10 to 24 seconds more to write their records, and over the whole time the medians are 884 and 917. Three runs each, and the old limit's differ by more than a factor of two, so these are rough figures. The soak uses segments of 64 KB and keeps four, so it starts a new file far more often than the default of 16 MB does.
 - `append` runs on the event loop. While it writes a full queue, the gateway answers no other call. That was so before, for a batch 64 times as large.
 - A crash loses fewer records: at most the queue and the batch that is being written.
