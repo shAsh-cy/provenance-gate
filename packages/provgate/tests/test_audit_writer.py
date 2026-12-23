@@ -390,8 +390,36 @@ def test_crash_between_enqueue_and_hash_leaves_whole_records(tmp_path: Path, sto
     log.append("context_reset", {"context": "c1"})
     log.close()
     assert verify_dir(tmp_path, KEY).ok
-    reset = [r for r in read_records(tmp_path) if r.kind == AuditKind.CONTEXT_RESET]
-    assert [r.seq for r in reset] == [seqs[-1] + 1 if seqs else 0]
+    kept_or_named_as_pruned(tmp_path, seqs[-1] + 1 if seqs else 0)
+
+
+def kept_or_named_as_pruned(directory: Path, seq: int) -> bool:
+    """The context reset has number ``seq``, or a checkpoint says that it was pruned: when
+    the checkpoint needs a segment of its own, three segments have no room for the one
+    before it. True when the record is there."""
+    records = read_records(directory)
+    found = [r.seq for r in records if r.kind == AuditKind.CONTEXT_RESET]
+    named = [r.body["head_seq"] for r in records if r.kind == AuditKind.CHECKPOINT]
+    assert found == [seq] or (found == [] and max(named) >= seq)
+    return bool(found)
+
+
+def test_a_record_is_only_missing_when_a_checkpoint_says_it_was_pruned(tmp_path: Path) -> None:
+    """A log of many segments, as a killed writer can leave it, opened to keep ``keep``."""
+    kept = {3: set[bool](), 4: set[bool]()}
+    for keep, seen in kept.items():
+        for count in range(203, 210):
+            directory = tmp_path / f"{keep}-{count}"
+            log = AuditLog(directory, config(4096, keep=50), ManualClock(), anchor_key=KEY)
+            for i in range(count):
+                log.append("decision", {"i": i, "pad": "p" * (i % 97)})
+            log.close()
+            log = AuditLog(directory, config(4096, keep), ManualClock(), anchor_key=KEY)
+            log.append("context_reset", {"context": "c1"})
+            log.close()
+            assert verify_dir(directory, KEY).ok
+            seen.add(kept_or_named_as_pruned(directory, count))
+    assert kept == {3: {True, False}, 4: {True}}
 
 
 # ---- keyed head anchor (ADR 0051) ---------------------------------------------------
