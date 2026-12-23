@@ -87,8 +87,8 @@ GENESIS_HEAD = Head(-1, GENESIS)
 SEGMENT_RE = re.compile(r"^audit-(\d{8})\.jsonl$")
 FILE_MODE = 0o600
 DIR_MODE = 0o700
-MAX_QUEUE = 65536
-"""Queued records above which ``append`` flushes synchronously (back-pressure)."""
+MAX_QUEUE = 1024
+"""Queued records at which ``append`` flushes synchronously (back-pressure, ADR 0083)."""
 LOCK_FILE = "lock"
 LOCK_WAIT_SECONDS = 30.0
 """How long another process may keep the log locked without writing anything, for

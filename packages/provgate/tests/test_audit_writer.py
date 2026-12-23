@@ -16,6 +16,7 @@ import stat
 import subprocess
 import sys
 import time
+import tracemalloc
 from collections.abc import Callable
 from pathlib import Path
 
@@ -420,6 +421,42 @@ def test_a_record_is_only_missing_when_a_checkpoint_says_it_was_pruned(tmp_path:
             assert verify_dir(directory, KEY).ok
             seen.add(kept_or_named_as_pruned(directory, count))
     assert kept == {3: {True, False}, 4: {True}}
+
+
+def peak_memory_of_a_flood(directory: Path, count: int) -> int:
+    """The most memory that ``count`` records need when they come without a pause and the
+    writer thread writes all the time. Every record must be on disk in the end."""
+    limits = AuditConfig(segment_bytes=16 * 1024 * 1024, fsync_interval_ms=5)
+    log = AuditLog(directory, limits, ManualClock())
+    tracemalloc.start()
+    try:
+        for i in range(count):
+            log.append("decision", {"i": i, "pad": "p" * 200})
+        log.close()
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    result = verify_dir(directory)
+    assert result.ok, result
+    assert result.records_checked == count
+    return peak
+
+
+def test_a_flood_of_records_needs_no_more_memory_than_a_short_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR 0083: when calls come faster than the disk takes records, ``append`` waits.
+    Six times the records may not need twice the memory."""
+    real = os.fsync
+
+    def slow(fd: int) -> None:
+        time.sleep(0.25)
+        real(fd)
+
+    monkeypatch.setattr(writer.os, "fsync", slow)
+    short = peak_memory_of_a_flood(tmp_path / "short", 2_000)
+    long = peak_memory_of_a_flood(tmp_path / "long", 12_000)
+    assert long < 2 * short, (short, long)
 
 
 # ---- keyed head anchor (ADR 0051) ---------------------------------------------------
