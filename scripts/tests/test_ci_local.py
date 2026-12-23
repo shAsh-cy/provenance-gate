@@ -238,7 +238,7 @@ def test_every_stage_of_make_full_but_perf_has_a_job_that_must_pass() -> None:
         for command, job in commands.items()
         if (found := re.match(r"make full STAGE=(\S+)", command))
     }
-    assert "make check" in commands
+    assert "make -k check" in commands
     assert set(stages) | {"check", "perf"} == {stage.name for stage in ci_local.gate.STAGES}
     may_fail = [job.name for job in jobs if job.spec.get("continue-on-error")]
     assert may_fail == ["perf"]

@@ -50,10 +50,11 @@ KNOWN = tuple(
     re.compile(pattern)
     for pattern in (
         r"uv python install 3\.\d+",
-        r"make (sync|check|web-build|perf-check)",
+        r"make (sync|(-k )?check|web-build|perf-check)",
         r"make full STAGE=[a-z0-9-]+( NOT_HERE=[a-z0-9-]+)?",
         r"cd web && npx playwright install --with-deps chromium",
-        r"cd web && npm ci && npm run build",
+        r"cd web && npm ci && npm run build( -- --base=/[a-z-]+/)?",
+        r"node web/scripts/pages-site\.mjs /[a-z-]+/",
         r"git config core\.hooksPath \.githooks",
         r"cp deploy/cloudflare/_headers web/dist/_headers",
         r"mkdir -p dist",
@@ -67,7 +68,7 @@ character with which a line could hold another command."""
 WORKFLOW_KEYS = frozenset({"name", "on", True, "permissions", "concurrency", "jobs"})
 JOB_KEYS = frozenset(
     {"name", "runs-on", "steps", "needs", "if", "permissions", "outputs", "timeout-minutes"}
-    | {"continue-on-error"}
+    | {"continue-on-error", "environment"}
 )
 STEP_KEYS = frozenset({"run", "name", "id"})
 
