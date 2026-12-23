@@ -784,7 +784,7 @@
     text-wrap: balance;
   }
   .replay__top > .story {
-    margin-top: 0;
+    margin-top: var(--s-2);
   }
   .story__order {
     margin-top: var(--s-2);
@@ -817,6 +817,12 @@
   }
   .endings dd {
     margin: 0;
+  }
+  .endings__room {
+    padding-left: 22px;
+    font-size: var(--text-md);
+    font-weight: 600;
+    overflow-wrap: anywhere;
   }
   .side .reserve {
     display: none;

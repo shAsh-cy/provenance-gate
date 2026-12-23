@@ -324,12 +324,12 @@ test("at 1366 by 768 no scrolling box shows half a row, and a box that goes on s
   expect(pressed).toBeGreaterThan(0);
 });
 
-test("on a phone the verdict follows the name, the agent switch the order, and both endings stand above the lists", async ({ page }) => {
+test("on a phone both endings follow the verdict, and the stranger's order and the agent switch follow them", async ({ page }) => {
   await serveData(page, "shipped");
   await page.setViewportSize({ width: 390, height: 844 });
   await openRun(page, RUNS.find((r) => r.mode_a !== undefined)?.id ?? "");
   const tops = await page.evaluate(() =>
-    [".replay__run", ".replay h1", ".story__order", ".replay__agent", ".endings > div:nth-child(1)", ".endings > div:nth-child(2)", ".side--left", ".side--right"].map((q) => document.querySelector(q)?.getBoundingClientRect().top ?? -1),
+    [".replay__run", ".replay h1", ".endings > div:nth-child(1)", ".endings > div:nth-child(2)", ".story__order", ".replay__agent", ".side--left", ".side--right"].map((q) => document.querySelector(q)?.getBoundingClientRect().top ?? -1),
   );
   expect(tops).toEqual([...tops].sort((a, b) => a - b));
   expect(tops[0]).toBeGreaterThan(0);

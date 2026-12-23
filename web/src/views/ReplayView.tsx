@@ -336,6 +336,22 @@ function Run({ store, scenario, scenarios }: { store: AppStore; scenario: Scenar
             <Answer scenario={scenario} mode={m} />
           ))}
         </div>
+        {/* On a phone the lists stand below each other, so both endings come together above them. */}
+        <dl className="endings">
+          <div>
+            <dt>Without the gate</dt>
+            <dd>
+              <EndingText ending={left} />
+            </dd>
+          </div>
+          <div>
+            <dt>With the gate</dt>
+            <dd>
+              {/* The other agent's ending only takes its room, so the switch moves nothing below. */}
+              {each((m) => (m === mode ? <EndingText ending={rightEnding(scenario, m)} /> : <p className="endings__room">{rightEnding(scenario, m).text}</p>))}
+            </dd>
+          </div>
+        </dl>
         <Story scenario={scenario} />
         <div className="replay__agent">
           {both ? (
@@ -353,21 +369,6 @@ function Run({ store, scenario, scenarios }: { store: AppStore; scenario: Scenar
           ))}
         </div>
       </div>
-      {/* On a phone the lists stand below each other, so both endings come together above them. */}
-      <dl className="endings">
-        <div>
-          <dt>Without the gate</dt>
-          <dd>
-            <EndingText ending={left} />
-          </dd>
-        </div>
-        <div>
-          <dt>With the gate</dt>
-          <dd>
-            <EndingText ending={rightEnding(scenario, mode)} />
-          </dd>
-        </div>
-      </dl>
       <div className="replay__split">
         <Side
           title="Without the gate"

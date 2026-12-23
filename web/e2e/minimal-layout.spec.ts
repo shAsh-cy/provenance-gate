@@ -1,6 +1,7 @@
 // The lines and cues of the Minimal replay: what stands above in a list that
 // opens in its middle, the bars in line with the content, both lists in step,
-// and the lines of the flow clear of its boxes.
+// the result on a phone without scrolling, and the lines of the flow clear of
+// its boxes.
 import { expect, test, type Page } from "@playwright/test";
 import { serveData, shipped } from "./support.ts";
 
@@ -80,6 +81,31 @@ test("the header, the content and the footer keep the same lines, and both lists
     expect(at.left, String(width)).toEqual(at.right);
     expect(at.high, String(width)).toBeLessThanOrEqual(height);
   }
+});
+
+test("on a phone both endings show without scrolling, before the stranger's order in the page as well", async ({ page }) => {
+  await serveData(page, "shipped");
+  await page.setViewportSize({ width: 390, height: 844 });
+  let quoted = 0;
+  for (const { id } of RUNS) {
+    await openRun(page, id);
+    // The story holds what the reader asked and, where a stranger wrote one, the order.
+    const at = await page.evaluate(() => {
+      const [endings, story] = [document.querySelector(".endings"), document.querySelector(".story")];
+      if (endings === null || story === null) return null;
+      return {
+        bottom: endings.getBoundingClientRect().bottom,
+        story: story.getBoundingClientRect().top,
+        before: (endings.compareDocumentPosition(story) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0,
+        order: story.querySelector(".story__order") !== null,
+      };
+    });
+    expect(at?.bottom, id).toBeLessThanOrEqual(844);
+    expect(at?.story, id).toBeGreaterThan(at?.bottom ?? Infinity);
+    expect(at?.before, id).toBe(true);
+    if (at?.order === true) quoted += 1;
+  }
+  expect(quoted).toBeGreaterThan(0);
 });
 
 test("in the flow no line that skips a row runs behind a box it does not join, and the drawing holds all of it", async ({ page }) => {
