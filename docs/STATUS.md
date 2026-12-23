@@ -97,12 +97,12 @@ What this gate found:
 
 - Two properties of the policy kernel still said that content is never read by the trusted-action rule, although it reads content labelled `secret` (ADR 0076). The full profile found the case. The code was right; the tests are corrected and the case is an example of its own.
 - One test lowered the memory limit of the process it ran in. The suite in one process then crashed, which made 14 of 24 injected bugs end in an error. The test now uses a process of its own.
-- `soak-short` fails when calls come faster than the disk takes audit records: on `638de7e` here (179 to 253 MB in 60 s) and on GitHub (208 to 423 MB, peak 478 MB, at 3,085 calls a second). The cause is the queue of records that wait for the disk, at most 65,536. In two runs side by side, memory reached 432 MB with that limit and stayed at 192 MB with a limit of 1,024, which let 26% fewer calls through. The queue is bounded, so this is not a leak without end; a smaller limit is the next change to the gateway. The passing run in the table ended at 195 MB.
+- `soak-short` failed when calls came faster than the disk took audit records: on `638de7e` here (179 to 253 MB in 60 s) and on GitHub (208 to 423 MB, peak 478 MB, at 3,085 calls a second). The queue of waiting records could hold 65,536 of them. It holds 1,024 since 2026-12-23, memory then peaks at 192 MB, and a flood of 30 s gets about 22% fewer calls accepted, a rough figure; the old limit needed 10 to 24 s more to write their records (ADR 0083).
 - In Minimal, the button "More below" hid itself at the end of its list although the keyboard was on it, so the focus was lost. A browser test found it in some runs only. The button now stays until the focus moves on, and a second test holds that in every run. Lighthouse ran before this change.
 - GitHub's machine found a wrong assumption in a test of the audit log (commit `90e5507`): a record written after a crash was not in the log. It was not lost. With `keep_segments` at 3 and a checkpoint that needs a segment of its own, pruning takes the segment with the newest record too, and a checkpoint names it as pruned. That happened at 9 of 48 log lengths tried, and at none with 4 segments; the default is 64. The test now states that rule, and one more test always meets the case.
 - A comparison of every public document with the code and the data found 55 statements to correct. The most important: README said that macOS works, and several security statements left out cases that are not covered.
 
-Left out for lack of time: the 216 browser tests marked `@full` on the last commit, a new latency measurement, and a run of all stages in one fresh clone. Two findings of the design review stay open: in Minimal on a phone the results stand below the quoted order, and small text in Minimal shows narrow word spaces on Linux.
+Left out for lack of time: the 216 browser tests marked `@full` on the last commit, a new latency measurement, and a run of all stages in one fresh clone. One finding of the design review stays open: small text in Minimal shows narrow word spaces on Linux.
 
 ### CI on GitHub
 
@@ -115,10 +115,10 @@ The initial complete run on GitHub's machines (2026-12-23, commit `9c10b50`, wor
 | perf (a short pass, keeps no numbers) | passed |
 | guide | failed: the example demanded a line that only some computers print. Corrected; 143 steps agree here |
 | e2e | failed: 7 of 259. The stage did not build the page that four tests read, and three tests used an access token within the second in which a running gateway does not look for new ones. Corrected; 259 pass here in a fresh clone |
-| soak-short | failed, and fails until the queue of the audit log is smaller (see "What this gate found") |
+| soak-short | failed: the queue of the audit log was too long. Corrected (ADR 0083) |
 | mutants | still running when this was written |
 
-The workflow is therefore red as a whole while its merge gate is green. The runs after this one are on the Actions page of the repository.
+In the next run, on `d90a5c6`, guide, e2e and mutants passed. soak-short failed as before, and lighthouse ended with `NO_NAVSTART`: Lighthouse had recorded a trace without the start of the page's navigation. The page had scored 100 in the run before. A kept trace shows that the browser opens the site in a new process, which has to join the trace while the page already loads. The likely cause is that it joined too late. That is not proven: 36 attempts on two or three pairs of busy CPUs did not bring the error back. `scripts/lighthouse.sh` now repeats a run whose trace was not recorded, at most twice, and counts it in the summary. It never repeats a low score or an error that the page can cause.
 
 ### Fresh-clone gate on `5c49cb1` (2026-12-15)
 
@@ -324,7 +324,7 @@ Only a run on GitHub can show: that the actions resolve and work with the permis
 - A gateway that is killed between two deletions of one audit prune leaves a log that `provgate audit verify` calls "not anchored" until the next batch is written.
 - An old `head.json` put back with a blanked or deleted lock file hides records removed from the end, if no running gateway wrote them (ADR 0082). `--expected-head` finds it.
 - An audit log that keeps only 2 or 3 segments can prune the record it has just written (see "What this gate found").
-- When the disk cannot keep up, up to 65,536 audit records wait in memory. The process then uses up to about 480 MB (the most seen in five runs) and does not give the memory back. `make soak-short` fails for this reason on a fast machine.
+- When the disk cannot keep up, calls wait for it: with 1,024 audit records waiting, the gateway writes them before it answers anything else (ADR 0083).
 - A SIGKILL can lose audit records that were not written yet. The window grows with load (docs/THREAT_MODEL.md).
 - A test that kills two of several gateways while they write one log failed once under heavy load, before its message told a time-out from a broken log. It has passed 77 times since; the cause is not known.
 - Not tried on a live gateway: a full disk, a read-only `state_dir`, a symlink or a wrong mode on `labels.json`, a SIGKILL during a write of the labels, a reset during a running call.

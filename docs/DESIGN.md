@@ -142,7 +142,7 @@ Every command looks at the modes and owners of `state_dir`, of every file and di
 | Approval rate windows | 1024 contexts | LRU |
 | Policy decision cache | `policy.cache_size` (config) | LRU |
 | Compiled sink table | 1024 sinks | LRU |
-| Audit write queue | 65,536 records, not yet numbered or hashed (ADR 0062, 0082) | `append` flushes synchronously when full |
+| Audit write queue | 1,024 records, not yet numbered or hashed (ADR 0062, 0082, 0083) | `append` flushes synchronously when full |
 | Event bus subscriber queues | 256 events, 16 subscribers | oldest event dropped and counted; a 17th subscriber gets 503 |
 | Label tables for in-flight results | one per request | dropped when the response is sent |
 | Bench record cache | on disk, explicit | never pruned silently |
