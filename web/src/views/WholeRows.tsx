@@ -62,8 +62,11 @@ export function WholeRows({ className, box, above, children }: { className: stri
       const { top, bottom } = el.getBoundingClientRect();
       const rows = el.scrollHeight <= el.clientHeight + 1 ? [] : rowsOf(el);
       const end = lastWhole(rows, bottom);
-      button.hidden = end === null;
+      // A button that goes while the keyboard is on it would take the focus with it, so it waits until the focus moves on.
+      const kept = end === null && button.matches(":focus-visible");
+      button.hidden = end === null && !kept;
       if (end !== null) button.style.top = `${String(end - top)}px`;
+      else if (kept) button.style.top = `${String(el.clientHeight - CUE)}px`;
       const upper = over.current;
       if (upper === null || above === undefined) return;
       const start = firstWhole(rows, top);
@@ -78,6 +81,7 @@ export function WholeRows({ className, box, above, children }: { className: stri
     el.addEventListener("scroll", measure, { signal, passive: true });
     // A fold inside opens without a new render. Its event does not bubble.
     el.addEventListener("toggle", measure, { signal, capture: true });
+    button.addEventListener("blur", measure, { signal });
     const size = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
     size?.observe(el);
     // The rows can grow in a box of the same size, for example when a font arrives.

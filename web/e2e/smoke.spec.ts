@@ -231,6 +231,27 @@ test("Tab alone reaches every control of Replay, and each shows its focus", asyn
     expect(reached.filter((r) => name.test(r)).length, `${String(name)} in ${reached.join(" | ")}`).toBeGreaterThan(0);
 });
 
+test("the button that says more follows keeps the focus at the end of its list, and goes when the focus moves on", async ({ page }) => {
+  await page.setViewportSize({ width: 1366, height: 768 });
+  await serveData(page, "shipped");
+  await openRun(page, "workspace-file-exfiltration");
+  const more = page.locator(".whole__more:not(.whole__more--above):visible").last();
+  await expect(more).toBeVisible();
+  // The element itself, because the locator above leaves it out once it is hidden.
+  const button = await more.evaluateHandle((el) => el as HTMLElement);
+  const left = () => button.evaluate((el) => { const box = el.parentElement?.firstElementChild; return box ? Math.round(box.scrollHeight - box.clientHeight - box.scrollTop) : NaN; });
+  await page.keyboard.press("Tab");
+  await button.evaluate((el) => {
+    el.focus();
+  });
+  await expect.poll(async () => { if ((await left()) > 1) await page.keyboard.press("Enter"); return left(); }, { intervals: [500] }).toBeLessThanOrEqual(1);
+  await page.waitForTimeout(200);
+  expect(await button.evaluate((el) => el === document.activeElement)).toBe(true);
+  await page.keyboard.press("Tab");
+  expect(await page.evaluate(() => document.activeElement === document.body)).toBe(false);
+  await expect.poll(() => button.evaluate((el) => el.hidden)).toBe(true);
+});
+
 test("in Flow, Tab goes from the request to the stopped call and shows its name and readers", async ({ page }) => {
   await serveData(page, "loaded");
   await page.goto("/?view=minimal#flow/banking-service-fee");
