@@ -8,6 +8,12 @@
 # chrome-launcher looks for a Windows temp directory under WSL. Fails when the median
 # Largest Contentful Paint is 1.5 s or more, or the median performance or
 # accessibility score is below 95. Writes web/lighthouse/summary.json.
+#
+# A run whose trace Lighthouse could not record is repeated with a new browser, at
+# most twice in all runs together, and the summary counts it. That is decided by
+# Lighthouse's own error code. A score, whatever it is, is never measured again,
+# and an error that the page can cause (nothing painted, a failed request, a page
+# that hangs) ends the script.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -47,25 +53,44 @@ CHROME="$(node -e 'import("@playwright/test").then(m=>console.log(m.chromium.exe
 free_port() {
   node -e 'const s=require("node:net").createServer();s.listen(0,"127.0.0.1",()=>{console.log(s.address().port);s.close()})'
 }
-for i in $(seq 1 "$RUNS"); do
-  DEBUG_PORT="$(free_port)"
+# One run in a new browser, its report in $WORK/run-$1.json.
+measure() {
+  local port status=0
+  : >"$WORK/error.log"
+  port="$(free_port)"
   "$CHROME" --headless=new --no-sandbox --no-proxy-server --no-default-browser-check \
-    --user-data-dir="$WORK/profile-$i" --remote-debugging-port="$DEBUG_PORT" about:blank >"$WORK/chrome-$i.log" 2>&1 &
+    --user-data-dir="$(mktemp -d "$WORK/profile-XXXXXX")" --remote-debugging-port="$port" about:blank >"$WORK/chrome.log" 2>&1 &
   BROWSER=$!
-  wait_for "http://127.0.0.1:$DEBUG_PORT/json/version"
+  wait_for "http://127.0.0.1:$port/json/version" || return 1
   npx lighthouse "$URL" \
-    --port="$DEBUG_PORT" \
+    --port="$port" \
     --preset=desktop \
     --only-categories=performance,accessibility \
-    --output=json --output-path="$WORK/run-$i.json" --quiet
+    --output=json --output-path="$WORK/run-$1.json" --quiet 2>"$WORK/error.log" || status=$?
   kill "$BROWSER" 2>/dev/null || true
   wait "$BROWSER" 2>/dev/null || true
+  BROWSER=""
+  return "$status"
+}
+
+NOT_RECORDED='\((NO_NAVSTART|NO_TRACING_STARTED|NO_RESOURCE_REQUEST)\)'
+CRASHES=0
+for i in $(seq 1 "$RUNS"); do
+  until measure "$i"; do
+    cat "$WORK/error.log" >&2
+    if [ "$CRASHES" -ge 2 ] || ! grep -qE "$NOT_RECORDED" "$WORK/error.log"; then
+      echo "lighthouse: run $i ended without a report" >&2
+      exit 1
+    fi
+    CRASHES=$((CRASHES + 1))
+    echo "lighthouse: run $i has no trace, which is a fault of the tool; measuring it again" >&2
+  done
 done
 
 mkdir -p "$WEB/lighthouse"
-node - "$WORK" "$RUNS" "$WEB/lighthouse/summary.json" <<'EOF'
+node - "$WORK" "$RUNS" "$WEB/lighthouse/summary.json" "$CRASHES" <<'EOF'
 const { readFileSync, writeFileSync } = require("node:fs");
-const [dir, runs, out] = process.argv.slice(2);
+const [dir, runs, out, crashes] = process.argv.slice(2);
 const reports = Array.from({ length: Number(runs) }, (_, i) => JSON.parse(readFileSync(`${dir}/run-${i + 1}.json`, "utf8")));
 const median = (xs) => {
   const s = [...xs].sort((a, b) => a - b);
@@ -79,6 +104,7 @@ const a11y = pick((r) => Math.round(r.categories.accessibility.score * 100));
 const summary = {
   url_path: "/",
   runs: reports.length,
+  repeated_without_trace: Number(crashes),
   preset: "desktop",
   lighthouse: reports[0].lighthouseVersion,
   chromium: reports[0].environment.hostUserAgent,
