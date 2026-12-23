@@ -31,45 +31,57 @@ function Line({ call }: { call: GateCall }) {
   );
 }
 
-export interface CallListProps {
-  /** The lines shown. */
-  calls: readonly GateCall[];
-  /** Every call of the run, for the menu. */
-  all: readonly GateCall[];
+interface Choice {
   selected: GateCall | null;
   onSelect: (call: GateCall) => void;
+  /** Accessible name of the list or of the menu. */
   label: string;
-  caption: string;
 }
 
-export function CallList({ calls, all, selected, onSelect, label, caption }: CallListProps) {
+/** The menu with every call of a run, for where the list shows only some. */
+export function AllCalls({ all, selected, onSelect, label }: Choice & { all: readonly GateCall[] }) {
+  return (
+    <OriginMenu label={label} kind="menu" triggerClass="cp-link cp-all" trigger={`See all ${all.length}`}>
+      {(close) =>
+        all.map((call) => (
+          <button
+            key={call.id}
+            type="button"
+            role="menuitemradio"
+            aria-checked={call === selected}
+            className="cp-menu-item cp-call"
+            onClick={() => {
+              onSelect(call);
+              close();
+            }}
+          >
+            <Line call={call} />
+          </button>
+        ))
+      }
+    </OriginMenu>
+  );
+}
+
+export interface CallListProps extends Choice {
+  /** The lines shown. */
+  calls: readonly GateCall[];
+  /** Every call of the run, for the menu in the row above the list. */
+  all?: readonly GateCall[];
+  /** What the list counts. Without it there is no row above the list. */
+  caption?: string;
+}
+
+export function CallList({ calls, selected, onSelect, label, all = calls, caption }: CallListProps) {
   const ref = useGlide<HTMLDivElement>(selected?.id ?? "", calls.map((c) => c.id).join(" "));
   return (
     <div className="cp-calls-wrap">
-      <div className="cp-calls-head">
-        <span>{caption}</span>
-        {all.length > calls.length ? (
-          <OriginMenu label={`All ${plural(all.length, "call")}`} kind="menu" triggerClass="cp-link" trigger={`See all ${all.length}`}>
-            {(close) =>
-              all.map((call) => (
-                <button
-                  key={call.id}
-                  type="button"
-                  role="menuitemradio"
-                  aria-checked={call === selected}
-                  className="cp-menu-item cp-call"
-                  onClick={() => {
-                    onSelect(call);
-                    close();
-                  }}
-                >
-                  <Line call={call} />
-                </button>
-              ))
-            }
-          </OriginMenu>
-        ) : null}
-      </div>
+      {caption === undefined ? null : (
+        <div className="cp-calls-head">
+          <span>{caption}</span>
+          {all.length > calls.length ? <AllCalls all={all} selected={selected} onSelect={onSelect} label={`All ${plural(all.length, "call")}`} /> : null}
+        </div>
+      )}
       <div className="cp-calls" role="group" aria-label={label} ref={ref}>
         <span className="cp-calls__pill" data-pill="" aria-hidden="true" />
         {calls.map((call) => (

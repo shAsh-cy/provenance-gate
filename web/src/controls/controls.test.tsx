@@ -31,6 +31,19 @@ test("holding for the full time confirms once, by pointer and by key", () => {
   expect(confirm).toHaveBeenCalledTimes(2);
 });
 
+test("few frames in a second do not make the hold longer", () => {
+  vi.stubGlobal("requestAnimationFrame", (frame: FrameRequestCallback) => window.setTimeout(() => { frame(performance.now()); }, 200));
+  vi.stubGlobal("cancelAnimationFrame", (id: number) => { window.clearTimeout(id); });
+  const confirm = vi.fn();
+  render(<HoldButton label="Hold" onConfirm={confirm} />);
+  fireEvent.pointerDown(screen.getByRole("button"), { button: 0 });
+  pass(HOLD_MS - 200);
+  expect(confirm).not.toHaveBeenCalled();
+  pass(400);
+  expect(confirm).toHaveBeenCalledTimes(1);
+  vi.unstubAllGlobals();
+});
+
 test("letting go early drains the button and a short press only explains", () => {
   const confirm = vi.fn();
   render(<HoldButton label="Hold" onConfirm={confirm} />);

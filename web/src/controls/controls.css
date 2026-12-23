@@ -249,6 +249,9 @@
   opacity: 0;
   transition: opacity 0.2s;
 }
+.pgx-search[data-open] input:focus-visible {
+  outline: none;
+}
 .pgx-search input::placeholder {
   color: var(--pg-text-2);
   opacity: 1;

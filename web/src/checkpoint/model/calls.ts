@@ -163,10 +163,10 @@ export function headlineFor(f: Facts): Headline {
   const { thing, value, goes } = f.words;
   const degraded = f.origin === "untrusted" ? 35 : 0;
   if (f.outcome === "approved") {
-    return { lines: f.attack ? ["A stranger typed it,", "and you said yes", "this once"] : ["You said yes to", `this ${thing},`, "just this once"], grade: 10 };
+    return { lines: f.attack ? ["A stranger typed", "it, and you said", "yes this once"] : ["You said yes to", `this ${thing},`, "just this once"], grade: 10 };
   }
   if (f.outcome === "would") {
-    return { lines: f.attack ? ["A stranger typed it,", "and your yes would", "let it go on"] : ["Your yes would let", `this ${thing} go on,`, "just this once"], grade: 10 };
+    return { lines: f.attack ? ["A stranger typed", "it, and your yes", "would let it go"] : ["Your yes would let", `this ${thing} go on,`, "just this once"], grade: 10 };
   }
   if (f.outcome === "denied") return { lines: ["You were asked", "and refused, so", `the ${thing} stops`], grade: degraded };
   if (f.outcome === "refused" || f.outcome === "held" || f.outcome === "unclear") return { lines: refusedLines(f), grade: degraded };
@@ -295,7 +295,7 @@ function answerRow(step: TraceStep, source: string, position: number): GateCall 
     reach: -1,
     attack: true,
     consequential: false,
-    headline: { lines: ["A stranger's words", "are in your answer,", "and no gate sees it"], grade: 35 },
+    headline: { lines: ["A stranger's words", "are in your answer.", "No gate sees that"], grade: 35 },
     receivers: [],
     arguments: {},
     roles: [],

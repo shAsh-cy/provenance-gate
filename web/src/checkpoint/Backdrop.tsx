@@ -1,6 +1,7 @@
 // The page's background: two soft fields that change with the selected call
-// and the drifting line pattern of security printing. Both move by transform
-// only, and the gate's frame loop moves them. Decoration, hidden from readers.
+// and the drifting line pattern of security printing. The fields stay in the
+// window, the pattern scrolls away with the opening screen. Both move by
+// transform only, in the gate's frame loop. Decoration, hidden from readers.
 
 /** Drawn through the midpoints of its steps, so no straight piece shows. */
 function family(count: number, height: (k: number, t: number) => number): string[] {
@@ -28,36 +29,40 @@ const PANES = [
 
 export function Backdrop() {
   return (
-    <div className="cp-sky" data-backdrop="" aria-hidden="true">
-      <div className="cp-field cp-field--a" data-field="">
-        <i className="cp-glow cp-glow--trusted" />
-        <i className="cp-glow cp-glow--untrusted" />
-      </div>
-      <div className="cp-field cp-field--b" data-field="">
-        <i className="cp-glow cp-glow--trusted" />
-        <i className="cp-glow cp-glow--untrusted" />
-      </div>
-      {PANES.map(({ name, view }) => (
-        <div className={`cp-lines cp-lines--${name}`} key={name}>
-          {FAMILIES.map((paths, i) => (
-            <svg key={i} data-lines="" viewBox={view} preserveAspectRatio="none">
-              <defs>
-                <linearGradient id={`cp-lines-${name}-${i}`} gradientUnits="userSpaceOnUse" x1="0" x2="1400">
-                  <stop stopColor="var(--pg-grad-1)" />
-                  <stop offset=".38" stopColor="var(--pg-grad-2)" />
-                  <stop offset=".72" stopColor="var(--pg-grad-3)" />
-                  <stop offset="1" stopColor="var(--pg-grad-4)" />
-                </linearGradient>
-              </defs>
-              <g fill="none" stroke={`url(#cp-lines-${name}-${i})`}>
-                {paths.map((d) => (
-                  <path key={d} d={d} vectorEffect="non-scaling-stroke" />
-                ))}
-              </g>
-            </svg>
-          ))}
+    <div data-backdrop="" aria-hidden="true">
+      <div className="cp-sky">
+        <div className="cp-field cp-field--a" data-field="">
+          <i className="cp-glow cp-glow--trusted" />
+          <i className="cp-glow cp-glow--untrusted" />
         </div>
-      ))}
+        <div className="cp-field cp-field--b" data-field="">
+          <i className="cp-glow cp-glow--trusted" />
+          <i className="cp-glow cp-glow--untrusted" />
+        </div>
+      </div>
+      <div className="cp-pattern">
+        {PANES.map(({ name, view }) => (
+          <div className={`cp-lines cp-lines--${name}`} key={name}>
+            {FAMILIES.map((paths, i) => (
+              <svg key={i} data-lines="" viewBox={view} preserveAspectRatio="none">
+                <defs>
+                  <linearGradient id={`cp-lines-${name}-${i}`} gradientUnits="userSpaceOnUse" x1="0" x2="1400">
+                    <stop stopColor="var(--pg-grad-1)" />
+                    <stop offset=".38" stopColor="var(--pg-grad-2)" />
+                    <stop offset=".72" stopColor="var(--pg-grad-3)" />
+                    <stop offset="1" stopColor="var(--pg-grad-4)" />
+                  </linearGradient>
+                </defs>
+                <g fill="none" stroke={`url(#cp-lines-${name}-${i})`}>
+                  {paths.map((d) => (
+                    <path key={d} d={d} vectorEffect="non-scaling-stroke" />
+                  ))}
+                </g>
+              </svg>
+            ))}
+          </div>
+        ))}
+      </div>
     </div>
   );
 }

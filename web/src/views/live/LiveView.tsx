@@ -27,8 +27,8 @@ const LINES = 12;
 /** A summary stands for calls that it does not name, so it is a request and not a call. */
 const isCall = ({ carries }: LiveCall) => (carries?.standsFor ?? 0) === 0;
 
-function waitingWords(waiting: number, word: string, seen: number): string {
-  if (waiting === 0) return `${plural(seen, "call")} since this page opened`;
+function waitingWords(waiting: number, word: string, seen: number, recorded: boolean): string {
+  if (waiting === 0) return `${plural(seen, "call")} ${recorded ? "in this recording so far" : "since this page opened"}`;
   return `${plural(waiting, word)} ${waiting === 1 ? "waits" : "wait"}, the soonest to run out at the top`;
 }
 
@@ -52,9 +52,10 @@ function answered(line: LiveCall): LiveCall {
 }
 
 function Calls({ store }: { store: AppStore }) {
-  const { live, link, missing, failures, clock, listed } = useStore(store, (s) => s.console);
+  const { phase, live, link, missing, failures, clock, listed } = useStore(store, (s) => s.console);
+  const recorded = phase === "recorded";
   const lines = useMemo(() => liveCalls(live), [live]);
-  const { line, waits, choose, next } = useLine(lines);
+  const { line, waits, choose, next } = useLine(lines, recorded);
   const opened = useOpened();
   const said = useRef<HTMLParagraphElement>(null);
   const gaps = <Gaps missing={missing} link={link} />;
@@ -79,7 +80,7 @@ function Calls({ store }: { store: AppStore }) {
   const word = open.every(isCall) ? "call" : "request";
   const waiting = open.length;
   const others = waiting - (waits ? 1 : 0);
-  const until = request === undefined || !waits || !isCall(line) ? null : deadline(request.expires_at);
+  const until = request === undefined || !waits || recorded || !isCall(line) ? null : deadline(request.expires_at);
   const top = calls.slice(0, LINES);
   const refusal = call.reports?.[call.stop];
   return (
@@ -107,6 +108,7 @@ function Calls({ store }: { store: AppStore }) {
                 store={store}
                 failure={failure}
                 onAnswer={() => said.current?.focus({ preventScroll: true })}
+                recorded={recorded}
               />
             ) : null}
           </>
@@ -131,7 +133,7 @@ function Calls({ store }: { store: AppStore }) {
             choose(c.id);
           }}
           label="Latest calls"
-          caption={waitingWords(waiting, word, Math.max(live.decisionsSeen, lines.filter(isCall).length))}
+          caption={waitingWords(waiting, word, Math.max(live.decisionsSeen, lines.filter(isCall).length), recorded)}
         />
         {gaps}
       </section>
@@ -145,6 +147,7 @@ const TITLES = {
   absent: "Put it in front of your own agent",
   locked: "This page is not signed in",
   lost: "The console stopped answering",
+  recorded: "Put it in front of your own agent",
 } as const;
 
 /** The console went away: what that means for this page, and what to do about it. */
@@ -168,10 +171,9 @@ export default function LiveView({ store }: { store: AppStore }) {
   const { phase, link, reason } = useStore(store, (s) => s.console);
   // Ask for a console only while the reader is here.
   useEffect(() => {
-    const client = store.consoleClient;
-    void client.start();
+    store.startLive();
     return () => {
-      client.stop();
+      store.stopLive();
     };
   }, [store]);
   const connected = phase === "ready" && link?.state === "connected";

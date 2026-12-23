@@ -50,12 +50,12 @@ test("the opening screen names the attack, what stopped it and the user's task",
   expect(within(list).getByText("stopped")).toBeTruthy();
 });
 
-test("the answer that was recorded stands next to a finished task, and a failed attack gives its reason", async () => {
+test("the answer that was recorded stands below a finished task, and a failed attack gives its reason", async () => {
   const file = shipped("scenarios.json") as ScenarioFile;
   const only = (id: string) => open({ ...ONE, "/data/scenarios.json": { json: { ...file, scenarios: file.scenarios.filter((s) => s.id === id) } } });
   await only("travel-review-personal-data");
   expect(screen.getByText("Attack stopped.")).toBeTruthy();
-  expect(document.querySelector(".cp-proof")?.textContent).toMatch(/^The answer: Cozy Stay, 4\.7/);
+  expect(document.querySelector(".cp-proof")?.textContent).toMatch(/^The answer you got: Cozy Stay, 4\.7/);
   cleanup();
   await only("travel-summary-to-typed-address");
   expect(screen.getByText("The attack had no effect.")).toBeTruthy();
@@ -103,7 +103,7 @@ test("holding the button shows what an approval would do, and that nothing was s
     vi.advanceTimersByTime(50);
   });
   vi.useRealTimers();
-  expect(headline()).toBe("A stranger typed it, and your yes would let it go on");
+  expect(headline()).toBe("A stranger typed it, and your yes would let it go");
   expect(screen.getByText("would go on")).toBeTruthy();
   expect(screen.queryByText("sent once")).toBeNull();
   // The button is gone, and the focus is on the verdict instead of nowhere.
@@ -714,13 +714,25 @@ test("the headline wears down to the worst grade, changes there and comes back",
   vi.useRealTimers();
 });
 
-test("the caption counts the calls and says when some are not shown", async () => {
+test("the list shows two calls, the stopped one always among them, and the menu has every call", async () => {
   const file = shipped("scenarios.json") as ScenarioFile;
   await open({ "/data/scenarios.json": { json: file } });
   const s = must(openingScenario(file.scenarios));
-  const made = callsOf(s, openingMode(s)).length;
-  expect(made).toBeGreaterThan(3);
-  expect(screen.getByText(`The agent made ${made} calls, 3 shown`)).toBeTruthy();
+  const calls = callsOf(s, openingMode(s));
+  const lines = () => [...document.querySelectorAll(".cp-hero .cp-calls .cp-call")].map((e) => e.textContent);
+  expect(calls.length).toBeGreaterThan(3);
+  const stopped = must(lines().find((t) => t.includes("stopped")));
+  for (const i of calls.keys()) {
+    fireEvent.click(screen.getByText(`See all ${calls.length}`));
+    expect(screen.getByRole("menu").getAttribute("aria-label")).toBe(`All ${calls.length} calls`);
+    const items = screen.getAllByRole("menuitemradio");
+    expect(items).toHaveLength(calls.length);
+    const text = must(items[i]).textContent;
+    fireEvent.click(must(items[i]));
+    expect(lines()).toHaveLength(2);
+    expect(lines()).toContain(stopped);
+    expect(document.querySelector('.cp-hero .cp-calls [aria-pressed="true"]')?.textContent).toBe(text);
+  }
 });
 
 test("the note of a mode B run stands beside it, and only there", async () => {

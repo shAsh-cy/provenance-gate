@@ -15,9 +15,10 @@ import type { Keys } from "./pageKey.ts";
  * idle: not looked yet. checking: asking for the session. absent: this page
  * has no console behind it. locked: there is a console, but this browser has
  * not opened its one-time link. ready: connected to the console. lost: the
- * console stopped answering; the page tries again by itself.
+ * console stopped answering; the page tries again by itself. recorded: a
+ * public copy of the site plays a recording and asks no console.
  */
-export type ConsolePhase = "idle" | "checking" | "absent" | "locked" | "ready" | "lost";
+export type ConsolePhase = "idle" | "checking" | "absent" | "locked" | "ready" | "lost" | "recorded";
 
 export interface ConsoleState {
   phase: ConsolePhase;
@@ -35,7 +36,7 @@ export interface ConsoleState {
   failures: Readonly<Record<string, string>>;
 }
 
-export const INITIAL_CONSOLE: ConsoleState = { phase: "idle", link: null, live: initialLive(null), reason: null, missing: 0, clock: null, listed: [], failures: {} };
+export const INITIAL_CONSOLE: ConsoleState = { phase: "idle", link: null, live: initialLive(), reason: null, missing: 0, clock: null, listed: [], failures: {} };
 
 /** Longest pause a browser timer can take. */
 const LONGEST = 2 ** 31 - 1;

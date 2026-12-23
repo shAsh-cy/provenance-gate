@@ -61,10 +61,11 @@ interface Sheet {
 
 const SPEED = 1.15;
 const SPACING = 2.2;
-/** Beads are lighter than the mark on the sheet: they show the way, the mark shows the end. */
-const BEAD_SIZE = 0.65;
-/** Between the lowest corner of the stack and the button under it. */
-const UNDER = 28;
+/** Beads are smaller than the mark on the sheet: they show the way, the mark shows the end. */
+const BEAD_SIZE = 0.9;
+/** Between the lowest corner of the stack and the button under it. Beside the text the button keeps the place it has under the open stack. */
+const UNDER = 16;
+const NARROW_UNDER = 28;
 
 // The caller names the element type its own drawing uses.
 // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-parameters
@@ -176,11 +177,11 @@ export class GateEngine {
       },
       { signal },
     );
-    // The button under the stack holds still under the mouse, like the labels.
+    // In a narrow window the button goes with the lowest sheet, so it holds still under the mouse, like the labels.
     this.under?.addEventListener(
       "pointermove",
       (e) => {
-        if (e.pointerType !== "mouse" || this.onLabel) return;
+        if (e.pointerType !== "mouse" || this.onLabel || !this.stage.narrow) return;
         this.onLabel = true;
         this.over = true;
         for (const s of [this.open, this.focus]) s.hold();
@@ -279,12 +280,12 @@ export class GateEngine {
     for (const s of this.sheets) s.room = s.title.offsetHeight + s.answer.offsetHeight + 10;
     const label = this.sheets[this.state.call?.stop ?? -1]?.label;
     const width = this.root.clientWidth || 780;
-    // Beside the text there is room for every answer; on a phone the stack makes the room as it is drawn.
-    const step = width < 560 ? this.sheets[this.state.call?.stop ?? -1]?.room : Math.max(...this.sheets.map((s) => s.room));
+    // Beside the text the closed stack is tight, so that it springs open; only the sheet that refuses keeps its answer.
+    const step = width < 560 ? this.sheets[this.state.call?.stop ?? -1]?.room : 0;
     this.stage = stageFor(width, this.root.clientHeight || 660, step);
     // Under the text of a waiting call the gate is as high as its answers need, so the queue follows it at once.
     const needs = this.sheets.slice(0, -1).reduce((sum, s) => sum + Math.max(s.room, 56), 0);
-    const high = this.stage.narrow && this.state.waiting ? this.stage.openedTop + needs + (this.stage.side * Math.SQRT1_2) * FLATTEN + THICKNESS + UNDER + 40 : 0;
+    const high = this.stage.narrow && this.state.waiting ? this.stage.openedTop + needs + (this.stage.side * Math.SQRT1_2) * FLATTEN + THICKNESS + NARROW_UNDER + 40 : 0;
     this.root.parentElement?.style.setProperty("--gate-high", `${high.toFixed(0)}px`);
     this.room = this.state.waiting && label !== undefined ? label.offsetHeight + 14 : 0;
   }
@@ -293,7 +294,11 @@ export class GateEngine {
     this.logIn = 0;
     this.beads.length = 0;
     for (let i = 0; i < BEADS; i++) this.beads.push({ at: -1 - i * SPACING, passed: -1 });
-    for (const s of this.sheets) s.flash = 0;
+    for (const s of this.sheets) {
+      s.flash = 0;
+      // A sheet that this call never reaches must not keep the colour of the one before.
+      s.group.style.removeProperty("--hit");
+    }
   }
 
   /** The still version: under reduced motion every change is drawn once, at its end. */
@@ -403,7 +408,7 @@ export class GateEngine {
     const falls = call?.falls ?? false;
     const end = falls && call !== null ? call.reach : -1;
     sheetCentres(stage, open.v, focus.v, centres);
-    if (stage.narrow) keepRoom(centres, stop, this.sheets[stop]?.room ?? 0);
+    keepRoom(centres, stop, this.sheets[stop]?.room ?? 0);
     if (this.room > 0) makeRoom(centres, stop, this.room, stage.narrow ? 0 : 0.4);
     // A person who has to answer reads every sheet, and on a phone nothing opens the stack, so every answer gets its place.
     if (this.state.waiting || stage.narrow) giveRooms(centres, this.sheets.map((s, i) => (i === stop ? Math.max(s.room, this.room) : s.room)));
@@ -436,7 +441,8 @@ export class GateEngine {
       s.ring.setAttribute("cx", (way * 50).toFixed(1));
       s.ring.setAttribute("cy", (way * 50).toFixed(1));
       s.ring.setAttribute("opacity", s.flash.toFixed(2));
-      const gap = (centres[i + 1] ?? Infinity) - y;
+      // The last one has no question under it, and beside the text it comes and goes with the one above.
+      const gap = centres[i + 1] === undefined ? (stage.narrow ? Infinity : y - (centres[i - 1] ?? 0)) : (centres[i + 1] ?? 0) - y;
       // An answer shows only when it fits above the next question; CSS fades it. The one that refused always fits.
       const shown = i === stop || this.still || this.state.waiting || gap >= s.room - 1;
       s.label.style.transform = `translate(${stage.labelX.toFixed(1)}px, ${(y - 11).toFixed(1)}px)`;
@@ -444,7 +450,8 @@ export class GateEngine {
       s.answer.style.opacity = shown ? "1" : "0";
     }
     this.drawThread(end, now, stage.cx + fx * way, fy * way);
-    if (this.under !== null) this.under.style.transform = `translate(-50%, ${((centres[SHEETS - 1] ?? 0) + (stage.side * Math.SQRT1_2) * FLATTEN + THICKNESS + UNDER).toFixed(1)}px)`;
+    const lowest = stage.narrow ? (centres[SHEETS - 1] ?? 0) + NARROW_UNDER : stage.openedTop + stage.opened + UNDER;
+    if (this.under !== null) this.under.style.transform = `translate(${stage.narrow ? "0" : "-50%"}, ${(lowest + stage.side * Math.SQRT1_2 * FLATTEN + THICKNESS).toFixed(1)}px)`;
     this.drawBackdrop(now);
   }
 

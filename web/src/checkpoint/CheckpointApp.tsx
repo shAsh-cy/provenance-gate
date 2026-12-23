@@ -37,25 +37,47 @@ function Header({ store }: { store: AppStore }) {
   );
 }
 
-/** The opening screen's shape while the recorded runs load. */
+/** The opening screen's shape while the recorded runs load: the same blocks in the same places, so nothing jumps when they come. */
 function HeroSkeleton() {
   return (
-    <div className="cp-hero">
+    <div className="cp-hero cp-hero--loading">
       <div className="cp-copy">
-        <Bar width="70%" height={20} />
-        <div className="cp-headline">
-          <Bar width="62%" height={42} />
-          <Bar width="84%" height={42} />
-          <Bar width="70%" height={42} />
+        <div className="cp-scenario">
+          <Bar width={340} />
         </div>
-        <Bar width="96%" />
-        <Bar width="88%" />
-        <Bar width="60%" />
-        <div className="cp-calls">
-          <Bar width="100%" height={58} />
-          <Bar width="100%" height={58} />
+        <div className="cp-headline">
+          {["88%", "80%", "79%"].map((width) => (
+            <Bar key={width} width={width} height={38} />
+          ))}
+        </div>
+        <div className="cp-story">
+          {["98%", "62%"].map((width) => (
+            <Bar key={width} width={width} />
+          ))}
+        </div>
+        <div className="cp-verdict">
+          <Bar width={150} />
+          <Bar width={150} />
+        </div>
+        <div className="cp-calls-wrap">
+          <div className="cp-calls">
+            {[60, 130].map((width) => (
+              <div key={width} className="cp-call">
+                <Bar width={14} />
+                <span>
+                  <Bar width={width} />
+                  <Bar width={width + 70} />
+                </span>
+                <Bar width={76} height={18} />
+              </div>
+            ))}
+          </div>
+        </div>
+        <div className="cp-act">
+          <Bar width={207} height={42} />
         </div>
       </div>
+      <div className="cp-stage" />
     </div>
   );
 }

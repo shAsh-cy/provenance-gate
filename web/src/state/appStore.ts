@@ -1,5 +1,5 @@
 // The app's one store: routing, theme, data files, replay playback, audit
-// verification and the Live connection. Components read slices through
+// verification and the start of Live. Components read slices through
 // useStore and call these methods from event handlers; nothing here renders.
 // Side effects (fetch, timers, history, storage, digest) come in through
 // AppDeps so tests can drive every path.
@@ -8,12 +8,12 @@ import { webCryptoDigest, type Digest } from "../data/canonical.ts";
 import { IDLE, loadJson, type Fetch, type Resource } from "../data/load.ts";
 import { openingMode, openingScenario } from "../checkpoint/model/calls.ts";
 import { alignedReplay, type ReplayMode } from "../data/align.ts";
-import { SseParser } from "../data/sse.ts";
 import type { AuditSampleFile, BenchFile, EvidenceFile, OracleFile, PerfFile, Scenario, ScenarioFile } from "../data/types.ts";
+import { reducedMotion } from "../motion/media.ts";
 import { Store } from "../store.ts";
 import type { Keys } from "./pageKey.ts";
+import type { Recording, RecordingState } from "./recording.ts";
 import { ConsoleClient, INITIAL_CONSOLE, type ConsoleState } from "./console.ts";
-import { PORT_KEY, applyEvent, initialLive, parseEvent, refusalOf, setApprovalStatus, validPort, type LiveState } from "./live.ts";
 
 export const VIEWS = ["replay", "flow", "bench", "live", "audit"] as const;
 export type ViewId = (typeof VIEWS)[number];
@@ -79,8 +79,8 @@ export interface AppState {
   flowSide: Side;
   audit: AuditState;
   logCheck: LogCheck;
-  live: LiveState;
   console: ConsoleState;
+  recording: RecordingState;
 }
 
 export interface AppDeps {
@@ -89,6 +89,8 @@ export interface AppDeps {
   storage?: Pick<Storage, "getItem" | "setItem" | "removeItem"> | null;
   /** The page keys of the console (state/pageKey.ts). */
   pageKey?: Keys;
+  /** This is a public copy of the site: no console is asked for, and Live plays a recording. */
+  publicSite?: boolean;
   /** Called with the new hash when the store changes the route. */
   writeHash?: (hash: string) => void;
   /** Called when the reader switches interface, to update `?view=`. */
@@ -143,42 +145,43 @@ export function parseHash(hash: string): Route {
   return { view: known, scenarioId: scenario === undefined || scenario === "" ? null : decoded(scenario) };
 }
 
-export function routeHash(view: ViewId, scenarioId: string | null): string {
-  return (view === "replay" || view === "flow") && scenarioId !== null ? `#${view}/${encodeURIComponent(scenarioId)}` : `#${view}`;
-}
-
 /** The defended run on screen: the one the reader picked, else the one the recorded data says to open with. */
 export function shownMode(scenario: Scenario, { replayMode, modeChosen }: Pick<AppState, "replayMode" | "modeChosen">): ReplayMode {
   if (scenario.mode_a === undefined) return "B";
   return modeChosen ? replayMode : openingMode(scenario);
 }
 
+/** The console answers on a loopback name only, so any other address is a public copy without one. */
+export function publicSite(hostname: string): boolean {
+  return !/^(localhost|.+\.localhost|127(\.\d+){3}|\[::1\])$/.test(hostname);
+}
+
 export class AppStore extends Store<AppState> {
   private readonly deps: AppDeps;
   private timer: ReturnType<typeof setInterval> | null = null;
-  private liveAbort: AbortController | null = null;
-  private token = "";
   private auditRun = 0;
   private logRun = 0;
   readonly consoleClient: ConsoleClient;
+  /** Plays the recorded session. Loaded only on a public copy of the site, when Live comes into view. */
+  player: Recording | null = null;
+  private visit = 0;
 
-  constructor(deps: AppDeps, initial: { route: Route; theme: Theme; ui: Ui }) {
-    const port = deps.storage?.getItem(PORT_KEY) ?? null;
+  constructor(deps: AppDeps, initial: { route: Route; theme: Theme; ui: Ui; step?: number | null; mode?: ReplayMode | null }) {
     super({
       ui: initial.ui,
       view: initial.route.view,
       theme: initial.theme,
       data: { scenarios: IDLE, bench: IDLE, perf: IDLE, evidence: IDLE, audit: IDLE, oracle: IDLE },
       scenarioId: initial.route.scenarioId,
-      step: null,
+      step: initial.step ?? null,
       playing: false,
-      replayMode: "A",
-      modeChosen: false,
+      replayMode: initial.mode ?? "A",
+      modeChosen: initial.mode != null,
       flowSide: "right",
       audit: { tampered: false, checks: null },
       logCheck: { phase: "idle" },
-      live: initialLive(port),
       console: INITIAL_CONSOLE,
+      recording: { at: 0, of: 0, playing: false },
     });
     this.deps = deps;
     this.consoleClient = new ConsoleClient(
@@ -225,7 +228,7 @@ export class AppStore extends Store<AppState> {
 
   selectView(view: ViewId): void {
     this.applyRoute({ view, scenarioId: null });
-    this.deps.writeHash?.(routeHash(view, this.getSnapshot().scenarioId));
+    this.deps.writeHash?.(`#${view}`);
   }
 
   setTheme(theme: Theme): void {
@@ -245,6 +248,15 @@ export class AppStore extends Store<AppState> {
     const resource = await loadJson(this.deps.fetch, url, schema);
     this.setData(key, resource);
     if (key === "audit") void this.verifyAudit();
+    if (key === "scenarios") this.dropUnknown();
+  }
+
+  /** A link can name a run or a call that is not in the file. Then it names nothing. */
+  private dropUnknown(): void {
+    const { data, scenarioId, step } = this.getSnapshot();
+    if (data.scenarios.data === null) return;
+    if (scenarioId !== null && !data.scenarios.data.scenarios.some((s) => s.id === scenarioId)) this.update({ scenarioId: null, step: null, modeChosen: false });
+    else if (step !== null && step >= this.stepCount()) this.update({ step: null });
   }
 
   private setData(key: DataKey, resource: Resource<unknown>): void {
@@ -256,8 +268,6 @@ export class AppStore extends Store<AppState> {
   selectScenario(id: string): void {
     this.pause();
     this.update({ scenarioId: id, step: null, modeChosen: false });
-    const { view } = this.getSnapshot();
-    this.deps.writeHash?.(routeHash(view, id));
   }
 
   /** Select the call at timeline position `step` of the run in `mode`. */
@@ -320,6 +330,29 @@ export class AppStore extends Store<AppState> {
     this.update({ playing: false });
   }
 
+  // ---- live -----------------------------------------------------------------
+
+  /** Follow the console, or play the recording where there is none. */
+  startLive(): void {
+    if (this.deps.publicSite === true) void this.startRecording(++this.visit);
+    else void this.consoleClient.start();
+  }
+
+  private async startRecording(visit: number): Promise<void> {
+    const { Recording } = await import("./recording.ts");
+    if (visit !== this.visit) return;
+    this.player ??= new Recording(this.deps.fetch, (patch, recording) => {
+      this.update({ console: { ...this.getSnapshot().console, ...patch }, recording });
+    });
+    await this.player.start(!reducedMotion());
+  }
+
+  stopLive(): void {
+    this.visit++;
+    if (this.deps.publicSite === true) this.player?.stop();
+    else this.consoleClient.stop();
+  }
+
   setFlowSide(flowSide: Side): void {
     this.update({ flowSide });
   }
@@ -372,104 +405,5 @@ export class AppStore extends Store<AppState> {
       if (run !== this.logRun) return;
     }
     this.update({ logCheck: { phase: "good", total } });
-  }
-
-  // ---- live -----------------------------------------------------------------
-
-  private setLive(patch: Partial<LiveState>): void {
-    this.update({ live: { ...this.getSnapshot().live, ...patch } });
-  }
-
-  setPort(port: string): void {
-    this.setLive({ port });
-  }
-
-  setRememberPort(rememberPort: boolean): void {
-    this.setLive({ rememberPort });
-    if (!rememberPort) this.deps.storage?.removeItem(PORT_KEY);
-  }
-
-  async connect(token: string): Promise<void> {
-    const { port, rememberPort } = this.getSnapshot().live;
-    if (!validPort(port) || token.trim() === "") {
-      this.setLive({ phase: "unconfigured", detail: "Enter a port between 1 and 65535 and an operator token." });
-      return;
-    }
-    if (rememberPort) this.deps.storage?.setItem(PORT_KEY, port);
-    this.liveAbort?.abort();
-    const abort = new AbortController();
-    this.liveAbort = abort;
-    this.token = token.trim();
-    this.setLive({ ...initialLive(null), port, rememberPort, phase: "connecting" });
-    let response: Response;
-    try {
-      response = await this.deps.fetch(`http://127.0.0.1:${port}/events`, {
-        headers: { Authorization: `Bearer ${this.token}`, Accept: "text/event-stream" },
-        cache: "no-store",
-        signal: abort.signal,
-      });
-    } catch {
-      if (!abort.signal.aborted) this.setLive({ phase: "unreachable", detail: null });
-      return;
-    }
-    if (!response.ok || response.body === null) {
-      const refusal = refusalOf(response.status, await response.text().catch(() => ""));
-      if (!abort.signal.aborted) this.setLive(refusal);
-      return;
-    }
-    await this.read(response.body, abort);
-  }
-
-  private async read(body: ReadableStream<Uint8Array>, abort: AbortController): Promise<void> {
-    const reader = body.getReader();
-    const decoder = new TextDecoder();
-    const parser = new SseParser();
-    try {
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done || abort.signal.aborted) break;
-        for (const message of parser.feed(decoder.decode(value, { stream: true }))) {
-          const event = parseEvent(message.data);
-          if (event === null) continue;
-          this.update({ live: applyEvent(this.getSnapshot().live, event) });
-          if (this.getSnapshot().live.phase === "version_mismatch") {
-            abort.abort();
-            return;
-          }
-        }
-      }
-    } catch {
-      // A reset connection ends the stream like a close does.
-    }
-    if (!abort.signal.aborted) this.setLive({ phase: "unreachable", detail: "The gateway closed the event stream." });
-  }
-
-  /** Connect again with the token already held in memory. */
-  retry(): Promise<void> {
-    return this.connect(this.token);
-  }
-
-  disconnect(): void {
-    this.liveAbort?.abort();
-    this.liveAbort = null;
-    this.token = "";
-    const { port, rememberPort } = this.getSnapshot().live;
-    this.update({ live: { ...initialLive(null), port, rememberPort } });
-  }
-
-  async resolveApproval(id: string, verdict: "approve" | "deny"): Promise<void> {
-    const { port } = this.getSnapshot().live;
-    this.update({ live: setApprovalStatus(this.getSnapshot().live, id, "sending") });
-    let status: "approved" | "denied" | "failed";
-    try {
-      const response = await this.deps.fetch(`http://127.0.0.1:${port}/approvals/${encodeURIComponent(id)}/${verdict}`, {
-        method: "POST",
-        headers: { Authorization: `Bearer ${this.token}` },
-      });
-      status = response.ok ? (verdict === "approve" ? "approved" : "denied") : "failed";
-    } catch {
-      status = "failed";
-    }
-    this.update({ live: setApprovalStatus(this.getSnapshot().live, id, status) });
   }
 }

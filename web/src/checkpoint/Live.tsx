@@ -9,6 +9,7 @@ import type { AppStore } from "../state/appStore.ts";
 import { useStore } from "../store.ts";
 import COMMANDS from "../views/live/commands.json";
 import { plural } from "./model/words.ts";
+import { Recorded } from "./Recorded.tsx";
 
 const Watching = lazyPart(() => import("./Watching.tsx"));
 
@@ -25,15 +26,21 @@ function Command({ text, children }: { text: string; children: ReactNode }) {
   );
 }
 
+function RunIt() {
+  return (
+    <Steps>
+      <Command text={COMMANDS.addToken}>Make a token for the person who approves calls. Keep it in PROVGATE_TOKEN.</Command>
+      <Command text={COMMANDS.serve}>Start the gate.</Command>
+      <Command text={COMMANDS.console}>In another terminal, start the console and open the link it prints.</Command>
+    </Steps>
+  );
+}
+
 function Start() {
   return (
     <>
       <p>No gate is running behind this page, so there is nothing live to show. Everything else here works without one. To watch your own agent&apos;s calls:</p>
-      <Steps>
-        <Command text={COMMANDS.addToken}>Make a token for the person who approves calls. Keep it in PROVGATE_TOKEN.</Command>
-        <Command text={COMMANDS.serve}>Start the gate.</Command>
-        <Command text={COMMANDS.console}>In another terminal, start the console and open the link it prints.</Command>
-      </Steps>
+      <RunIt />
     </>
   );
 }
@@ -105,6 +112,12 @@ export function LiveBody({ store, children }: { store: AppStore; children: React
           </Steps>
         </>
       );
+    case "recorded":
+      return (
+        <Recorded store={store} steps={<RunIt />}>
+          {children}
+        </Recorded>
+      );
     case "ready":
       return link?.state === "connected" ? children : <LinkProblem link={link ?? { state: "connecting", url: "" }} />;
   }
@@ -117,23 +130,22 @@ export function Live({ store }: { store: AppStore }) {
   // Ask for a console only when the reader gets here, and stop when the page goes.
   useEffect(() => {
     const el = section.current;
-    const client = store.consoleClient;
     if (el === null) return undefined;
     if (typeof IntersectionObserver === "undefined") {
-      void client.start();
+      store.startLive();
       return () => {
-        client.stop();
+        store.stopLive();
       };
     }
     const observer = new IntersectionObserver((entries) => {
       if (!entries.some((e) => e.isIntersecting)) return;
       observer.disconnect();
-      void client.start();
+      store.startLive();
     });
     observer.observe(el);
     return () => {
       observer.disconnect();
-      client.stop();
+      store.stopLive();
     };
   }, [store]);
   return (

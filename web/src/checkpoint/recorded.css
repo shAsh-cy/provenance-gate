@@ -1,0 +1,22 @@
+/* The recorded session on a public copy of the site. */
+.recorded {
+  width: 100%;
+  margin-top: 28px;
+}
+.recorded__bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+.recorded__mark {
+  padding: 4px 10px;
+  border-radius: 6px;
+  background: var(--pg-text);
+  color: var(--pg-base);
+  font: 600 15px/1.4 var(--pg-font-read);
+}
+.recorded__how {
+  max-width: 68ch;
+  margin: 12px 0 20px;
+}

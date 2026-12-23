@@ -32,7 +32,7 @@ export interface Stage {
   narrow: boolean;
 }
 
-/** `step` is the least distance between two sheets, so that the label of the refusing one fits. */
+/** `step` is the least distance between two sheets: on a phone the label of the refusing one has to fit. */
 export function stageFor(width: number, height: number, step = 0): Stage {
   const narrow = width < 560;
   const scale = Math.max(0.7, Math.min(1.12, width / 780, height / 660));
@@ -43,7 +43,7 @@ export function stageFor(width: number, height: number, step = 0): Stage {
   const flat = half * FLATTEN;
   const top = narrow ? flat + 22 : flat + 32;
   const space = height - top - flat - THICKNESS - (narrow ? NARROW_FOOT : FOOT);
-  const closed = Math.min(space, (SHEETS - 1) * Math.max(step, narrow ? 50 : 48 * scale));
+  const closed = Math.min(space, (SHEETS - 1) * Math.max(step, narrow ? 50 : 36 * scale));
   const opened = Math.max(closed, Math.min(space, narrow ? 440 : 500 * scale));
   // A phone shows the gate under the text, so its top sheet stays at the top. Elsewhere the stack opens from its middle.
   const openedTop = narrow ? top : top + (space - opened) / 2;

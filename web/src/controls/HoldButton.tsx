@@ -11,15 +11,20 @@ export interface HoldButtonProps {
   disabled?: boolean;
 }
 
+/** The longest step between two frames, in ms. A slow machine draws few frames, and the hold must not take longer for it. */
+const LONGEST = 250;
+
 class HoldControl {
+  private last = 0;
   private readonly timer = new HoldTimer();
   private readonly loop: FrameLoop;
   private readonly button: HTMLButtonElement;
 
   constructor(button: HTMLButtonElement, done: () => void) {
     this.button = button;
-    this.loop = new FrameLoop((dt) => {
-      const phase = this.timer.advance(dt * 1000);
+    this.loop = new FrameLoop((_, now) => {
+      const phase = this.timer.advance(Math.max(0, Math.min(LONGEST, now - this.last)));
+      this.last = now;
       this.paint();
       if (phase === "filling" || phase === "draining") return;
       this.loop.stop();
@@ -31,6 +36,7 @@ class HoldControl {
   }
 
   press(): void {
+    if (!this.loop.running) this.last = performance.now();
     this.timer.press();
     this.loop.start();
   }

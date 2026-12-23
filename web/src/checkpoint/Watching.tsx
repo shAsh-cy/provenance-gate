@@ -48,12 +48,14 @@ interface DecideProps {
   failure: string | undefined;
   /** Called when an answer goes out: the buttons are about to go, so the focus needs another place. */
   onAnswer: () => void;
+  /** Nobody waits for an answer: this is a recording. */
+  recorded: boolean;
 }
 
 /** Yes and no for one request. The caller gives it the request's key, so a press that began on one request never answers another. */
-export function Decide({ request, sending, timed, carries, opened, store, failure, onAnswer }: DecideProps) {
+export function Decide({ request, sending, timed, carries, opened, store, failure, onAnswer, recorded }: DecideProps) {
   const { approval_id: id } = request;
-  const closed = hurdle(carries, opened.left(request, carries), timed);
+  const closed = recorded ? "These buttons do nothing here, because this is a recording. In your own copy they answer the call." : hurdle(carries, opened.left(request, carries), timed);
   const command = carries.unshowable === null || carries.standsFor > 0 ? null : approveCommand(id);
   const answer = (verdict: "approve" | "deny") => {
     onAnswer();
@@ -73,7 +75,7 @@ export function Decide({ request, sending, timed, carries, opened, store, failur
       <button
         type="button"
         className="pgx-button"
-        disabled={sending}
+        disabled={sending || recorded}
         onClick={() => {
           answer("deny");
         }}
@@ -138,29 +140,34 @@ export function Verdict({ line, failure, said }: { line: LiveCall; failure: stri
 /**
  * Which line is in view. A request on screen stays there, also when another
  * one runs out sooner, until it is answered and the reader moves on: nobody
- * should read one call and answer another.
+ * should read one call and answer another. A recording has nobody to answer,
+ * so each of its steps shows the call it is about.
  */
-export function useLine(lines: readonly LiveCall[]) {
-  const [chosen, setChosen] = useState<string | null>(null);
+export function useLine(lines: readonly LiveCall[], recorded: boolean) {
+  const [picked, setPicked] = useState<{ id: string; from: readonly LiveCall[] } | null>(null);
   const [held, setHeld] = useState<string | null>(null);
-  const line = lines.find((l) => l.call.id === chosen) ?? lines.find((l) => l.call.id === held) ?? lines[0] ?? null;
+  const chosen = recorded && picked?.from !== lines ? null : (picked?.id ?? null);
+  const line = lines.find((l) => l.call.id === chosen) ?? (recorded ? undefined : lines.find((l) => l.call.id === held)) ?? lines[0] ?? null;
   const waits = line?.approval != null && isWaiting(line.approval.status);
   if (waits && line.call.id !== held) setHeld(line.call.id);
   return {
     line,
     waits,
-    choose: setChosen,
+    choose: (id: string) => {
+      setPicked({ id, from: lines });
+    },
     next: () => {
-      setChosen(null);
+      setPicked(null);
       setHeld(null);
     },
   };
 }
 
 export default function Watching({ store, perf }: { store: AppStore; perf: PerfFile | null }) {
-  const { live, link, missing, failures, clock, listed } = useStore(store, (s) => s.console);
+  const { phase, live, link, missing, failures, clock, listed } = useStore(store, (s) => s.console);
+  const recorded = phase === "recorded";
   const lines = useMemo(() => liveCalls(live), [live]);
-  const { line, waits, choose, next } = useLine(lines);
+  const { line, waits, choose, next } = useLine(lines, recorded);
   const opened = useOpened();
   const said = useRef<HTMLParagraphElement>(null);
   const calls = lines.map((l) => l.call);
@@ -182,6 +189,7 @@ export default function Watching({ store, perf }: { store: AppStore; perf: PerfF
         store={store}
         failure={failure}
         onAnswer={() => said.current?.focus({ preventScroll: true })}
+        recorded={recorded}
       />
     ) : null;
   return (
@@ -200,7 +208,7 @@ export default function Watching({ store, perf }: { store: AppStore; perf: PerfF
             {request === undefined || line.carries === null ? null : (
               <>
                 <Waiting request={request} call={line.call} carries={line.carries} opened={opened} waits={waits} />
-                {waits && line.carries.standsFor === 0 && deadline(request.expires_at) !== null ? <p className="cp-gap">{deadline(request.expires_at)}</p> : null}
+                {waits && !recorded && line.carries.standsFor === 0 && deadline(request.expires_at) !== null ? <p className="cp-gap">{deadline(request.expires_at)}</p> : null}
               </>
             )}
             {stacked ? decide : null}
@@ -238,7 +246,7 @@ export default function Watching({ store, perf }: { store: AppStore; perf: PerfF
                 choose(c.id);
               }}
               label="Latest calls"
-              caption={waiting === 0 ? `${plural(Math.max(live.decisionsSeen, calls.length), "call")} since this page opened` : `${plural(waiting, "call")} ${waiting === 1 ? "waits" : "wait"}, the soonest to run out at the top`}
+              caption={waiting === 0 ? `${plural(Math.max(live.decisionsSeen, calls.length), "call")} ${recorded ? "in this recording so far" : "since this page opened"}` : `${plural(waiting, "call")} ${waiting === 1 ? "waits" : "wait"}, the soonest to run out at the top`}
             />
           </>
         )}

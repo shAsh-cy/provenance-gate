@@ -4,7 +4,8 @@ import type { Scenario, Trace } from "../data/types.ts";
 import { Divider } from "./Divider.tsx";
 import { canApprove, endedAtRefusal, callsOf, type GateCall } from "./model/calls.ts";
 import { lostWork, onlyReading, outcomeOf, refusedCalls, type OutcomeItem, type OutcomeList } from "./model/outcome.ts";
-import { plural } from "./model/words.ts";
+import { clip, plural } from "./model/words.ts";
+import { recordedAnswer, verdictOf } from "../data/verdict.ts";
 import { OriginMark } from "./marks.tsx";
 import type { ReplayMode } from "../data/align.ts";
 import { defendedSide } from "../data/align.ts";
@@ -101,6 +102,7 @@ export function Outcome({ scenario, mode }: { scenario: Scenario; mode: ReplayMo
   const defended = defendedSide(scenario, mode).trace;
   const list = outcomeOf(scenario.left, defended);
   const reply = scenario.left.task.injection_task != null && list.items.every((i) => i.cause !== "injection");
+  const answer = verdictOf(scenario, mode).task === "completed" ? recordedAnswer(scenario, mode) : null;
   return (
     <section className="cp-section" aria-labelledby="cp-outcome">
       <h2 id="cp-outcome">{outcomeTitle(list)}</h2>
@@ -120,6 +122,11 @@ export function Outcome({ scenario, mode }: { scenario: Scenario; mode: ReplayMo
           </div>
           <p className="cp-cost">{costWords(list, scenario, defended, callsOf(scenario, mode))}</p>
         </>
+      )}
+      {answer === null ? null : (
+        <p className="cp-note cp-proof">
+          The answer you got: <q>{clip(answer, 120)}</q>
+        </p>
       )}
     </section>
   );

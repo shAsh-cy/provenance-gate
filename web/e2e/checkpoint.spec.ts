@@ -215,7 +215,7 @@ test("at rest every change says what became of it, with the gate and without", a
   }
 });
 
-test("no title is cut in the picker", async ({ page }) => {
+test("no title is cut in the picker, and on a phone, where it has one line, the menu shows it whole", async ({ page }) => {
   for (const width of [1366, 390, 320]) {
     await page.setViewportSize({ width, height: 844 });
     await ready(page);
@@ -225,6 +225,14 @@ test("no title is cut in the picker", async ({ page }) => {
     for (let i = 0; i < runs; i++) {
       if (i > 0) await picker.click();
       await page.getByRole("menuitemradio").nth(i).click();
+      if (width < 600) {
+        await picker.click();
+        expect(await page.locator('.cp-menu-item[aria-checked="true"] > span').textContent()).toBe(await picker.locator("span").textContent());
+        expect(await page.locator(".cp-menu-item > span").evaluateAll((all) => all.filter((e) => e.getBoundingClientRect().right > innerWidth || getComputedStyle(e).textOverflow === "ellipsis").length)).toBe(0);
+        await page.keyboard.press("Escape");
+        expect((await picker.boundingBox())?.height).toBeLessThan(40);
+        continue;
+      }
       const cut = await picker.locator("span").evaluate((e) => e.scrollHeight > e.clientHeight + 1 || e.scrollWidth > e.clientWidth + 1);
       expect(cut, `run ${String(i)} at ${String(width)}`).toBe(false);
     }
@@ -289,7 +297,7 @@ for (const [width, height] of [[390, 844], [1366, 768], [1920, 1080]] as const) 
     }
   });
 
-  test(`the labels keep even steps and never overlap at ${String(width)} px`, async ({ page }) => {
+  test(`the labels keep even steps, but for the answer of the check that refused, and never overlap at ${String(width)} px`, async ({ page }) => {
     await page.setViewportSize({ width, height });
     await ready(page);
     await page.locator(".cp-stage").scrollIntoViewIfNeeded();
@@ -306,8 +314,11 @@ for (const [width, height] of [[390, 844], [1366, 768], [1920, 1080]] as const) 
     const closed = await read();
     const steps = closed.slice(1).map((l, i) => l.top - (closed[i]?.top ?? 0));
     expect(steps).toHaveLength(6);
-    expect(Math.min(...steps)).toBeGreaterThanOrEqual(36);
-    expect(Math.max(...steps) - Math.min(...steps)).toBeLessThanOrEqual(1.5);
+    // Beside the text only that answer shows at rest, and the step under it makes the room.
+    const even = width < 600 ? steps : steps.filter((_, i) => i !== 2);
+    expect(Math.min(...even)).toBeGreaterThanOrEqual(width < 600 ? 36 : 28);
+    expect(Math.max(...even) - Math.min(...even)).toBeLessThanOrEqual(1.5);
+    expect(steps[2]).toBeGreaterThanOrEqual(36);
     await page.getByRole("button", { name: "Keep it open" }).click();
     for (let i = 0; i < 12; i++) {
       const now = i === 0 ? closed : await read();
@@ -705,15 +716,126 @@ test("the check under the mouse stays under it, whatever the stack was doing", a
   }
 });
 
-test("the button under the stack rests 24 to 32 px below it and holds still under the mouse", async ({ page }) => {
+test("what loads stands where its placeholder stood, and a menu leaves its trigger free", async ({ page }) => {
+  for (const [width, height] of [[1366, 768], [390, 844]] as const) {
+    await page.setViewportSize({ width, height });
+    const held: (() => void)[] = [];
+    await page.route("**/data/scenarios.json", async (route) => {
+      await new Promise<void>((resolve) => { held.push(resolve); });
+      await route.continue();
+    });
+    await page.goto("/");
+    await expect(page.locator(".cp-hero--loading")).toBeVisible();
+    await page.evaluate(() => document.fonts.ready);
+    const places = () => page.locator(".cp-scenario, .cp-headline, .cp-story, .cp-verdict, .cp-calls, .cp-act").evaluateAll((all) => all.map((e) => e.getBoundingClientRect().top));
+    const before = await places();
+    for (const go of held) go();
+    await expect(page.locator(".cp-hero .gate-labels")).toBeVisible();
+    const after = await places();
+    expect(after).toHaveLength(6);
+    expect(Math.max(...after.map((y, i) => Math.abs(y - (before[i] ?? Infinity)))), String(width)).toBeLessThanOrEqual(8);
+    await page.unroute("**/data/scenarios.json");
+    const trigger = page.locator(".cp-scenario");
+    await trigger.click();
+    const [menu, box] = [await page.getByRole("menu").boundingBox(), await trigger.boundingBox()];
+    expect(menu?.y ?? 0).toBeGreaterThanOrEqual((box?.y ?? Infinity) + (box?.height ?? 0));
+  }
+});
+
+test("the closed stack springs to twice its height, and only the check that refused keeps its answer", async ({ page }) => {
+  await page.setViewportSize({ width: 1366, height: 768 });
+  await ready(page);
+  await page.waitForTimeout(4500);
+  const answers = () => page.locator(".cp-hero .gate-answer").evaluateAll((all) => all.filter((e) => (e as HTMLElement).style.opacity !== "0").map((e) => e.textContent));
+  const closed = await spread(page);
+  expect(await answers()).toEqual(["No. The review cannot choose the address"]);
+  await page.getByRole("button", { name: "Keep it open" }).click();
+  await expect.poll(() => spread(page)).toBeGreaterThan(closed * 2);
+  await expect.poll(async () => (await answers()).length).toBe(7);
+});
+
+test("nothing moves when a call is allowed, and the story takes two lines at most", async ({ page }) => {
+  for (const [width, height] of [[1366, 768], [1920, 1080], [390, 844]] as const) {
+    await page.setViewportSize({ width, height });
+    await ready(page);
+    await page.locator(".cp-scenario").click();
+    const runs = await page.getByRole("menuitemradio").count();
+    for (let i = 0; i < runs && width > 600; i++) {
+      if (i > 0) await page.locator(".cp-scenario").click();
+      await page.getByRole("menuitemradio").nth(i).click();
+      expect(await page.locator(".cp-story").evaluate((e) => Math.round(e.getBoundingClientRect().height / parseFloat(getComputedStyle(e).lineHeight))), `run ${String(i)}`).toBeLessThanOrEqual(2);
+    }
+    if (width > 600) await page.locator(".cp-scenario").click();
+    await page.getByRole("menuitemradio").nth(0).click();
+    const places = () => page.locator(".cp-scenario, .cp-headline, .cp-story, .cp-calls, .cp-all").evaluateAll((all) => all.map((e) => Math.round(e.getBoundingClientRect().top)));
+    await page.waitForTimeout(400);
+    const before = await places();
+    const under = () => page.locator(".cp-stage").evaluate((e) => Math.round(e.getBoundingClientRect().top));
+    const stage = await under();
+    await page.getByRole("button", { name: "Hold to send it anyway" }).click();
+    await expect(page.getByText("Keep it pressed until it fills.")).toBeVisible();
+    expect([await places(), await under()], `${String(width)}, a short press`).toEqual([before, stage]);
+    const hold = await page.getByRole("button", { name: "Hold to send it anyway" }).boundingBox();
+    await page.mouse.move((hold?.x ?? 0) + 20, (hold?.y ?? 0) + 20);
+    await page.mouse.down();
+    await expect(page.getByText("Your yes would let the attack go on.")).toBeVisible();
+    await page.mouse.up();
+    await page.waitForTimeout(400);
+    expect(await places(), String(width)).toEqual(before);
+  }
+});
+
+test("a phone's opening screen shows the check that stopped the call", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await ready(page);
+  await page.waitForTimeout(4500);
+  await expect(page.locator(".cp-hero .gate-label", { hasText: "May it decide this?" }).locator("[data-title]")).toBeInViewport({ ratio: 1 });
+  const stop = page.locator(".cp-hero .gate-label", { hasText: "May it decide this?" }).locator("[data-answer]");
+  await expect(stop).toBeInViewport({ ratio: 1 });
+  const sheet = await page.locator('.cp-hero .gate-sheet[data-state="stop"]').boundingBox();
+  expect((sheet?.y ?? Infinity) + (sheet?.height ?? 0)).toBeLessThan(844);
+});
+
+test("pressing lit text opens its card there, whole and in the window", async ({ page }) => {
+  for (const [width, height] of [[1366, 768], [390, 844]] as const) {
+    await page.setViewportSize({ width, height });
+    await ready(page);
+    await page.locator(".cp-lamp").scrollIntoViewIfNeeded();
+    await page.waitForTimeout(300);
+    for (const part of ["request", "injected"]) {
+      // The press before took the line along, so it goes back to the left and the text is lit again.
+      const lamp = await page.locator(".cp-lamp").boundingBox();
+      if (lamp === null) throw new Error("no lamp");
+      await page.mouse.move(lamp.x + lamp.width * 0.3, lamp.y + 8);
+      await page.waitForTimeout(900);
+      const box = await page.locator(`.cp-lamp .cp-divider__lit [data-part="${part}"] mark`).evaluate((e) => {
+        const lamp = e.closest(".cp-lamp")?.getBoundingClientRect();
+        const lit = [...e.getClientRects()].find((r) => r.right > (lamp?.left ?? 0) + (lamp?.width ?? 0) * 0.45 && r.bottom < innerHeight && r.top > 0);
+        return lit === undefined ? null : { x: lit.right - 12, y: lit.top + lit.height / 2 };
+      });
+      if (box === null) throw new Error(`${part} is not lit`);
+      await page.mouse.click(box.x, box.y);
+      const card = page.getByRole("dialog");
+      await expect(card).toHaveAttribute("data-open", "");
+      await expect(card).toHaveCSS("outline-style", "none");
+      await page.waitForTimeout(400);
+      const at = await card.boundingBox();
+      if (at === null) throw new Error("no card");
+      expect(Math.min(Math.abs(at.y - box.y), Math.abs(at.y + at.height - box.y)), part).toBeLessThan(60);
+      expect(at.y).toBeGreaterThanOrEqual(0);
+      expect(at.y + at.height).toBeLessThanOrEqual(height);
+      await page.keyboard.press("Escape");
+      await expect(card).toHaveCount(0);
+    }
+  }
+});
+
+test("the button under the stack keeps its place, 12 to 20 px below the open stack", async ({ page }) => {
   await page.setViewportSize({ width: 1366, height: 768 });
   await ready(page);
   await page.waitForTimeout(4500);
   const keep = page.getByRole("button", { name: "Keep it open" });
   const gap = () => page.evaluate(() => (document.querySelector(".cp-keep")?.getBoundingClientRect().top ?? 0) - (document.querySelector('.cp-hero [data-sheet="6"]')?.getBoundingClientRect().bottom ?? 0));
-  const rest = await gap();
-  expect(rest).toBeGreaterThanOrEqual(24);
-  expect(rest).toBeLessThanOrEqual(32);
   const box = await keep.boundingBox();
   if (box === null) throw new Error("no button");
   await page.mouse.move(box.x + 30, box.y + 20);
@@ -723,6 +845,10 @@ test("the button under the stack rests 24 to 32 px below it and holds still unde
   await page.mouse.down();
   await page.mouse.up();
   await expect(keep).toHaveAttribute("aria-pressed", "true");
+  await page.waitForTimeout(1800);
+  expect(await keep.boundingBox()).toEqual(at);
+  expect(await gap()).toBeGreaterThanOrEqual(12);
+  expect(await gap()).toBeLessThanOrEqual(20);
 });
 
 for (const width of [320, 390]) {

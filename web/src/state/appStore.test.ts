@@ -1,21 +1,17 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { Fetch } from "../data/load.ts";
-import { APPROVAL, DECISION, HELLO, eventStream, fixtureFetch, makeStore, memoryStorage, nodeDigest, settle, shipped } from "../testing.ts";
-import { AppStore, nextFrame, parseHash, routeHash } from "./appStore.ts";
-import { PORT_KEY, applyEvent, eventCountText, initialLive, parseEvent, validPort } from "./live.ts";
+import { APPROVAL, DECISION, HELLO, fixtureFetch, makeStore, nodeDigest, settle, shipped } from "../testing.ts";
+import { AppStore, nextFrame, parseHash } from "./appStore.ts";
+import { applyEvent, initialLive } from "./live.ts";
 
 afterEach(() => {
   vi.useRealTimers();
 });
 
 describe("routing", () => {
-  it("parses and writes hashes", () => {
+  it("reads hashes", () => {
     expect(parseHash("#flow/banking-x")).toEqual({ view: "flow", scenarioId: "banking-x" });
     expect(parseHash("")).toEqual({ view: "replay", scenarioId: null });
     expect(parseHash("#nope/")).toEqual({ view: "replay", scenarioId: null });
-    expect(routeHash("replay", "a b")).toBe("#replay/a%20b");
-    expect(routeHash("bench", "x")).toBe("#bench");
-    expect(routeHash("flow", null)).toBe("#flow");
   });
 
   it("selects views, loads their data once and writes the hash", async () => {
@@ -97,11 +93,8 @@ describe("audit", () => {
 });
 
 describe("live reducer", () => {
-  it("parses events and applies them", () => {
-    expect(parseEvent("{")).toBeNull();
-    expect(parseEvent("[]")).toBeNull();
-    expect(parseEvent('{"type":"heartbeat","ts":1,"seq":1}')?.type).toBe("heartbeat");
-    let s = initialLive(null);
+  it("applies events", () => {
+    let s = initialLive();
     s = applyEvent(s, HELLO as never);
     expect(s.phase).toBe("connected");
     s = applyEvent(s, DECISION as never);
@@ -113,121 +106,7 @@ describe("live reducer", () => {
     s = applyEvent(s, { type: "heartbeat", ts: 1, seq: 4 });
     expect(s.events).toBe(6);
     expect(s.decisionsSeen).toBe(1);
-    expect(eventCountText(s)).toBe("1 decision, 5 other events");
-    expect(eventCountText({ events: 4, decisionsSeen: 3 })).toBe("3 decisions, 1 other event");
-    expect(eventCountText({ events: 0, decisionsSeen: 0 })).toBe("0 decisions, 0 other events");
     expect(applyEvent(s, { ...HELLO, schema_version: 2 } as never).phase).toBe("version_mismatch");
-    expect(validPort("8787")).toBe(true);
-    expect(validPort("0")).toBe(false);
-    expect(validPort("70000")).toBe(false);
-    expect(validPort("80a")).toBe(false);
-  });
-});
-
-describe("live connection", () => {
-  function liveStore(fetch: Fetch, storage = memoryStorage()) {
-    const store = makeStore({ fetch, storage, route: { view: "live" } });
-    store.setPort("8787");
-    return store;
-  }
-
-  it("rejects an invalid port or empty token", async () => {
-    const store = liveStore(fixtureFetch());
-    store.setPort("x");
-    await store.connect("tok");
-    expect(store.getSnapshot().live.detail).toMatch(/port/);
-    store.setPort("8787");
-    await store.connect("  ");
-    expect(store.getSnapshot().live.phase).toBe("unconfigured");
-  });
-
-  it("streams events with a bearer header, remembers only the port, and resolves approvals", async () => {
-    const stream = eventStream();
-    const calls: { url: string; init?: RequestInit }[] = [];
-    const fetch: Fetch = (url, init) => {
-      calls.push({ url, ...(init === undefined ? {} : { init }) });
-      if (url.endsWith("/events")) return Promise.resolve(stream.response);
-      if (url.includes("/approve")) return Promise.resolve(new Response(null, { status: 204 }));
-      return Promise.resolve(new Response("", { status: 500 }));
-    };
-    const storage = memoryStorage();
-    const store = liveStore(fetch, storage);
-    store.setRememberPort(true);
-    const done = store.connect("secret-token");
-    expect(store.getSnapshot().live.phase).toBe("connecting");
-    stream.send(HELLO);
-    stream.raw("data: not json\n\n");
-    stream.send(DECISION);
-    stream.send(APPROVAL);
-    await settle();
-    expect(calls[0]?.url).toBe("http://127.0.0.1:8787/events");
-    expect(new Headers(calls[0]?.init?.headers).get("Authorization")).toBe("Bearer secret-token");
-    expect(storage.map.get(PORT_KEY)).toBe("8787");
-    expect([...storage.map.values()].join()).not.toContain("secret-token");
-    const live = store.getSnapshot().live;
-    expect(live.phase).toBe("connected");
-    expect(live.decisions).toHaveLength(1);
-    await store.resolveApproval("a1", "approve");
-    expect(calls.at(-1)?.url).toBe("http://127.0.0.1:8787/approvals/a1/approve");
-    expect(calls.at(-1)?.init?.method).toBe("POST");
-    expect(store.getSnapshot().live.approvals[0]?.status).toBe("approved");
-    await store.resolveApproval("a1", "deny");
-    expect(store.getSnapshot().live.approvals[0]?.status).toBe("failed");
-    stream.close();
-    await done;
-    expect(store.getSnapshot().live.phase).toBe("unreachable");
-    expect(store.getSnapshot().live.detail).toMatch(/closed/);
-    store.setRememberPort(false);
-    expect(storage.map.has(PORT_KEY)).toBe(false);
-  });
-
-  it("restores a remembered port", () => {
-    const store = makeStore({ storage: memoryStorage({ [PORT_KEY]: "9000" }) });
-    expect(store.getSnapshot().live.port).toBe("9000");
-    expect(store.getSnapshot().live.rememberPort).toBe(true);
-  });
-
-  it("maps 401, server errors and network failures to their screens", async () => {
-    const status = (code: number): Fetch => () => Promise.resolve(new Response("", { status: code }));
-    let store = liveStore(status(401));
-    await store.connect("t");
-    expect(store.getSnapshot().live.phase).toBe("unauthorized");
-    store = liveStore(() => Promise.resolve(new Response('{"error": "wrong_token_scope"}', { status: 403 })));
-    await store.connect("t");
-    expect(store.getSnapshot().live.phase).toBe("wrong_scope");
-    store = liveStore(() => Promise.resolve(new Response('{"error": "not_local"}', { status: 403 })));
-    await store.connect("t");
-    expect(store.getSnapshot().live).toMatchObject({ phase: "unreachable", detail: "The gateway answered HTTP 403." });
-    store = liveStore(status(503));
-    await store.connect("t");
-    expect(store.getSnapshot().live.detail).toMatch(/503/);
-    store = liveStore(() => Promise.reject(new TypeError("refused")));
-    await store.connect("t");
-    expect(store.getSnapshot().live.phase).toBe("unreachable");
-    await store.resolveApproval("zz", "deny");
-    expect(store.getSnapshot().live.approvals).toHaveLength(0);
-  });
-
-  it("stops on a version mismatch, survives a reset stream, and disconnects", async () => {
-    let stream = eventStream();
-    const store = liveStore(() => Promise.resolve(stream.response));
-    const a = store.connect("t");
-    stream.send({ ...HELLO, schema_version: 2 });
-    await a;
-    expect(store.getSnapshot().live.phase).toBe("version_mismatch");
-    stream = eventStream();
-    const b = store.retry();
-    stream.fail();
-    await b;
-    expect(store.getSnapshot().live.phase).toBe("unreachable");
-    stream = eventStream();
-    const c = store.retry();
-    await settle();
-    store.disconnect();
-    stream.send(HELLO);
-    await c;
-    expect(store.getSnapshot().live.phase).toBe("unconfigured");
-    expect(store.getSnapshot().live.port).toBe("8787");
   });
 });
 

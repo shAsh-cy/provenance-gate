@@ -14,14 +14,18 @@ export interface Placement {
 }
 
 const GAP = 12;
+/** About one line of text: a card stands clear of the words that were pressed. */
+const LINE = 32;
+/** The least height of a menu that scrolls. */
+const LEAST = 260;
 
 /** Where a card of `width` by `height` goes for a trigger box in a window. A menu is `aligned`: it starts at its trigger's left edge. */
 export function placeCard(trigger: DOMRect, width: number, height: number, view: { width: number; height: number }, aligned = false): Placement {
   const middle = trigger.left + Math.min(trigger.width / 2, 40);
   const left = Math.max(GAP, Math.min(view.width - width - GAP, aligned ? trigger.left : middle - width * 0.3));
   const above = trigger.bottom + height + GAP * 2 > view.height && trigger.top - height - GAP > 0;
-  const top = above ? trigger.top - height - GAP : Math.max(GAP, Math.min(view.height - height - GAP, trigger.bottom + GAP));
-  return { left, top, originX: middle - left, originY: above ? height + GAP : -GAP };
+  const top = above ? Math.min(view.height, trigger.top) - height - GAP : Math.max(GAP, Math.min(view.height - height - GAP, trigger.bottom + GAP));
+  return { left, top, originX: middle - left, originY: above ? Math.min(height + GAP, trigger.top - top) : -GAP };
 }
 
 export interface OriginMenuProps {
@@ -43,6 +47,8 @@ export function OriginMenu({ label, trigger, triggerClass = "", triggerStyle, ki
   const [open, setOpen] = useState(false);
   const button = useRef<HTMLButtonElement>(null);
   const card = useRef<HTMLDivElement>(null);
+  /** Where a press outside the trigger, on what it explains, asked for the card. */
+  const press = useRef<DOMRect | null>(null);
   const id = useId();
 
   const close = () => {
@@ -53,7 +59,10 @@ export function OriginMenu({ label, trigger, triggerClass = "", triggerStyle, ki
   useLayoutEffect(() => {
     const el = card.current;
     if (!open || el === null || button.current === null) return;
-    const p = placeCard(button.current.getBoundingClientRect(), el.offsetWidth, el.offsetHeight, { width: window.innerWidth, height: window.innerHeight }, kind === "menu");
+    // A menu never covers its trigger: it scrolls when the room under it is short, unless that is too little to choose from.
+    const below = window.innerHeight - button.current.getBoundingClientRect().bottom - GAP * 2;
+    if (kind === "menu" && below >= LEAST) el.style.maxHeight = `${below}px`;
+    const p = placeCard(press.current ?? button.current.getBoundingClientRect(), el.offsetWidth, el.offsetHeight, { width: window.innerWidth, height: window.innerHeight }, kind === "menu");
     el.style.left = `${p.left}px`;
     el.style.top = `${p.top}px`;
     el.style.transformOrigin = `${p.originX}px ${p.originY}px`;
@@ -112,7 +121,10 @@ export function OriginMenu({ label, trigger, triggerClass = "", triggerStyle, ki
           // Moving into the open card is not leaving.
           if (!open) onBlurTrigger?.();
         }}
-        onClick={() => {
+        onClick={(e) => {
+          const box = e.currentTarget.getBoundingClientRect();
+          const outside = e.detail > 0 && (e.clientX < box.left || e.clientX > box.right || e.clientY < box.top || e.clientY > box.bottom);
+          press.current = outside ? new DOMRect(e.clientX, e.clientY - LINE / 2, 0, LINE) : null;
           setOpen(!open);
         }}
       >

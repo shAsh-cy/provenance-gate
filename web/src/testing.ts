@@ -63,7 +63,7 @@ export function memoryStorage(initial: Record<string, string> = {}) {
   };
 }
 
-export function makeStore(options: { fetch?: Fetch; route?: Partial<Route>; theme?: Theme; ui?: Ui; storage?: ReturnType<typeof memoryStorage>; writeHash?: (h: string) => void; writeUi?: (ui: Ui) => void } = {}) {
+export function makeStore(options: { fetch?: Fetch; route?: Partial<Route>; theme?: Theme; ui?: Ui; storage?: ReturnType<typeof memoryStorage>; writeHash?: (h: string) => void; writeUi?: (ui: Ui) => void; publicSite?: boolean } = {}) {
   return new AppStore(
     {
       fetch: options.fetch ?? fixtureFetch(),
@@ -71,6 +71,7 @@ export function makeStore(options: { fetch?: Fetch; route?: Partial<Route>; them
       storage: options.storage ?? memoryStorage(),
       writeHash: options.writeHash ?? (() => undefined),
       ...(options.writeUi === undefined ? {} : { writeUi: options.writeUi }),
+      ...(options.publicSite === undefined ? {} : { publicSite: options.publicSite }),
       stepMs: 100,
     },
     { route: { view: "replay", scenarioId: null, ...options.route }, theme: options.theme ?? "light", ui: options.ui ?? "minimal" },

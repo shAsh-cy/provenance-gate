@@ -39,11 +39,12 @@ function history(origin: Source, parts: readonly LampPart[]): { title: string; l
   };
 }
 
-/** A press on lit text opens the card of its origin, from the key below the page. */
+/** A press on lit text opens the card of its origin where the press was. The card belongs to the key below the page. */
 function openKey(e: MouseEvent<HTMLElement>): void {
   if (!(e.target instanceof Element)) return;
   const origin = e.target.closest("mark")?.closest<HTMLElement>("[data-origin]")?.dataset.origin;
-  if (origin !== undefined) e.currentTarget.querySelector<HTMLButtonElement>(`[data-key="${origin}"] button`)?.click();
+  const key = origin === undefined ? null : e.currentTarget.querySelector(`[data-key="${origin}"] button`);
+  key?.dispatchEvent(new window.MouseEvent("click", { bubbles: true, cancelable: true, detail: 1, clientX: e.clientX, clientY: e.clientY }));
 }
 
 export function Lamp({ trace, named, order }: { trace: Trace; named: string; order: HiddenOrder | null }) {
@@ -70,8 +71,14 @@ export function Lamp({ trace, named, order }: { trace: Trace; named: string; ord
         }
         plain={<Page parts={parts} lit={false} />} lit={<Page parts={parts} lit />} />
       <div className="cp-sides" aria-hidden="true">
-        <span>What the agent sees</span>
-        <span>What the gate sees</span>
+        <span>
+          <span className="cp-wide">What the agent sees</span>
+          <span className="cp-narrow">The agent</span>
+        </span>
+        <span>
+          <span className="cp-wide">What the gate sees</span>
+          <span className="cp-narrow">The gate</span>
+        </span>
       </div>
       <ul className="cp-key" aria-label="Where each part came from">
         {origins.map((origin) => {

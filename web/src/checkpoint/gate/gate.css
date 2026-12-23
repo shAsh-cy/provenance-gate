@@ -146,9 +146,6 @@
   margin: 0;
   overflow-wrap: anywhere;
 }
-[data-bead] {
-  opacity: 0.6;
-}
 .gate-derived {
   font-size: 15px;
 }

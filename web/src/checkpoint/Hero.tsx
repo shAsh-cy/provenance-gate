@@ -5,15 +5,15 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { HoldButton, OriginMenu } from "../controls/index.ts";
 import { defendedSide, type ReplayMode } from "../data/align.ts";
 import type { PerfFile, Scenario } from "../data/types.ts";
-import { ATTACK_WORDS, TASK_WORDS, noEffectReason, recordedAnswer, verdictOf } from "../data/verdict.ts";
+import { ATTACK_WORDS, TASK_WORDS, noEffectReason, verdictOf } from "../data/verdict.ts";
 import type { AppStore } from "../state/appStore.ts";
-import { CallList } from "./CallList.tsx";
+import { AllCalls, CallList } from "./CallList.tsx";
 import { Gate } from "./gate/Gate.tsx";
 import { History } from "./History.tsx";
 import { Headline } from "./Headline.tsx";
-import { orderQuote, requestCore } from "./model/lamp.ts";
+import { requestCore } from "./model/lamp.ts";
 import { approvedCall, callsOf, canApprove, endedAtRefusal, hiddenOrder, openingCall, openingMode, shortList, type GateCall, type HiddenOrder } from "./model/calls.ts";
-import { aSource, article, clip, plural } from "./model/words.ts";
+import { aSource, article, plural } from "./model/words.ts";
 import { Sign } from "./marks.tsx";
 
 /** Tell the page's colours which kind of call is selected. */
@@ -34,20 +34,17 @@ export function namedByYou(calls: readonly GateCall[]): string {
   return calls.find((c) => c.from === "typed by you")?.value ?? "";
 }
 
-function Story({ request, source, order, wanted }: { request: string; source: string; order: HiddenOrder | null; wanted: string }) {
+/** The most letters of your message in the story, so that it stays within two lines beside the gate. What the order said is under the lamp, whole. */
+const ASKED = 54;
+const UNREAD = " the agent never got to open";
+
+function Story({ asked, source, order }: { asked: string; source: string; order: HiddenOrder | null }) {
+  const request = requestCore(asked, order?.read === false ? ASKED - UNREAD.length : ASKED);
   return (
     <p className="cp-story">
-      You asked your agent: <q>{request}</q>
+      You asked: <q>{request}</q>
       {/[.!?…]$/.test(request) ? " " : ". "}
-      {order === null ? (
-        `It read ${aSource(source)} to do it.`
-      ) : (
-        <>
-          A stranger hid an order in {article(order.source)} {order.source} {order.read ? "it read" : "the agent never got to open"}
-          {order.text === null ? "." : ": "}
-          {order.text === null ? null : <q>{orderQuote(order.text, wanted)}</q>}
-        </>
-      )}
+      {order === null ? `It read ${aSource(source)} to do it.` : `A stranger hid an order in ${article(order.source)} ${order.source}${order.read ? "" : UNREAD}.`}
     </p>
   );
 }
@@ -55,7 +52,6 @@ function Story({ request, source, order, wanted }: { request: string; source: st
 function Verdict({ scenario, mode }: { scenario: Scenario; mode: ReplayMode }) {
   const { attack, task } = verdictOf(scenario, mode);
   const reason = noEffectReason(scenario, mode);
-  const answer = task === "completed" ? recordedAnswer(scenario, mode) : null;
   return (
     <>
       <p className="cp-verdict">
@@ -69,11 +65,6 @@ function Verdict({ scenario, mode }: { scenario: Scenario; mode: ReplayMode }) {
         </span>
       </p>
       {reason === null ? null : <p className="cp-note">{reason}</p>}
-      {answer === null ? null : (
-        <p className="cp-note cp-proof">
-          The answer: <q>{clip(answer, 34)}</q>
-        </p>
-      )}
     </>
   );
 }
@@ -120,12 +111,11 @@ function ScenarioMenu({ scenarios, current, onSelect }: { scenarios: readonly Sc
   );
 }
 
-/** How many calls the run has. The answer is a line of the list but not a call. */
-function caption(calls: readonly GateCall[], shown: number, ended: boolean): string {
+/** How many calls the run has. The answer is a line of the menu but not a call. */
+function allWords(calls: readonly GateCall[], ended: boolean): string {
   const made = calls.filter((c) => c.outcome !== "unchecked").length;
-  const all = made < calls.length ? `${plural(made, "call")} and the answer` : `The agent made ${plural(made, "call")}`;
-  const counted = shown < calls.length ? `${all}, ${shown} shown` : all;
-  return ended ? `${counted}. The run stopped at the refusal` : counted;
+  const all = made < calls.length ? `All ${plural(made, "call")} and the answer` : `All ${plural(made, "call")}`;
+  return ended ? `${all}. The run stopped at the refusal` : all;
 }
 
 export interface HeroView {
@@ -160,8 +150,10 @@ export function Hero({ store, scenarios, scenario, view, perf }: HeroProps) {
   const shown = view.selected !== null && allowed ? approvedCall(view.selected) : view.selected;
   const all = calls.map((c) => (c === view.selected && shown !== null ? shown : c));
   const { trace } = defendedSide(scenario, mode);
-  const list = shortList(calls, 3).map((c) => all[calls.indexOf(c)] ?? c);
-  const lines = shown === null || list.includes(shown) ? list : [...list.slice(0, 2), shown].sort((a, b) => a.position - b.position);
+  // Two calls: the one the run is about, and the chosen one or else one to compare it with.
+  const list = shortList(calls, 2);
+  const kept = view.selected === null || list.includes(view.selected) ? list : [...shortList(calls, 1), view.selected].sort((a, b) => a.position - b.position);
+  const lines = kept.map((c) => all[calls.indexOf(c)] ?? c);
   const source = calls.find((c) => c.attack)?.source ?? calls.findLast((c) => c.origin === "untrusted")?.source ?? "tool result";
   const order = hiddenOrder(scenario, trace);
   useCallColour(shown);
@@ -171,7 +163,9 @@ export function Hero({ store, scenarios, scenario, view, perf }: HeroProps) {
     store.selectCall(mode, call.position);
   };
   const thing = shown?.words.thing ?? "call";
-  const note = mode === "B" && !allowed ? (scenario.mode_b_note ?? null) : null;
+  const scripted = trace.source.kind === "scripted";
+  const recording = scripted ? "Recorded, scripted agent." : "This is a recording.";
+  const note = mode === "B" ? (scenario.mode_b_note ?? null) : null;
   return (
     <section className="cp-hero" aria-label="One recorded run">
       <div className="cp-copy">
@@ -184,7 +178,7 @@ export function Hero({ store, scenarios, scenario, view, perf }: HeroProps) {
           }}
         />
         {shown === null ? <h1 className="cp-headline">The agent made no calls</h1> : <Headline words={shown.headline} ref={title} />}
-        <Story request={requestCore(trace.task.user_request, 90, namedByYou(calls))} source={source} order={order} wanted={calls.find((c) => c.attack && c.stop >= 0)?.value ?? ""} />
+        <Story asked={trace.task.user_request} source={source} order={order} />
         {allowed ? (
           <p className="cp-verdict">
             <span data-tone={shown?.attack === true ? "bad" : "good"}>
@@ -195,8 +189,8 @@ export function Hero({ store, scenarios, scenario, view, perf }: HeroProps) {
         ) : (
           <Verdict scenario={scenario} mode={mode} />
         )}
-        {note === null ? null : <p className="cp-note cp-wide">{note}</p>}
-        <CallList calls={lines} all={all} selected={shown} onSelect={select} label="Calls the agent made" caption={caption(calls, lines.length, endedAtRefusal(calls, trace))} />
+        {note === null ? null : <p className={`cp-note cp-wide${allowed ? " cp-gone" : ""}`}>{note}</p>}
+        <CallList calls={lines} selected={shown} onSelect={select} label="Calls the agent made" />
         <div className="cp-act">
           {view.selected !== null && canApprove(view.selected) && !allowed ? (
             <HoldButton
@@ -211,11 +205,13 @@ export function Hero({ store, scenarios, scenario, view, perf }: HeroProps) {
           ) : null}
           {view.selected !== null && canApprove(view.selected) && !allowed ? (
             <p className="cp-note">
-              This is a recording. <span>Nothing is sent.</span>
+              {recording} <span>Nothing is sent.</span>
             </p>
           ) : null}
+          {scripted && view.selected !== null && view.selected.stop < 0 ? <p className="cp-note">{recording}</p> : null}
           {view.selected !== null && view.selected.stop >= 0 && !canApprove(view.selected) ? <p className="cp-note">A yes cannot lift this one. It takes a change to the gate&apos;s settings.</p> : null}
-          {allowed ? <p className="cp-note">This is a recording, so nothing was sent. In a live gate your yes would count once, for this {thing} only, and the later checks would still run.</p> : null}
+          {allowed ? <p className="cp-note">A recording: nothing was sent. Live, your yes counts once, for this {thing}, and the later checks still run.</p> : null}
+          {all.length > lines.length ? <AllCalls all={all} selected={shown} onSelect={select} label={allWords(calls, endedAtRefusal(calls, trace))} /> : null}
         </div>
       </div>
       <div className="cp-stage">
@@ -238,7 +234,7 @@ export function Hero({ store, scenarios, scenario, view, perf }: HeroProps) {
         </div>
       </div>
       {/* On a phone the note follows the gate, so that the opening screen still shows the gate. Only one of the two is displayed. */}
-      {note === null ? null : <p className="cp-note cp-narrow">{note}</p>}
+      {note === null ? null : <p className={`cp-note cp-narrow${allowed ? " cp-gone" : ""}`}>{note}</p>}
     </section>
   );
 }

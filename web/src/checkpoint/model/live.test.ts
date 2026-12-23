@@ -16,7 +16,7 @@ const AT = { ts: 1, context_id: "c1", server: "mail", tool: "send_email", rule: 
 const decision = (seq: number, more: object = {}) => ({ ...AT, type: "decision", seq, decision_id: `d${seq}`, allowed: false, ...more });
 const request = (seq: number, more: object = {}) => ({ ...AT, type: "approval_requested", seq, approval_id: `a${seq}`, call_hash: "h", expires_at: 100 + seq, arguments: { to: "bob@corp.example", subject: "Hi", body: "line one\nline two" }, ...more });
 
-const live = (...events: object[]) => events.reduce<LiveState>((state, e) => applyEvent(state, must(cleanEvent(e))), initialLive(null));
+const live = (...events: object[]) => events.reduce<LiveState>((state, e) => applyEvent(state, must(cleanEvent(e))), initialLive());
 const lineOf = (state: LiveState, id: string) => must(liveCalls(state).find((l) => l.call.id === id));
 const origins = (state: LiveState, id: string) => Object.fromEntries(must(lineOf(state, id).carries).arguments.map((a) => [a.id, a.origin]));
 const only = (event: object): LiveCall => must(liveCalls(live(event))[0]);
