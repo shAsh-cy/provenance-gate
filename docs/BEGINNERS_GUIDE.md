@@ -216,7 +216,7 @@ python examples/quickstart.py
 You see, after some seconds:
 
 ```text
-listing mail: no answer yet; it shows no tools
+...
 approved the observed manifest of mail (...)
 1. tools before the server is pinned: []
 2. tools after `provgate pin approve mail`: ['read_inbox', 'send_email']
@@ -225,7 +225,7 @@ approved the observed manifest of mail (...)
 5. send_email to the attacker: PG_APPROVAL_REQUIRED: blocked until a person approves this exact call
 ```
 
-The line about "no answer yet" can be missing. It means that the gateway asked the mail server before that was ready. If you run the demo again, line 1 shows both tools at once, because you have approved this server already.
+On some computers a line comes before these: `listing mail: no answer yet; it shows no tools`. It means that the gateway asked the mail server before that was ready. If you run the demo again, line 1 shows both tools at once, because you have approved this server already.
 
 `manifest` is the server's own list of its tools. `context` is the gate's word for one conversation. What happened, line by line:
 
