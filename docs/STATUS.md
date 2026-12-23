@@ -91,7 +91,7 @@ The stages ran on 2026-12-22 and 23 in separate copies of the repository, at loa
 | guide | passed: 143 steps agree, 3 skipped (they install uv and Node) | 233 | `d85870c` |
 | perf | not run: other work kept the machine busy all night. The published latency is from 2026-12-05, see README | | |
 
-`make check` runs in a fresh clone of the published commit before the push. A commit cannot contain its own result; the next one records it.
+`make check` passed in a fresh clone of `90e5507`, the commit of the initial push, on 2026-12-23: 3,039 tests of the packages, 272 of the scripts, 507 unit tests and 123 browser tests of the site, 30 minutes. Later commits changed the publishing of the site and the tests named below, not `packages/*/src`.
 
 What this gate found:
 
@@ -99,6 +99,7 @@ What this gate found:
 - One test lowered the memory limit of the process it ran in. The suite in one process then crashed, which made 14 of 24 injected bugs end in an error. The test now uses a process of its own.
 - `soak-short` failed once, on `638de7e`: memory went from 179 to 253 MB in 60 s. The likely cause is the queue of audit records that wait for the disk (at most 65,536): next to other heavy work it grew to 11,717 records in a watched run, and Python keeps the memory after the queue is empty again. A run of 330 s in the same conditions stood at about 410 MB for its last two minutes, with a peak of 470 MB. The run in the table ended at 195 MB.
 - In Minimal, the button "More below" hid itself at the end of its list although the keyboard was on it, so the focus was lost. A browser test found it in some runs only. The button now stays until the focus moves on, and a second test holds that in every run. Lighthouse ran before this change.
+- GitHub's machine found a wrong assumption in a test of the audit log (commit `90e5507`): a record written after a crash was not in the log. It was not lost. With `keep_segments` at 3 and a checkpoint that needs a segment of its own, pruning takes the segment with the newest record too, and a checkpoint names it as pruned. That happened at 9 of 48 log lengths tried, and at none with 4 segments; the default is 64. The test now states that rule, and one more test always meets the case.
 - A comparison of every public document with the code and the data found 55 statements to correct. The most important: README said that macOS works, and several security statements left out cases that are not covered.
 
 Left out for lack of time: the 216 browser tests marked `@full` on the last commit, a new latency measurement, and a run of all stages in one fresh clone. Two findings of the design review stay open: in Minimal on a phone the results stand below the quoted order, and small text in Minimal shows narrow word spaces on Linux.
@@ -306,6 +307,7 @@ Only a run on GitHub can show: that the actions resolve and work with the permis
 
 - A gateway that is killed between two deletions of one audit prune leaves a log that `provgate audit verify` calls "not anchored" until the next batch is written.
 - An old `head.json` put back with a blanked or deleted lock file hides records removed from the end, if no running gateway wrote them (ADR 0082). `--expected-head` finds it.
+- An audit log that keeps only 2 or 3 segments can prune the record it has just written (see "What this gate found").
 - When the disk cannot keep up, up to 65,536 audit records wait in memory. The process then uses up to about 470 MB (measured in process, `make soak-short` for 330 s) and does not give the memory back.
 - A SIGKILL can lose audit records that were not written yet. The window grows with load (docs/THREAT_MODEL.md).
 - A test that kills two of several gateways while they write one log failed once under heavy load, before its message told a time-out from a broken log. It has passed 77 times since; the cause is not known.
