@@ -552,43 +552,47 @@ Requests shared between rows. Rows of one model share one record cache, so a req
 - `make perf` measures the passthrough floor for a no-op tool: (a) in memory with no proxy, (b) through the relay with an empty interceptor chain over stdio (ADR 0070; before it, a bare MCP SDK proxy), (c) the same over Streamable HTTP on localhost, 500 calls after 50 warm-up calls per run, median of the runs with min and max for p50, p99 and throughput. Once the gateway is wired through `GatewayHarness`, the same run measures its added p50 and p99 over (b) and (c) for 1 KB, 16 KB and 64 KB results with a stage breakdown, the p50 of labelling a 1 MB result, a policy decision on a cache hit, and the mode A overhead. Budgets: added p50 at most 0.5 ms and added p99 at most 2 ms for results up to 64 KB, labelling 1 MB at most 10 ms at p50, a policy cache hit at most 20 us at p50. Every warm-up and measured call must succeed, and every call through the gateway must carry its decision id; a failed call fails the run. A missed budget is reported with its measured value; a budget's measured value is rounded up, never down.
 - `make soak SOAK_SECS=N` drives the gateway with a seeded mix of about 60% allowed, 25% denied and 15% approval calls across 50 contexts, with audit rotation and pruning on and a 64 KB segment size. It samples VmRSS, VmHWM, `ru_maxrss` and open file descriptors, verifies the audit chain at the end, and writes `bench/soak/result.json`. Memory has plateaued when the mean RSS of the last third of samples is at most 5% above that of the middle third. The soak fails when the chain does not verify, memory has not plateaued, or a call gets a decision other than the one planned for it; the decision is read from the exact error code (`PG_DENIED_POLICY` for the operator rule, `PG_APPROVAL_REQUIRED` with an approval request), and an allowed call must carry a decision id. The soak gateway runs the production redactor with no secret configured, so it measures nothing of redaction.
 
-### Latency of 2026-12-05
+### Latency of 2026-12-23
 
-These figures (`web/public/data/perf.json`, 2026-12-05, commit `4fd8196`) were measured against the superseded floor, a bare MCP SDK proxy. ADR 0070 makes the floor the relay with an empty interceptor chain, so the added latency below also counts the relay's own conversions; the numbers are pending re-measurement against the new floor and are not comparable with it.
+`make perf-when-quiet` on the build machine (6 cores, WSL2, Python 3.13), commit `6573e9c`, 5 runs of 500 calls after 50 warm-up calls, no-op tool. The quiet guard (ADR 0081) passed: the CPUs were 99.0% idle over the 30 s before and 99.2% over the 30 s after, and other programs used 0.3% of all CPUs in between. The data is `web/public/data/perf.json`.
 
-`make perf` on the build machine (6 cores, WSL2, Python 3.13), 5 runs of 500 calls after 50 warm-up calls, no-op tool. Medians of the runs, with the range over runs in brackets. Other projects kept the machine's load average between 10 and 14 during the run, so these are upper-side figures. Added latency is the gateway's p50 minus the floor's p50 on the same transport; stage times are time spent inside each gateway stage. Added latency is a difference of two end-to-end figures measured in separate runs, so it can come out lower than the sum of the stage medians, and within noise it can be negative, as the http 64 KB p99 difference is here.
+Figures are medians of the runs, with the range over runs in brackets. Added latency is the gateway's p50 minus the floor's p50 on the same transport; stage times are time spent inside each gateway stage. It is a difference of two end-to-end figures measured apart, so a single run can come out low or even negative.
 
-Passthrough floor at the time of this measurement: memory is a direct in-process call; stdio and http go through a bare MCP SDK proxy with no gateway logic, so the floor already includes the extra hop.
+The floor: memory is a direct in-process call; stdio and http go through the relay with an empty interceptor chain (ADR 0070), so they already include the extra hop. For comparison only, a bare FastMCP proxy in the same place had a p50 of 4905.4 us over stdio and 4910.9 us over http.
 
 | Transport | p50 (us) | p99 (us) | Calls a second |
 |---|---|---|---|
-| memory | 207.5 (150.1 to 301.9) | 1061.8 | 3857 |
-| stdio | 2749.3 (2362.4 to 3050.7) | 10457.5 | 305 |
-| http | 4038.8 (3913.3 to 4257.0) | 8766.5 | 234 |
+| memory | 132.9 (131.7 to 208.2) | 486.9 | 5030 |
+| stdio | 1775.1 (1749.6 to 1912.0) | 2671.2 | 549 |
+| http | 1942.0 (1885.6 to 2244.9) | 3692.7 | 487 |
 
 Added by the gateway over the floor, with the p50 of each stage:
 
 | Transport | Result | Added p50 (us) | Added p99 (us) | label | codec | policy | audit | encode |
 |---|---|---|---|---|---|---|---|---|
-| stdio | 1 KB | 1257.4 (796.9 to 1693.2) | 1497.6 | 66.8 | 27.5 | 224.2 | 93.4 | 10.5 |
-| stdio | 16 KB | 1304.9 (1050.3 to 1635.2) | 3066.4 | 66.3 | 28.5 | 224.8 | 93.3 | 10.5 |
-| stdio | 64 KB | 1230.7 (788.7 to 1523.9) | 3386.3 | 66.6 | 27.5 | 226.6 | 93.0 | 10.5 |
-| http | 1 KB | 473.3 (139.8 to 910.9) | 1906.7 | 68.0 | 27.4 | 216.8 | 92.3 | 10.4 |
-| http | 16 KB | 289.4 (237.2 to 590.6) | 527.2 | 67.2 | 27.3 | 215.7 | 92.8 | 10.0 |
-| http | 64 KB | 402.3 (44.2 to 627.1) | -2803.9 | 67.7 | 27.2 | 217.2 | 92.8 | 9.6 |
+| stdio | 1 KB | 378.0 (302.0 to 480.9) | 1057.5 | 50.6 | 13.6 | 141.6 | 22.6 | 4.3 |
+| stdio | 16 KB | 319.6 (76.3 to 422.5) | 1331.1 | 50.9 | 13.6 | 143.2 | 22.7 | 4.4 |
+| stdio | 64 KB | 289.4 (264.0 to 416.0) | 828.9 | 53.7 | 14.7 | 160.7 | 24.3 | 4.9 |
+| http | 1 KB | 539.1 (509.7 to 868.9) | 1859.5 | 49.3 | 13.3 | 121.0 | 23.1 | 4.5 |
+| http | 16 KB | 412.1 (290.6 to 693.7) | 1186.5 | 49.9 | 13.7 | 122.3 | 23.1 | 4.4 |
+| http | 64 KB | 503.7 (387.9 to 678.0) | 702.0 | 51.4 | 13.9 | 132.0 | 23.9 | 4.7 |
 
 Budgets (measured values rounded up):
 
 | Budget | Target | Measured | Met |
 |---|---|---|---|
-| added p50 over the stdio floor, results up to 64 KB (worst payload) | 500.0 us | 1304.9 us | no |
-| added p99 over the stdio floor, results up to 64 KB (worst payload) | 2000.0 us | 3386.3 us | no |
-| added p50 over the http floor, results up to 64 KB (worst payload) | 500.0 us | 473.4 us | yes |
-| added p99 over the http floor, results up to 64 KB (worst payload) | 2000.0 us | 1906.7 us | yes |
+| added p50 over the stdio floor, results up to 64 KB (worst payload) | 500.0 us | 378.1 us | yes |
+| added p99 over the stdio floor, results up to 64 KB (worst payload) | 2000.0 us | 1331.2 us | yes |
+| added p50 over the http floor, results up to 64 KB (worst payload) | 500.0 us | 539.2 us | no |
+| added p99 over the http floor, results up to 64 KB (worst payload) | 2000.0 us | 1859.6 us | yes |
 | label a 1 MB result, p50 | 10.0 ms | 0.1 ms | yes |
-| policy decision on a cache hit, p50 | 20.0 us | 1.9 us | yes |
+| policy decision on a cache hit, p50 | 20.0 us | 2.4 us | yes |
 
-The stdio budgets are missed: the gateway adds about 1.2 to 1.3 ms at p50 over a 2.7 ms stdio floor, against a 0.5 ms budget. The timed stages account for about 0.42 ms; the rest is not attributed to any stage yet (`docs/STATUS.md`, open problems). The 1 MB labelling figure uses the default labeler, which labels by tool spec and does not read the content; redaction, which does read it, is the `encode` stage above. Mode A's plan overhead (the runtime's own work per plan: load, check and interpret, no LLM and no tool) is 3545.5 us per plan at the median.
+One budget is missed: with 1 KB results over http the gateway adds 539.1 us at p50, and more than the 500 us of the budget in each of the five runs. With 64 KB results the median is 503.7 us, with 16 KB results 412.1 us. The timed stages account for about 0.21 ms of the 0.54 ms (`docs/STATUS.md`, open problems). The budget stays as it is (ADR 0084).
+
+The labelling figure uses the default labeler, which labels by tool spec and does not read the content. Redaction does read it, and takes 13.2 ms for a 1 MB result. Mode A's own work per plan (load, check and interpret, no LLM and no tool) is 2116.5 us at the median.
+
+The measurement published before, of 2026-12-05 on a loaded machine, used a bare MCP SDK proxy as the floor (added p50 of up to 1,304.9 us over stdio and 473.4 us over http). The two cannot be compared.
 
 ## Analytic bounds over the full benchmark
 

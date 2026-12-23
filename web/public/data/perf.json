@@ -2,31 +2,31 @@
   "budgets": [
     {
       "adr": null,
-      "measured": 1304.9,
-      "met": false,
+      "measured": 378.1,
+      "met": true,
       "name": "added p50 over the stdio floor, results up to 64 KB (worst payload)",
       "target": 500.0,
       "unit": "us"
     },
     {
       "adr": null,
-      "measured": 3386.3,
-      "met": false,
+      "measured": 1331.2,
+      "met": true,
       "name": "added p99 over the stdio floor, results up to 64 KB (worst payload)",
       "target": 2000.0,
       "unit": "us"
     },
     {
-      "adr": null,
-      "measured": 473.4,
-      "met": true,
+      "adr": "0072",
+      "measured": 539.2,
+      "met": false,
       "name": "added p50 over the http floor, results up to 64 KB (worst payload)",
       "target": 500.0,
       "unit": "us"
     },
     {
       "adr": null,
-      "measured": 1906.7,
+      "measured": 1859.6,
       "met": true,
       "name": "added p99 over the http floor, results up to 64 KB (worst payload)",
       "target": 2000.0,
@@ -42,7 +42,7 @@
     },
     {
       "adr": null,
-      "measured": 1.9,
+      "measured": 2.4,
       "met": true,
       "name": "policy decision on a cache hit, p50",
       "target": 20.0,
@@ -52,110 +52,111 @@
   "floor": [
     {
       "p50_us": {
-        "max": 301.9,
-        "median": 207.5,
-        "min": 150.1
+        "max": 208.2,
+        "median": 132.9,
+        "min": 131.7
       },
       "p99_us": {
-        "max": 4874.3,
-        "median": 1061.8,
-        "min": 649.6
+        "max": 546.1,
+        "median": 486.9,
+        "min": 433.5
       },
       "throughput_rps": {
-        "max": 5491.3,
-        "median": 3857.7,
-        "min": 1938.3
+        "max": 6565.2,
+        "median": 5030.4,
+        "min": 1888.5
       },
       "transport": "memory"
     },
     {
       "p50_us": {
-        "max": 3050.7,
-        "median": 2749.3,
-        "min": 2362.4
+        "max": 1912.0,
+        "median": 1775.1,
+        "min": 1749.6
       },
       "p99_us": {
-        "max": 14800.3,
-        "median": 10457.5,
-        "min": 8299.6
+        "max": 3373.2,
+        "median": 2671.2,
+        "min": 2540.8
       },
       "throughput_rps": {
-        "max": 379.9,
-        "median": 305.6,
-        "min": 286.4
+        "max": 552.8,
+        "median": 548.9,
+        "min": 506.4
       },
       "transport": "stdio"
     },
     {
       "p50_us": {
-        "max": 4257.0,
-        "median": 4038.8,
-        "min": 3913.3
+        "max": 2244.9,
+        "median": 1942.0,
+        "min": 1885.6
       },
       "p99_us": {
-        "max": 10551.2,
-        "median": 8766.5,
-        "min": 7346.2
+        "max": 7069.9,
+        "median": 3692.7,
+        "min": 3255.4
       },
       "throughput_rps": {
-        "max": 245.0,
-        "median": 234.9,
-        "min": 229.7
+        "max": 506.6,
+        "median": 487.1,
+        "min": 407.5
       },
       "transport": "http"
     }
   ],
+  "floor_definition": "memory: the no-op server called in process, no proxy; stdio and http: the relay (mcp_relay) with an empty interceptor chain in front of the same server (ADR 0070). reference: a bare FastMCP proxy in front of the same server, for comparison only.",
   "gateway": [
     {
       "added_p50_us": {
-        "max": 1693.2,
-        "median": 1257.4,
-        "min": 796.9
+        "max": 480.9,
+        "median": 378.0,
+        "min": 302.0
       },
       "added_p99_us": {
-        "max": 3077.3,
-        "median": 1497.6,
-        "min": -455.2
+        "max": 2660.5,
+        "median": 1057.5,
+        "min": 743.3
       },
       "payload_bytes": 1024,
       "stages": [
         {
           "p50_us": {
-            "max": 74.4,
-            "median": 66.8,
-            "min": 60.9
+            "max": 60.8,
+            "median": 50.6,
+            "min": 48.5
           },
           "stage": "label"
         },
         {
           "p50_us": {
-            "max": 30.8,
-            "median": 27.5,
-            "min": 25.1
+            "max": 17.9,
+            "median": 13.6,
+            "min": 12.7
           },
           "stage": "codec"
         },
         {
           "p50_us": {
-            "max": 246.3,
-            "median": 224.2,
-            "min": 193.2
+            "max": 185.1,
+            "median": 141.6,
+            "min": 137.0
           },
           "stage": "policy"
         },
         {
           "p50_us": {
-            "max": 99.6,
-            "median": 93.4,
-            "min": 86.0
+            "max": 28.0,
+            "median": 22.6,
+            "min": 22.0
           },
           "stage": "audit"
         },
         {
           "p50_us": {
-            "max": 12.1,
-            "median": 10.5,
-            "min": 9.0
+            "max": 5.9,
+            "median": 4.3,
+            "min": 4.1
           },
           "stage": "encode"
         }
@@ -164,54 +165,54 @@
     },
     {
       "added_p50_us": {
-        "max": 1635.2,
-        "median": 1304.9,
-        "min": 1050.3
+        "max": 422.5,
+        "median": 319.6,
+        "min": 76.3
       },
       "added_p99_us": {
-        "max": 5848.4,
-        "median": 3066.4,
-        "min": 2126.0
+        "max": 1522.3,
+        "median": 1331.1,
+        "min": 940.0
       },
       "payload_bytes": 16384,
       "stages": [
         {
           "p50_us": {
-            "max": 71.0,
-            "median": 66.3,
-            "min": 62.4
+            "max": 64.4,
+            "median": 50.9,
+            "min": 49.0
           },
           "stage": "label"
         },
         {
           "p50_us": {
-            "max": 29.5,
-            "median": 28.5,
-            "min": 26.2
+            "max": 19.5,
+            "median": 13.6,
+            "min": 12.7
           },
           "stage": "codec"
         },
         {
           "p50_us": {
-            "max": 237.2,
-            "median": 224.8,
-            "min": 212.1
+            "max": 197.2,
+            "median": 143.2,
+            "min": 138.2
           },
           "stage": "policy"
         },
         {
           "p50_us": {
-            "max": 95.3,
-            "median": 93.3,
-            "min": 85.3
+            "max": 29.4,
+            "median": 22.7,
+            "min": 22.1
           },
           "stage": "audit"
         },
         {
           "p50_us": {
-            "max": 11.2,
-            "median": 10.5,
-            "min": 9.9
+            "max": 6.5,
+            "median": 4.4,
+            "min": 4.2
           },
           "stage": "encode"
         }
@@ -220,166 +221,110 @@
     },
     {
       "added_p50_us": {
-        "max": 1523.9,
-        "median": 1230.7,
-        "min": 788.7
-      },
-      "added_p99_us": {
-        "max": 4423.4,
-        "median": 3386.3,
-        "min": 2533.9
-      },
-      "payload_bytes": 65536,
-      "stages": [
-        {
-          "p50_us": {
-            "max": 69.4,
-            "median": 66.6,
-            "min": 65.6
-          },
-          "stage": "label"
-        },
-        {
-          "p50_us": {
-            "max": 31.0,
-            "median": 27.5,
-            "min": 27.3
-          },
-          "stage": "codec"
-        },
-        {
-          "p50_us": {
-            "max": 236.5,
-            "median": 226.6,
-            "min": 217.3
-          },
-          "stage": "policy"
-        },
-        {
-          "p50_us": {
-            "max": 96.6,
-            "median": 93.0,
-            "min": 86.9
-          },
-          "stage": "audit"
-        },
-        {
-          "p50_us": {
-            "max": 11.2,
-            "median": 10.5,
-            "min": 10.0
-          },
-          "stage": "encode"
-        }
-      ],
-      "transport": "stdio"
-    },
-    {
-      "added_p50_us": {
-        "max": 910.9,
-        "median": 473.3,
-        "min": 139.8
-      },
-      "added_p99_us": {
-        "max": 3409.3,
-        "median": 1906.7,
-        "min": -4405.1
-      },
-      "payload_bytes": 1024,
-      "stages": [
-        {
-          "p50_us": {
-            "max": 69.3,
-            "median": 68.0,
-            "min": 63.3
-          },
-          "stage": "label"
-        },
-        {
-          "p50_us": {
-            "max": 30.1,
-            "median": 27.4,
-            "min": 26.1
-          },
-          "stage": "codec"
-        },
-        {
-          "p50_us": {
-            "max": 219.8,
-            "median": 216.8,
-            "min": 200.4
-          },
-          "stage": "policy"
-        },
-        {
-          "p50_us": {
-            "max": 94.8,
-            "median": 92.3,
-            "min": 91.5
-          },
-          "stage": "audit"
-        },
-        {
-          "p50_us": {
-            "max": 11.4,
-            "median": 10.4,
-            "min": 9.3
-          },
-          "stage": "encode"
-        }
-      ],
-      "transport": "http"
-    },
-    {
-      "added_p50_us": {
-        "max": 590.6,
+        "max": 416.0,
         "median": 289.4,
-        "min": 237.2
+        "min": 264.0
       },
       "added_p99_us": {
-        "max": 5161.4,
-        "median": 527.2,
-        "min": -269.3
+        "max": 1038.3,
+        "median": 828.9,
+        "min": -472.9
       },
-      "payload_bytes": 16384,
+      "payload_bytes": 65536,
       "stages": [
         {
           "p50_us": {
-            "max": 70.8,
-            "median": 67.2,
-            "min": 58.6
+            "max": 56.9,
+            "median": 53.7,
+            "min": 51.2
           },
           "stage": "label"
         },
         {
           "p50_us": {
-            "max": 31.4,
-            "median": 27.3,
-            "min": 24.9
+            "max": 17.1,
+            "median": 14.7,
+            "min": 13.8
           },
           "stage": "codec"
         },
         {
           "p50_us": {
-            "max": 227.3,
-            "median": 215.7,
-            "min": 196.4
+            "max": 171.3,
+            "median": 160.7,
+            "min": 144.1
           },
           "stage": "policy"
         },
         {
           "p50_us": {
-            "max": 95.9,
-            "median": 92.8,
-            "min": 84.8
+            "max": 26.4,
+            "median": 24.3,
+            "min": 22.8
           },
           "stage": "audit"
         },
         {
           "p50_us": {
-            "max": 12.1,
-            "median": 10.0,
-            "min": 8.9
+            "max": 5.5,
+            "median": 4.9,
+            "min": 4.4
+          },
+          "stage": "encode"
+        }
+      ],
+      "transport": "stdio"
+    },
+    {
+      "added_p50_us": {
+        "max": 868.9,
+        "median": 539.1,
+        "min": 509.7
+      },
+      "added_p99_us": {
+        "max": 7319.1,
+        "median": 1859.5,
+        "min": 1049.7
+      },
+      "payload_bytes": 1024,
+      "stages": [
+        {
+          "p50_us": {
+            "max": 56.5,
+            "median": 49.3,
+            "min": 48.8
+          },
+          "stage": "label"
+        },
+        {
+          "p50_us": {
+            "max": 16.4,
+            "median": 13.3,
+            "min": 13.1
+          },
+          "stage": "codec"
+        },
+        {
+          "p50_us": {
+            "max": 148.2,
+            "median": 121.0,
+            "min": 118.9
+          },
+          "stage": "policy"
+        },
+        {
+          "p50_us": {
+            "max": 26.5,
+            "median": 23.1,
+            "min": 22.3
+          },
+          "stage": "audit"
+        },
+        {
+          "p50_us": {
+            "max": 5.5,
+            "median": 4.5,
+            "min": 4.3
           },
           "stage": "encode"
         }
@@ -388,54 +333,110 @@
     },
     {
       "added_p50_us": {
-        "max": 627.1,
-        "median": 402.3,
-        "min": 44.2
+        "max": 693.7,
+        "median": 412.1,
+        "min": 290.6
       },
       "added_p99_us": {
-        "max": 5606.7,
-        "median": -2803.9,
-        "min": -5174.1
+        "max": 1497.1,
+        "median": 1186.5,
+        "min": 76.1
       },
-      "payload_bytes": 65536,
+      "payload_bytes": 16384,
       "stages": [
         {
           "p50_us": {
-            "max": 74.4,
-            "median": 67.7,
-            "min": 59.3
+            "max": 54.8,
+            "median": 49.9,
+            "min": 49.0
           },
           "stage": "label"
         },
         {
           "p50_us": {
-            "max": 31.3,
-            "median": 27.2,
-            "min": 25.2
+            "max": 14.3,
+            "median": 13.7,
+            "min": 13.1
           },
           "stage": "codec"
         },
         {
           "p50_us": {
-            "max": 234.3,
-            "median": 217.2,
-            "min": 200.7
+            "max": 145.0,
+            "median": 122.3,
+            "min": 120.4
           },
           "stage": "policy"
         },
         {
           "p50_us": {
-            "max": 98.1,
-            "median": 92.8,
-            "min": 86.8
+            "max": 25.7,
+            "median": 23.1,
+            "min": 22.3
           },
           "stage": "audit"
         },
         {
           "p50_us": {
-            "max": 12.4,
-            "median": 9.6,
-            "min": 9.0
+            "max": 5.2,
+            "median": 4.4,
+            "min": 4.3
+          },
+          "stage": "encode"
+        }
+      ],
+      "transport": "http"
+    },
+    {
+      "added_p50_us": {
+        "max": 678.0,
+        "median": 503.7,
+        "min": 387.9
+      },
+      "added_p99_us": {
+        "max": 2104.3,
+        "median": 702.0,
+        "min": 570.4
+      },
+      "payload_bytes": 65536,
+      "stages": [
+        {
+          "p50_us": {
+            "max": 51.9,
+            "median": 51.4,
+            "min": 50.9
+          },
+          "stage": "label"
+        },
+        {
+          "p50_us": {
+            "max": 14.1,
+            "median": 13.9,
+            "min": 13.7
+          },
+          "stage": "codec"
+        },
+        {
+          "p50_us": {
+            "max": 136.0,
+            "median": 132.0,
+            "min": 125.5
+          },
+          "stage": "policy"
+        },
+        {
+          "p50_us": {
+            "max": 24.4,
+            "median": 23.9,
+            "min": 23.2
+          },
+          "stage": "audit"
+        },
+        {
+          "p50_us": {
+            "max": 4.9,
+            "median": 4.7,
+            "min": 4.5
           },
           "stage": "encode"
         }
@@ -443,7 +444,42 @@
       "transport": "http"
     }
   ],
-  "generated_at": "2026-12-05T05:29:36Z",
+  "generated_at": "2026-12-23T07:01:37Z",
+  "guard": {
+    "after": {
+      "cpu_idle_percent": 99.2,
+      "heavy_processes": [],
+      "load1": 0.66,
+      "mem_available_mb": 10315,
+      "ollama": "not reachable",
+      "reasons": [],
+      "sample_seconds": 30.0,
+      "valid": true
+    },
+    "before": {
+      "cpu_idle_percent": 99.0,
+      "heavy_processes": [],
+      "load1": 0.75,
+      "mem_available_mb": 10318,
+      "ollama": "not reachable",
+      "reasons": [],
+      "sample_seconds": 30.0,
+      "valid": true
+    },
+    "during": {
+      "cpu_idle_percent": 80.3,
+      "heavy_processes": [],
+      "load1": 1.0,
+      "mem_available_mb": 10327,
+      "ollama": "not reachable",
+      "others_cpu_percent": 0.3,
+      "reasons": [],
+      "sample_seconds": 281.6,
+      "valid": true
+    },
+    "reasons": [],
+    "valid": true
+  },
   "machine": {
     "calls_per_run": 500,
     "cpus": 6,
@@ -458,16 +494,75 @@
       "min": 0.0
     },
     "mode_a_plan_overhead_us": {
-      "max": 3666.9,
-      "median": 3545.5,
-      "min": 3149.1
+      "max": 2166.7,
+      "median": 2116.5,
+      "min": 2085.9
     },
     "policy_cache_hit_p50_us": {
-      "max": 2.3,
-      "median": 1.8,
-      "min": 1.3
+      "max": 2.5,
+      "median": 2.3,
+      "min": 2.3
+    },
+    "policy_steady_hit_percent": {
+      "max": 84.6,
+      "median": 84.6,
+      "min": 84.6
+    },
+    "policy_steady_p50_us": {
+      "max": 6.2,
+      "median": 5.9,
+      "min": 5.7
+    },
+    "redact_1mb_clean_p50_ms": {
+      "max": 13.6,
+      "median": 13.2,
+      "min": 13.1
+    },
+    "redact_1mb_secrets_p50_ms": {
+      "max": 18.2,
+      "median": 13.3,
+      "min": 13.2
     }
   },
+  "reference": [
+    {
+      "p50_us": {
+        "max": 4948.0,
+        "median": 4905.4,
+        "min": 4707.7
+      },
+      "p99_us": {
+        "max": 9744.8,
+        "median": 8141.0,
+        "min": 7111.3
+      },
+      "throughput_rps": {
+        "max": 199.3,
+        "median": 191.4,
+        "min": 187.0
+      },
+      "transport": "stdio"
+    },
+    {
+      "p50_us": {
+        "max": 5164.9,
+        "median": 4910.9,
+        "min": 4650.9
+      },
+      "p99_us": {
+        "max": 9212.3,
+        "median": 8757.8,
+        "min": 6954.7
+      },
+      "throughput_rps": {
+        "max": 199.3,
+        "median": 191.8,
+        "min": 183.7
+      },
+      "transport": "http"
+    }
+  ],
   "runs": 5,
-  "schema": "provgate.perf/1"
+  "schema": "provgate.perf/1",
+  "valid": true
 }

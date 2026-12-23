@@ -88,7 +88,7 @@ How to produce the cloud rows, and how long it takes at free limits: [docs/BENCH
 
 ### Latency
 
-Measured on 2026-12-05 on commit `4fd8196` against a floor that has since been replaced (ADR 0070), on a machine with other load (5 runs of 500 calls). The gateway added 1,304.9 us at p50 over a 2.7 ms stdio floor in the worst payload, against a budget of 500 us, and 3,386.3 us at p99 against 2,000 us, so both stdio budgets are missed; over HTTP it added 473.4 us and 1,906.7 us, within the same budgets. A new measurement is pending. Every figure: [docs/BENCHMARK.md](docs/BENCHMARK.md), section "Latency of 2026-12-05".
+Measured on 2026-12-23 on commit `6573e9c` on a quiet machine (6 cores, WSL2; 5 runs of 500 calls), as what the gateway adds to a relay that only passes messages on. Over stdio, in the worst result size, it added 378.1 us at p50 (budget 500 us) and 1,331.2 us at p99 (budget 2,000 us). Over HTTP it added 539.2 us at p50, which misses the budget of 500 us, and 1,859.6 us at p99. The relay alone takes 1.8 ms over stdio and 1.9 ms over HTTP at p50. Every figure: [docs/BENCHMARK.md](docs/BENCHMARK.md), section "Latency of 2026-12-23".
 
 ## Limitations
 

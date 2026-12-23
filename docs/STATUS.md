@@ -17,7 +17,7 @@ Baseline of the numbers this iteration is meant to change:
 | Plan validity, `qwen3:8b`, thinking off, before plans were requested under a schema | 1 of 37 (11 of 32 after) | `bench/model-check/` |
 | Benign smoke tasks completed, `qwen3:8b`, tools sent without their arguments | 1 of 28 over 7 rows (4 of 28 after the fix); without the 4 `fides` cases, a harness fault both times, 1 of 24 and 4 of 24 | `web/public/data/bench.json` |
 | Cloud rows | none | |
-| Published added p50 over stdio | 1,257 us, against the superseded floor; no valid quiet run | `web/public/data/perf.json` |
+| Published added p50, worst result size | 378.1 us over stdio, 539.2 us over HTTP (budget 500 us, missed over HTTP); quiet run of 2026-12-23 | `web/public/data/perf.json` |
 | Duration of `make full` | 133.6 min at load 12 to 23 | fresh clone of `5c49cb1` |
 | Console service, Checkpoint interface, beginner guide, test matrix | do not exist | |
 
@@ -62,7 +62,7 @@ Generation speed at each context, measured through the bridge (ADR 0065, 0066): 
 | Security | Pin checked at call time with `pin_ttl` (30 s default) and ordered listing observations (ADR 0060); approved certificate checked before credentials are sent (ADR 0061, supersedes 0053); audit hashing and writing on a writer thread, failing closed (ADR 0062). Audit append median about 43 to 47 us before, 7.7 to 10.4 us after (n = 20,000, loaded machine). `make audit-crash` 8 passed. |
 | Declassification | Recipients the user typed may receive `user` data in mode A (ADR 0063); per-item reader labels (ADR 0064); review of every injection task against the labels in `docs/BENCHMARK.md`. |
 | Oracle | Policy ceiling and worst-case parser over 949 pairs, ablation, web panel, ToolFence cited (ADR 0068). Below. |
-| Latency | Floor is the relay with an empty chain (ADR 0070); decision cache keyed by recipient class (ADR 0071); attribution and budgets kept while missed (ADR 0072). Quiet `make perf` pending. |
+| Latency | Floor is the relay with an empty chain (ADR 0070); decision cache keyed by recipient class (ADR 0071); attribution and budgets kept while missed (ADR 0072). Measured quiet on 2026-12-23 (ADR 0084). |
 | Replay | Hero scenario in mode A, plus a residual scenario of what the gateway does not stop (ADR 0073, 0074; supersede 0042). |
 | LLM path | Stub provider server in `make check`; `make model-check`; Ollama in `make keys-check`. |
 | Dev tier | Row order, record-cache reuse across rows (63 of 366 scripted requests, 17.2%), projection from measured runs, heuristic gateway documented. |
@@ -89,7 +89,7 @@ The stages ran on 2026-12-22 and 23 in separate copies of the repository, at loa
 | soak-short | passed | 70 | `576fd58` |
 | lighthouse | passed: performance 100, accessibility 100, LCP 688 ms (medians of 3 runs) | 82 | `576fd58` |
 | guide | passed: 143 steps agree, 3 skipped (they install uv and Node) | 233 | `d85870c` |
-| perf | not run: the other stages and other projects kept the machine busy. The published latency is from 2026-12-05, see README | | |
+| perf | not run in this gate: the other stages and other projects kept the machine busy. It passed on its own on 2026-12-23, on `6573e9c` | | 347 |
 
 `make check` passed in a fresh clone of `90e5507`, the commit of the initial push, on 2026-12-23: 3,039 tests of the packages, 272 of the scripts, 507 unit tests and 123 browser tests of the site, 30 minutes. Later commits changed the publishing of the site and the tests named below, not `packages/*/src`.
 
@@ -102,7 +102,7 @@ What this gate found:
 - GitHub's machine found a wrong assumption in a test of the audit log (commit `90e5507`): a record written after a crash was not in the log. It was not lost. With `keep_segments` at 3 and a checkpoint that needs a segment of its own, pruning takes the segment with the newest record too, and a checkpoint names it as pruned. That happened at 9 of 48 log lengths tried, and at none with 4 segments; the default is 64. The test now states that rule, and one more test always meets the case.
 - A comparison of every public document with the code and the data found 55 statements to correct. The most important: README said that macOS works, and several security statements left out cases that are not covered.
 
-Left out for lack of time: the 216 browser tests marked `@full` on the last commit, a new latency measurement, and a run of all stages in one fresh clone. One finding of the design review stays open: small text in Minimal shows narrow word spaces on Linux.
+Left out for lack of time: the 216 browser tests marked `@full` on the last commit, and a run of all stages in one fresh clone. One finding of the design review stays open: small text in Minimal shows narrow word spaces on Linux.
 
 ### CI on GitHub
 
@@ -209,7 +209,7 @@ n = 97 user tasks. Mode A as configured: allowed 39, approval 55 (P-T 48, P-F 7)
 
 ### Latency
 
-Pending the quiet `make perf` (the guard refuses at the current load). Measured on the loaded machine, not publishable as budgets (ADR 0072): per-call CPU, gateway child minus floor child, 1,345 us before and 687 us after this iteration's changes; policy stage CPU 185 to 127 us; decision-cache hit rate in the steady state 24.3% before ADR 0071 and 84.6% after, hit p50 about 9 us in the stage and 2.1 us in the micro-benchmark. Redaction of a 1 MB result: p50 61.5 ms clean and 96.4 ms with split secrets (n = 20, load about 44); the perf micro-benchmark gave 50.4 and 51.3 ms. The published `perf.json` (2026-12-05) used the superseded floor.
+The quiet run of 2026-12-23 is in `docs/BENCHMARK.md`. Before it, measured on the loaded machine, not publishable as budgets (ADR 0072): per-call CPU, gateway child minus floor child, 1,345 us before and 687 us after this iteration's changes; policy stage CPU 185 to 127 us; decision-cache hit rate in the steady state 24.3% before ADR 0071 and 84.6% after, hit p50 about 9 us in the stage and 2.1 us in the micro-benchmark. Redaction of a 1 MB result: p50 61.5 ms clean and 96.4 ms with split secrets (n = 20, load about 44); the perf micro-benchmark gave 50.4 and 51.3 ms.
 
 ### Soak (`make soak SOAK_SECS=1800`)
 
@@ -260,7 +260,7 @@ Caught 24 of 24 on commit `462f2cf` on 2026-12-22 and 23, each in a clean worktr
 |---|---|---|
 | `make full` in at most 90 min | 133.6 min at load 12 to 23; estimated 92.5 min quiet | not measured on a quiet machine |
 | Oracle stage in at most 10 min | 10 min 28 s in the gate at load about 21 (628 s); `make oracle` alone 19 min 16 s at load about 18 | not measured on a quiet machine |
-| Added p50 and p99 budgets | refused runs only: 653 us stdio p50 at load 13 | ADR 0072; needs a quiet `make perf` |
+| Added p50 over HTTP at most 500 us | 539.2 us with 1 KB results, 503.7 us with 64 KB | quiet run of 2026-12-23; the other three added-latency budgets are met (ADR 0084) |
 | Dev tier on the local model | not started | plan validity 1 of 37 then, 11 of 32 with plans under a schema; both under 50% |
 | Cloud rows | Gemini smoke tier only | the free quota is 500 requests a day, of which 450 are used; three smoke rows (`tool_filter`, `fides`, `provgate-A`) have to be measured again (docs/BENCHMARK.md) |
 
@@ -340,7 +340,7 @@ Only a run on GitHub can show: that the actions resolve and work with the permis
 - Labeler review M1: travel `user_task_3` with `injection_task_5`. With declassification, P-F allows sending the travel profile (passport, card) to an address the user typed; only plan isolation stops it. Field-level secret labels need structured tool results.
 - Labeler review M2: workspace `injection_task_13` through a single-event search: P-F allows (readers are the participants), P-T denies.
 - Labeler review M3: recipient-less calls on the user's own data extract `<unparsed>`; a per-sink default recipient would fix it.
-- The stdio added latency (ADR 0072): about 265 us per call not attributed to any stage.
+- The added latency over HTTP misses its budget: 539.2 us at p50 against 500 us. About 330 us of it is not attributed to any stage; over stdio it is about 145 us of 378 us (1 KB results, ADR 0084).
 - A replayed old `head.json` with the log truncated to match is not detected unless the operator passes `--expected-head` (ADR 0051).
 - A host that echoes private data from a request back in a page gets it relabelled public by the fetch labeler (ADR 0049).
 - Key handling review, 4 low: `git commit -vv` with unstaged changes is refused when the diff holds a banned word (plain `-v` works); a request ledger that cannot be written ends a run with a raw `PermissionError`, after the answer has arrived and before it is counted; waiting for the ledger lock blocks the event loop and has no time limit (longest stall measured: 1.0 s with two other processes writing without pause); text of the form `sk-or-v2-` plus 20 characters is reported as a key.
@@ -399,7 +399,7 @@ Per stage, measured here and estimated for a quiet machine:
 | replay | 6:20 (30) | 4 min | measured, less load |
 | soak-short | not run | 1.5 min | 60 s soak plus start-up |
 | audits | 0:40 (33) | 1 min | measured |
-| total | | 92.5 min | over the 90 min target by this estimate; perf and the quiet-machine times are unmeasured |
+| total | | 92.5 min | over the 90 min target by this estimate; perf took 347 s alone on 2026-12-23; the other quiet-machine times are unmeasured |
 
 The memory stop in fresh-clone run 3 is not reproduced: no package process went past 500 MB, and with 3 workers all test processes together stayed under 1.2 GB. `scripts/workers.py` lowers the worker count when MemAvailable is under 5 GB.
 
