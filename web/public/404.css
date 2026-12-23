@@ -1,0 +1,30 @@
+:root {
+  color-scheme: light dark;
+}
+body {
+  margin: 0;
+  background: #f8f6fe;
+  color: #1c1440;
+  font: 400 18px/1.5 system-ui, sans-serif;
+}
+main {
+  max-width: 36rem;
+  margin: 18vh auto 0;
+  padding: 0 24px;
+}
+h1 {
+  margin: 20px 0 8px;
+  font: 400 40px/1.15 Georgia, serif;
+}
+a {
+  color: #4527d6;
+}
+@media (prefers-color-scheme: dark) {
+  body {
+    background: #0e0a22;
+    color: #f4f0ff;
+  }
+  a {
+    color: #b9a8ff;
+  }
+}

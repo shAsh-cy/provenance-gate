@@ -7,6 +7,7 @@ import { Logo } from "../checkpoint/marks.tsx";
 import { Skeleton, Tabs } from "../components/index.ts";
 import { DarkSwitch, lazyPart } from "../controls/index.ts";
 import { VIEWS, type AppStore, type ViewId } from "../state/appStore.ts";
+import { HeaderLinks } from "../shell/HeaderLinks.tsx";
 import { InterfaceSwitch } from "../shell/InterfaceSwitch.tsx";
 import { useStore } from "../store.ts";
 import { EvidenceStrip } from "../views/EvidenceStrip.tsx";
@@ -62,6 +63,8 @@ export default function MinimalApp({ store }: { store: AppStore }) {
             }}
           />
         </nav>
+        <p className="head-what">It checks where each value came from before your AI agent can use it.</p>
+        <HeaderLinks />
         <InterfaceSwitch store={store} />
         <DarkSwitch
           dark={theme === "dark"}

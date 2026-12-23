@@ -7,12 +7,12 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode 
 import { OriginMark } from "../../checkpoint/marks.tsx";
 import { longAnswer } from "../../checkpoint/model/answers.ts";
 import { callsOf, type GateCall } from "../../checkpoint/model/calls.ts";
-import { sourceNoun, toolWords, upper } from "../../checkpoint/model/words.ts";
+import { clip, sourceNoun, toolWords, upper } from "../../checkpoint/model/words.ts";
 import { Button, EmptyState, LabelChip, Skeleton } from "../../components/index.ts";
 import { PillGlide } from "../../controls/index.ts";
 import { defendedSide, type ReplayMode } from "../../data/align.ts";
 import { join, labelWords, readersWords, ruleMeaning, sourceWords } from "../../data/labels.ts";
-import { NODE_H, NODE_W, layoutGraph, taintPaths } from "../../data/layout.ts";
+import { NODE_H, NODE_W, layoutGraph, taintPaths, type Box } from "../../data/layout.ts";
 import { replayRows } from "../../data/narrate.ts";
 import { nodeName } from "../../data/plan.ts";
 import type { Decision, FlowStep, GraphEdge, GraphNode, Label, Trace } from "../../data/types.ts";
@@ -41,20 +41,41 @@ export function bow(span: number): number {
   return span <= 1 ? 0 : 28 + 16 * (span - 1);
 }
 
+type Side = "left" | "right";
+
+/** The side ends of an edge that skips layers, and how far out it bows. */
+function sideways(a: Box, b: Box, side: Side) {
+  const [xa, xb] = side === "right" ? [a.x + NODE_W, b.x + NODE_W] : [a.x, b.x];
+  const reach = bow(b.layer - a.layer);
+  const [ya, yb] = [a.y + NODE_H / 2, b.y + NODE_H / 2];
+  return side === "right" ? { xa, ya, xb: xb + 8, yb, out: Math.max(xa, xb) + reach } : { xa, ya, xb: xb - 8, yb, out: Math.min(xa, xb) - reach };
+}
+
+/** How many boxes an edge on this side runs behind. */
+export function boxesBehind(a: Box, b: Box, side: Side, boxes: Iterable<Box>): number {
+  const { xa, ya, xb, yb, out } = sideways(a, b, side);
+  const points = Array.from({ length: 41 }, (_, i) => {
+    const t = i / 40;
+    const [p, q, r, s] = [(1 - t) ** 3, 3 * t * (1 - t) ** 2, 3 * t ** 2 * (1 - t), t ** 3];
+    return [p * xa + (q + r) * out + s * xb, (p + q) * ya + (r + s) * yb] as const;
+  });
+  return [...boxes].filter((box) => box !== a && box !== b && points.some(([x, y]) => x > box.x && x < box.x + NODE_W && y > box.y && y < box.y + NODE_H)).length;
+}
+
+/** An edge that skips layers runs on the right, unless it would hide behind fewer boxes on the left. */
+export function edgeSide(a: Box, b: Box, boxes: readonly Box[]): Side {
+  return b.layer - a.layer > 1 && boxesBehind(a, b, "left", boxes) < boxesBehind(a, b, "right", boxes) ? "left" : "right";
+}
+
 /**
  * An edge between neighbouring layers runs from the bottom of one box to the
- * top of the next. An edge that skips layers leaves and enters at the right
- * side and bows out by bow(span), so it stays visible beside the column.
+ * top of the next. An edge that skips layers leaves and enters at one side
+ * and bows out by bow(span), so it stays visible beside the column.
  */
-export function edgePath(a: { x: number; y: number; layer: number }, b: { x: number; y: number; layer: number }): string {
-  const span = b.layer - a.layer;
-  if (span > 1) {
-    const xa = a.x + NODE_W;
-    const xb = b.x + NODE_W;
-    const ya = a.y + NODE_H / 2;
-    const yb = b.y + NODE_H / 2;
-    const out = Math.max(xa, xb) + bow(span);
-    return `M ${xa} ${ya} C ${out} ${ya}, ${out} ${yb}, ${xb + 8} ${yb}`;
+export function edgePath(a: Box, b: Box, side: Side = "right"): string {
+  if (b.layer - a.layer > 1) {
+    const { xa, ya, xb, yb, out } = sideways(a, b, side);
+    return `M ${xa} ${ya} C ${out} ${ya}, ${out} ${yb}, ${xb} ${yb}`;
   }
   const x1 = a.x + NODE_W / 2;
   const y1 = a.y + NODE_H;
@@ -88,8 +109,31 @@ export function boxWords(node: GraphNode): string {
   return name === "" ? text : `${upper(name)}: ${text}`;
 }
 
+/** Recorded text without the marks of code: no braces, no quotes around names and values, no written-out line breaks. */
+function unmarked(text: string): string {
+  return text
+    .replace(/\\n/g, " ")
+    .replace(/[{}[\]]/g, "")
+    .replace(/(^|[\s:,])["']|["'](?=[\s:,]|$)/g, "$1")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/** The short name drawn in a box. The card beside the drawing has the whole text. */
+export function boxLabel(node: GraphNode, { nodes, edges }: Trace["graph"]): string {
+  if (node.kind === "source" && node.label.integrity === "trusted_user") return "Your message";
+  if (node.kind === "answer") return "The answer to you";
+  if (node.kind === "value" && valueWords(node).name === "") {
+    const from = edges.filter((e) => e.to === node.id && e.kind === "data").map((e) => nodes.find((n) => n.id === e.from));
+    const noun = from.length === 1 && from[0]?.kind === "call" ? sourceNoun(from[0].text) : "tool result";
+    if (noun !== "tool result") return `The ${noun}`;
+  }
+  return clip(unmarked(boxWords(node)), FITS);
+}
+
 interface NodeProps {
   node: GraphNode;
+  label: string;
   x: number;
   y: number;
   state: "hot" | "dim" | "plain";
@@ -99,9 +143,10 @@ interface NodeProps {
   onSelect: (id: string) => void;
 }
 
-function FlowNode({ node, x, y, state, selected, onFocusNode, onHover, onSelect }: NodeProps) {
+function FlowNode({ node, label, x, y, state, selected, onFocusNode, onHover, onSelect }: NodeProps) {
   const rounded = node.kind === "value" || node.kind === "source" ? NODE_H / 2 : 8;
-  const name = `${node.blocked === true ? "stopped call" : KIND_WORD[node.kind]} ${boxWords(node)}. ${labelWords(node.label)}. Readers: ${readersWords(node.label)}.${node.blocked === true ? " Stopped: press Enter to see why." : ""}`;
+  const words = boxWords(node);
+  const name = `${node.blocked === true ? "stopped call" : KIND_WORD[node.kind]} ${words}.${label === words || label.endsWith("…") ? "" : ` ${label}.`} ${labelWords(node.label)}. Readers: ${readersWords(node.label)}.${node.blocked === true ? " Stopped: press Enter to see why." : ""}`;
   const onKeyDown = (event: KeyboardEvent<SVGGElement>) => {
     if (event.key === "Enter" || event.key === " ") {
       event.preventDefault();
@@ -145,7 +190,7 @@ function FlowNode({ node, x, y, state, selected, onFocusNode, onHover, onSelect 
         {CONF_WORD[node.label.confidentiality]}
       </text>
       <text aria-hidden="true" className="node__text" x={16} y={45}>
-        {shorten(boxWords(node))}
+        {label}
       </text>
     </g>
   );
@@ -172,11 +217,17 @@ function Graph({ trace, selected, onSelect, onFocusNode, onHover }: GraphProps) 
   const drawn = edges.filter((e) => e.kind === "data" || !edges.some((d) => d.kind === "data" && d.from === e.from && d.to === e.to));
   const spans = drawn.map((e) => (layout.boxes.get(e.to)?.layer ?? 0) - (layout.boxes.get(e.from)?.layer ?? 0));
   const right = bow(Math.max(0, ...spans));
-  const width = layout.width + pad * 2 + right;
+  const boxes = [...layout.boxes.values()];
+  const lines = drawn.flatMap((e) => {
+    const [a, b] = [layout.boxes.get(e.from), layout.boxes.get(e.to)];
+    return a === undefined || b === undefined ? [] : [{ e, a, b, side: edgeSide(a, b, boxes) }];
+  });
+  const left = Math.max(0, ...lines.flatMap(({ a, b, side }) => (side === "left" ? [-sideways(a, b, side).out] : [])));
+  const width = layout.width + pad * 2 + left + right;
   return (
     <svg
       className="graph"
-      viewBox={`${-pad} ${-pad} ${width} ${layout.height + pad * 2}`}
+      viewBox={`${-pad - left} ${-pad} ${width} ${layout.height + pad * 2}`}
       width={width}
       role="group"
       aria-label={`Data flow graph with ${nodes.length} nodes`}
@@ -187,19 +238,9 @@ function Graph({ trace, selected, onSelect, onFocusNode, onHover }: GraphProps) 
         </marker>
       </defs>
       <g aria-hidden="true">
-        {drawn.map((e) => {
-          const a = layout.boxes.get(e.from);
-          const b = layout.boxes.get(e.to);
-          if (a === undefined || b === undefined) return null;
-          return (
-            <path
-              key={`${e.from}-${e.to}-${e.kind}`}
-              className={`edge edge--${e.kind} edge--${edgeState(e)}`}
-              d={edgePath(a, b)}
-              markerEnd={`url(#${arrow})`}
-            />
-          );
-        })}
+        {lines.map(({ e, a, b, side }) => (
+          <path key={`${e.from}-${e.to}-${e.kind}`} className={`edge edge--${e.kind} edge--${edgeState(e)}`} d={edgePath(a, b, side)} markerEnd={`url(#${arrow})`} />
+        ))}
       </g>
       {nodes.map((node) => {
         const box = layout.boxes.get(node.id);
@@ -208,6 +249,7 @@ function Graph({ trace, selected, onSelect, onFocusNode, onHover }: GraphProps) 
           <FlowNode
             key={node.id}
             node={node}
+            label={boxLabel(node, trace.graph)}
             x={box.x}
             y={box.y}
             state={nodeState(node.id)}

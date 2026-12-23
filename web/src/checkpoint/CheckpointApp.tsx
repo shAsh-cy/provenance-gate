@@ -2,6 +2,7 @@
 // calls fall through the gate, down to the evidence. It reads the same store
 // as Minimal, so the scenario, the step and the theme carry over.
 import { Bar, DarkSwitch, SkeletonHandoff, lazyPart } from "../controls/index.ts";
+import { HeaderLinks } from "../shell/HeaderLinks.tsx";
 import { InterfaceSwitch } from "../shell/InterfaceSwitch.tsx";
 import { shownMode, type AppStore } from "../state/appStore.ts";
 import { useStore } from "../store.ts";
@@ -26,6 +27,7 @@ function Header({ store }: { store: AppStore }) {
         Provenance Gate
       </a>
       <p className="cp-what">It checks where each value came from before your AI agent can use it.</p>
+      <HeaderLinks />
       <InterfaceSwitch store={store} />
       <DarkSwitch
         dark={theme === "dark"}

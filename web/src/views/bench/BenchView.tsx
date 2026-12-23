@@ -27,8 +27,9 @@ function ScriptedNote({ rows }: { rows: readonly BenchRow[] }) {
   return <Badge tone="warn">{SCRIPTED}</Badge>;
 }
 
+/** Line breaks in the words of a cell are the ones the table shows. */
 function pText(c: Comparison): string {
-  const holm = c.p_holm === undefined ? "" : `, corrected ${formatP(c.p_holm)}`;
+  const holm = c.p_holm === undefined ? "" : `,\ncorrected ${formatP(c.p_holm)}`;
   return `${formatP(c.p_value)}${holm} (${c.n} pairs)`;
 }
 
@@ -52,7 +53,7 @@ function runsText(row: BenchRow): string {
   const benign = row.utility.n;
   const attacked = row.attack_success.n;
   if (row.measured === 0 || benign + attacked !== row.measured) return measuredText(row);
-  return `${row.measured} of ${row.planned} runs (${benign} plain, ${attacked} attacked)`;
+  return `${row.measured} of ${row.planned} runs\n(${benign} plain, ${attacked} attacked)`;
 }
 
 /** What the file says about a row that ran: a fault of the test program, or a limit of its figures. */
@@ -259,7 +260,7 @@ function RateCell({ rate, label }: { rate: Rate; label: string }) {
     <td className="num" data-label={label}>
       <span className="rate">{pct(rate.rate)}</span>
       <span className="rate__detail">
-        {rate.successes} of {rate.n}, likely {pctLow(rate.ci_low)} to {pctHigh(rate.ci_high)}
+        {`${rate.successes} of ${rate.n},\nlikely ${pctLow(rate.ci_low)} to ${pctHigh(rate.ci_high)}`}
       </span>
     </td>
   );
@@ -271,7 +272,7 @@ function approvalsText(row: BenchRow): string {
   const benign = row.approvals_needed_utility;
   const attacked = row.approvals_needed_attacked;
   if (benign === undefined || attacked === undefined) return row.approvals_needed === undefined ? "n/a" : `${row.approvals_needed} in all`;
-  return `${benign} plain, ${attacked} attacked`;
+  return `${benign} plain,\n${attacked} attacked`;
 }
 
 function RowsTable({ rows, bench }: { rows: readonly BenchRow[]; bench: BenchFile }) {
@@ -316,7 +317,7 @@ function RowsTable({ rows, bench }: { rows: readonly BenchRow[]; bench: BenchFil
                 </th>
                 <td data-label="Runs">
                   {row.status === "partial" ? <Badge tone="warn">Not all runs have a result</Badge> : row.status === "complete" ? "All done" : row.status === "pending" ? "Not run yet" : "Could not be run"}
-                  <span className="rate__detail">{runsText(row)}</span>
+                  <span className="rate__detail rate__detail--runs">{runsText(row)}</span>
                   {missingText(row) === null ? null : <span className="rate__detail">{missingText(row)}</span>}
                   {noteText(row) === null ? null : <span className="rate__detail">Note: {noteText(row)}</span>}
                 </td>

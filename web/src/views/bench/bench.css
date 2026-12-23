@@ -168,6 +168,16 @@
   text-align: right;
   font-variant-numeric: tabular-nums;
 }
+.table--cards td {
+  white-space: pre-line;
+}
+/* Where the columns stand side by side, a line of figures breaks only where it is told to. */
+@media (min-width: 1001px) {
+  .table--cards td.num,
+  .rate__detail--runs {
+    white-space: pre;
+  }
+}
 .rate {
   font-weight: 600;
 }

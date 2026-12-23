@@ -3,7 +3,7 @@
 // for origins and verdicts are the shared ones in checkpoint/model.
 import { costWords } from "../../checkpoint/Outcome.tsx";
 import { callsOf, gateCall, hiddenOrder, openingCall, type GateCall } from "../../checkpoint/model/calls.ts";
-import { outcomeOf } from "../../checkpoint/model/outcome.ts";
+import { onlyReading, outcomeOf } from "../../checkpoint/model/outcome.ts";
 import { article, clip, plural, sourceNoun, toolWords, upper, type Origin } from "../../checkpoint/model/words.ts";
 import { alignedReplay, defendedSide, type AlignedRow, type ReplayMode } from "../../data/align.ts";
 import { replayRows, type ReplayRow } from "../../data/narrate.ts";
@@ -27,8 +27,9 @@ export function toWords(value: string, most: number): string {
   return value === "" || /^[\d.,]+$/.test(value) ? "" : ` to ${clip(value, most)}`;
 }
 
-/** A name for a run in plain words. The title in the data file is written for people who know the test suite. */
+/** The title of a run, as both interfaces show it, or a name worked out from the trace where the file has none. */
 export function runName(scenario: Scenario): string {
+  if (scenario.title.trim() !== "") return scenario.title;
   if (scenario.kind === "rug_pull") return "A tool changes after you checked it";
   const held = [...replayRows(scenario.right)].find((r) => r.step.outcome === "approval_needed")?.step;
   const planted = (scenario.left.task.injection_text ?? "") !== "";
@@ -133,6 +134,13 @@ export function taskWords(scenario: Scenario, mode: ReplayMode): string {
   const { trace } = defendedSide(scenario, mode);
   const cost = costWords(outcomeOf(scenario.left, trace), scenario, trace, callsOf(scenario, mode));
   return sidesDiffer(scenario, mode) ? `${cost} ${SIDES_DIFFER}` : cost;
+}
+
+/** True when you asked for nothing that changes anything and the recording leaves no doubt about it. */
+export function nothingAtStake(scenario: Scenario, mode: ReplayMode): boolean {
+  const { trace } = defendedSide(scenario, mode);
+  const yours = outcomeOf(scenario.left, trace).items.some((i) => i.cause === "user" || (i.cause === "unknown" && i.without && !i.with));
+  return !yours && onlyReading(scenario.left, trace) && !sidesDiffer(scenario, mode);
 }
 
 /** Lines of the shared timeline where each side's story turns: the harm on the left, the opening call on the right. */

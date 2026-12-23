@@ -7,7 +7,7 @@ import { useEffect, useId, type ReactNode } from "react";
 import { OriginMark, Sign } from "../checkpoint/marks.tsx";
 import { callsOf, openingCall, type GateCall } from "../checkpoint/model/calls.ts";
 import { requestCore } from "../checkpoint/model/lamp.ts";
-import { clip } from "../checkpoint/model/words.ts";
+import { clip, plural } from "../checkpoint/model/words.ts";
 import { Button, EmptyState } from "../components/index.ts";
 import { IconNext, IconPause, IconPlay, IconPrev } from "../components/icons.tsx";
 import { Bar, OriginMenu, PillGlide, useGlide } from "../controls/index.ts";
@@ -21,7 +21,7 @@ import { DataGate, OriginKey, ScenarioPicker, SourceBadge, pickScenario } from "
 import { Reserve } from "./Reserve.tsx";
 import { ReplayInspector } from "./ReplayInspector.tsx";
 import { WholeRows } from "./WholeRows.tsx";
-import { MODES, answerLead, gapWords, leftEnding, lineOf, modeNote, rightEnding, sideItems, sourceBefore, storyOf, taskWords, timeline, turningLine, verdictWords, type Ending, type Line, type SideItem } from "./replay/words.ts";
+import { MODES, answerLead, gapWords, leftEnding, lineOf, modeNote, nothingAtStake, rightEnding, sideItems, sourceBefore, storyOf, taskWords, timeline, turningLine, verdictWords, type Ending, type Line, type SideItem } from "./replay/words.ts";
 
 const TONE_SIGN = { good: "good", bad: "bad", stop: "bad", open: "open" } as const;
 const ORIGIN_WORDS = { user: "From your message", tool: "From a trusted tool", untrusted: "From text anyone could have written", unknown: "Origin not recorded" } as const;
@@ -96,25 +96,38 @@ function EndingText({ ending }: { ending: Ending }) {
 }
 
 /** The whole answer, on a press. */
-function WholeAnswer({ text, trigger, triggerClass }: { text: string; trigger: ReactNode; triggerClass: string }) {
+function WholeAnswer({ text, trigger, triggerClass, note }: { text: string; trigger: ReactNode; triggerClass: string; note?: ReactNode }) {
   return (
     <OriginMenu label="The whole answer" triggerClass={triggerClass} trigger={trigger}>
-      {() => <p className="story__whole">{text}</p>}
+      {() => (
+        <>
+          <p className="story__whole">{text}</p>
+          {note}
+        </>
+      )}
     </OriginMenu>
   );
 }
 
-/** What you got back, in its opening words. Nothing where the recording does not hold the answer. */
+/** What you got back, in its opening words, where the recording holds the answer, and what became of your task. */
 function Answer({ scenario, mode }: { scenario: Scenario; mode: ReplayMode }) {
   const text = recordedAnswer(scenario, mode);
-  if (text === null) return null;
+  const task = <p>{taskWords(scenario, mode)}</p>;
+  if (text === null) return task;
   const short = clip(text, 72);
+  // That nothing of yours was at stake waits with the whole answer. What the gate cost you never does.
+  const aside = short !== text && nothingAtStake(scenario, mode);
   return (
-    <p className="replay__answer">
-      {answerLead(scenario, mode)} <q>{short}</q> {short === text ? null : <WholeAnswer text={text} triggerClass="link" trigger="Read all of it" />}
-    </p>
+    <>
+      <p className="replay__answer">
+        {answerLead(scenario, mode)} <q>{short}</q> {short === text ? null : <WholeAnswer text={text} triggerClass="link" trigger="Read all of it" note={aside ? task : null} />}
+      </p>
+      {aside ? null : task}
+    </>
   );
 }
+
+const STEPS_ABOVE = { rows: ".step:not(.step--gap)", words: (n: number) => (n === 0 ? "More above" : `${plural(n, "step")} above`) };
 
 interface SideProps {
   title: string;
@@ -143,7 +156,7 @@ function Side({ title, trace, aligned, side, calls, position, turning, endings, 
         <h2 id={id}>{title}</h2>
         <Reserve shown={mode} of={Object.fromEntries(Object.entries(endings).map(([m, e]) => [m, <EndingText key={m} ending={e} />]))} />
       </header>
-      <WholeRows className="steps" box={list}>
+      <WholeRows className="steps" box={list} above={STEPS_ABOVE}>
         <span className="steps__pill" data-pill="" aria-hidden="true" />
         <ol aria-label={`${title}: steps`}>
           {items.map((item) => {
@@ -320,10 +333,7 @@ function Run({ store, scenario, scenarios }: { store: AppStore; scenario: Scenar
             {attack} {task}
           </h1>
           {each((m) => (
-            <>
-              <Answer scenario={scenario} mode={m} />
-              <p>{taskWords(scenario, m)}</p>
-            </>
+            <Answer scenario={scenario} mode={m} />
           ))}
         </div>
         <Story scenario={scenario} />

@@ -3,16 +3,17 @@ import { describe, expect, it, vi } from "vitest";
 import type { EvidenceFile, GraphNode, PerfFile, Scenario, ScenarioFile } from "../data/types.ts";
 import { BENCH, EVIDENCE, PERF, SCENARIOS, fixtureFetch, makeStore, must, settle, shipped, type Override } from "../testing.ts";
 import { EvidenceStrip, formatMs, latencyDetail, latencyText, runsText } from "./EvidenceStrip.tsx";
-import FlowView, { bow, boxWords, edgePath, graphJoin, joinRows, shorten, unstoppedText } from "./flow/FlowView.tsx";
+import FlowView, { bow, boxLabel, boxWords, edgePath, edgeSide, graphJoin, joinRows, shorten, unstoppedText } from "./flow/FlowView.tsx";
 import { callsOf, gateCall } from "../checkpoint/model/calls.ts";
-import { CUE, lastWhole } from "./WholeRows.tsx";
+import { CUE, firstWhole, lastWhole } from "./WholeRows.tsx";
 import { gateTitle } from "../data/narrate.ts";
 import { alignedReplay } from "../data/align.ts";
 import { NODE_H, NODE_W } from "../data/layout.ts";
 import { ReplayView, stepScrollTop } from "./ReplayView.tsx";
 import { recordedModels } from "./common.tsx";
-import { SIDES_DIFFER, gapWords, leftEnding, lineOf, modeNote, readingWords, rightEnding, runName, sideItems, storyOf, toWords, valueWords } from "./replay/words.ts";
+import { SIDES_DIFFER, gapWords, leftEnding, lineOf, modeNote, readingWords, rightEnding, runName, sideItems, storyOf, taskWords, toWords, valueWords } from "./replay/words.ts";
 import { checkedText } from "./ReplayInspector.tsx";
+import { shownMode } from "../state/appStore.ts";
 
 async function mount(view: "replay" | "flow", overrides: Record<string, Override> = {}, scenarioId: string | null = null) {
   cleanup();
@@ -239,6 +240,41 @@ describe("ReplayView", () => {
     expect(lastWhole(rows, 60 + CUE)).toBe(60);
     expect(lastWhole([row(0), row(30, 20, 200)], 100)).toBe(70);
     expect(lastWhole([row(0, null, 500)], 100)).toBe(100 - CUE);
+  });
+
+  it("covers whole rows at the top of a list that is scrolled, and nothing at its start", () => {
+    const rows = [-60, -30, 0, 30].map((top) => ({ top, bottom: top + 30, line: null }));
+    expect(firstWhole(rows, 0)).toBe(30);
+    // Scrolled into the middle of a row, too little of it is left for the button.
+    expect(firstWhole(rows, 10)).toBe(60);
+    expect(firstWhole(rows, -60)).toBeNull();
+    expect(firstWhole([], 0)).toBeNull();
+  });
+
+  it("keeps the remark that nothing of yours was at stake behind the answer, and what the gate cost in view", async () => {
+    let [behind, inView] = [0, 0];
+    for (const scenario of FILE.scenarios) {
+      const { store } = await mount("replay", shippedData, scenario.id);
+      const words = taskWords(scenario, shownMode(scenario, store.getSnapshot()));
+      const verdict = must(document.querySelector(".replay__verdict"));
+      if ([...verdict.querySelectorAll("[data-shown] > p")].some((p) => p.textContent === words)) {
+        inView += 1;
+        continue;
+      }
+      behind += 1;
+      expect(words, scenario.id).toMatch(/so the gate had nothing of yours to stop\.$/);
+      fireEvent.click(must(verdict.querySelector("[data-shown] .link")));
+      expect(document.querySelector(".story__whole")?.nextElementSibling?.textContent, scenario.id).toBe(words);
+    }
+    expect(behind).toBeGreaterThan(0);
+    expect(inView).toBeGreaterThan(0);
+  });
+
+  it("names a run by its title in the file, or from the trace where the file has none", () => {
+    for (const scenario of FILE.scenarios) {
+      expect(runName(scenario)).toBe(scenario.title);
+      expect(runName({ ...scenario, title: " " }), scenario.id).toMatch(/^An? .+ (orders|waits|puts|changes)/);
+    }
   });
 
   it("folds every hole of a side into one row that says how many steps the other side took", () => {
@@ -514,6 +550,29 @@ describe("FlowView", () => {
     const both = { ...base, right: { ...base.right, graph: { ...base.right.graph, edges: [...base.right.graph.edges, { ...data, kind: "control" as const }] } } };
     await mount("flow", { "/data/scenarios.json": withScenarios([both]) });
     expect(document.querySelectorAll(".edge").length).toBe(base.right.graph.edges.length);
+  });
+
+  it("takes the left side for an edge that would hide behind a neighbour on the right", () => {
+    const [from, target, neighbour] = [{ x: 134, y: 0, layer: 0 }, { x: 0, y: 318, layer: 3 }, { x: 268, y: 318, layer: 3 }];
+    expect(edgeSide(from, target, [from, target, neighbour])).toBe("left");
+    expect(edgeSide(from, neighbour, [from, target, neighbour])).toBe("right");
+    expect(edgeSide(from, target, [from, target])).toBe("right");
+    expect(edgePath(from, target, "left")).toBe(`M 134 ${NODE_H / 2} C ${-bow(3)} ${NODE_H / 2}, ${-bow(3)} ${318 + NODE_H / 2}, -8 ${318 + NODE_H / 2}`);
+  });
+
+  it("writes short names in the boxes, without the marks of code", () => {
+    const { graph } = must(FILE.scenarios.find((s) => s.id === "travel-review-personal-data")).right;
+    const labels = graph.nodes.map((n) => boxLabel(n, graph));
+    for (const name of ["Your message", "The review", "Email", "The answer to you"]) expect(labels).toContain(name);
+    for (const scenario of FILE.scenarios) {
+      for (const trace of [scenario.left, scenario.right]) {
+        for (const node of trace.graph.nodes) {
+          const label = boxLabel(node, trace.graph);
+          expect(label.length, label).toBeLessThanOrEqual(24);
+          expect(label).not.toMatch(/[{}[\]"]|\\n/);
+        }
+      }
+    }
   });
 
   it("words the label path plainly and folds steps that leave the label unchanged", () => {

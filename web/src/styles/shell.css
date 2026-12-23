@@ -21,3 +21,88 @@ html[data-ui="checkpoint"] body {
 ::view-transition-new(root) {
   animation-duration: 240ms;
 }
+
+.head-links {
+  display: flex;
+  gap: 18px;
+  /* The room around the words is for the finger and must not make the header taller. */
+  margin-block: -8px;
+  font: 400 15px/1.4 var(--pg-font-read);
+  white-space: nowrap;
+}
+.head-links.head-links a {
+  padding: 8px 0;
+  color: var(--pg-text-2);
+  text-decoration: underline;
+  text-decoration-color: var(--pg-rule);
+  text-underline-offset: 4px;
+}
+.head-links.head-links a:hover {
+  color: var(--pg-text);
+  text-decoration-color: currentcolor;
+}
+.head-links a:focus-visible {
+  outline: 3px solid var(--pg-user);
+  outline-offset: 2px;
+}
+/* Minimal has room for the sentence only on a wide screen, on two lines beside its views. */
+.head-what {
+  display: none;
+  flex: 0 1 260px;
+  margin: 0;
+  color: var(--pg-text-2);
+  font: 400 15px/1.35 var(--pg-font-read);
+}
+@media (min-width: 1500px) {
+  .head-what {
+    display: block;
+  }
+}
+/* The sentence keeps to two lines. */
+@media (min-width: 1500px) and (max-width: 1640px) {
+  .topbar .head-links__more {
+    display: none;
+  }
+}
+.topbar > .head-links {
+  margin-left: auto;
+}
+.topbar > .head-links + .pgx-glide {
+  margin-left: 0;
+}
+@media (max-width: 1240px) {
+  .head-links__more {
+    display: none;
+  }
+}
+/* A phone has no line to spare: the links stand beside the name in Checkpoint, beside the switch in Minimal. */
+@media (max-width: 640px) {
+  .head-links {
+    gap: 14px;
+  }
+  .topbar > .head-links {
+    order: 2;
+  }
+  .topbar > .head-links + .pgx-glide {
+    order: 1;
+  }
+}
+@media (max-width: 600px) {
+  .cp .cp-header .cp-brand {
+    width: auto;
+    margin-right: auto;
+  }
+}
+/* From 360 px on the links still fit beside the name; below that they take a line of their own. */
+@media (max-width: 389px) {
+  .cp-header .head-links {
+    gap: 10px;
+    margin-left: -10px;
+    font-size: 14px;
+  }
+}
+@media (max-width: 357px) {
+  .cp-header .head-links {
+    margin: 0;
+  }
+}
